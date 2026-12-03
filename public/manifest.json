@@ -1,0 +1,16 @@
+{
+  "name": "KnightForge — Local Zero-AI Chess Lab",
+  "short_name": "KnightForge",
+  "description": "Free local chess training suite powered by Stockfish 19 WASM: Situations, Pawn Races, Openings, Vision Gym, and Unlimited Game Review.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#161512",
+  "theme_color": "#81b64c",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

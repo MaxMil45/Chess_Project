@@ -1,0 +1,227 @@
+export type Color = 'w' | 'b';
+
+export type EvalScore =
+  | { type: 'cp'; value: number } // centipawns from White's perspective
+  | { type: 'mate'; value: number }; // moves to mate (+ for White, - for Black)
+
+export interface EngineLine {
+  multipv: number;
+  depth: number;
+  score: EvalScore;
+  pv: string[]; // UCI moves
+  uciMove: string;
+}
+
+export type MoveClassification =
+  | 'great'
+  | 'best'
+  | 'good'
+  | 'inaccuracy'
+  | 'mistake'
+  | 'blunder'
+  | 'book';
+
+export interface AnalyzedMove {
+  ply: number;
+  san: string;
+  uci: string;
+  fenBefore: string;
+  fenAfter: string;
+  color: Color;
+  classification?: MoveClassification;
+  winProbBefore?: number;
+  winProbAfter?: number;
+  winProbDrop?: number;
+  bestMoveUci?: string;
+  bestMoveSan?: string;
+  sharpness?: number; // Win% gap between PV1 and PV2
+  evalAfter?: EvalScore;
+}
+
+export type BotStyle = 'standard' | 'swindler' | 'grinder';
+
+export type MasteryTier = 1 | 2 | 3 | 4;
+
+export interface TierConfig {
+  tier: MasteryTier;
+  name: string;
+  elo: number;
+  botStyle: BotStyle;
+  timeSeconds: number | null; // null = untimed
+  incrementSeconds: number;
+  allowHints: boolean;
+  description: string;
+}
+
+export const MASTERY_TIERS: TierConfig[] = [
+  {
+    tier: 1,
+    name: 'Learn',
+    elo: 1350,
+    botStyle: 'standard',
+    timeSeconds: null,
+    incrementSeconds: 0,
+    allowHints: true,
+    description: '1350 Engine • Untimed • Overlays & hints unlocked',
+  },
+  {
+    tier: 2,
+    name: 'Solidify',
+    elo: 1650,
+    botStyle: 'standard',
+    timeSeconds: null,
+    incrementSeconds: 0,
+    allowHints: false,
+    description: '1650 Engine • Untimed • Prove the technique cleanly',
+  },
+  {
+    tier: 3,
+    name: 'Swindler',
+    elo: 1950,
+    botStyle: 'swindler',
+    timeSeconds: null,
+    incrementSeconds: 0,
+    allowHints: false,
+    description: '1950 Practical Swindler • Seeks sharp, tricky counterplay',
+  },
+  {
+    tier: 4,
+    name: 'Clutch',
+    elo: 1800,
+    botStyle: 'swindler',
+    timeSeconds: 30,
+    incrementSeconds: 2,
+    allowHints: false,
+    description: '1800 Swindler • 30s + 2s clock • Execute under pressure',
+  },
+];
+
+export type PawnRaceOutcome =
+  | 'white-wins'
+  | 'black-wins'
+  | 'draw';
+
+export interface PawnRacePuzzle {
+  id: string;
+  title: string;
+  category:
+    | 'Rule of the Square'
+    | 'Opposition & Key Squares'
+    | 'Pawn Breakthrough'
+    | 'Shouldering & Detours'
+    | 'Queen Race & Check'
+    | 'Zugzwang & Triangulation';
+  difficulty: 1 | 2 | 3;
+  fen: string;
+  playerColor: Color;
+  goal: 'win' | 'draw';
+  expectedOutcome: PawnRaceOutcome;
+  keyPromotionSquare?: string;
+  solutionUci: string[]; // First critical sequence (UCI)
+  hintText: string;
+  explanation: string;
+  tempoLesson: string;
+}
+
+export interface SituationDrill {
+  id: string;
+  title: string;
+  category:
+    | 'Endgame Conversion'
+    | 'Defensive Resilience'
+    | 'Pawn Structure Plans'
+    | 'King Attack & Tactics'
+    | 'Custom';
+  difficulty: 1 | 2 | 3;
+  fen: string;
+  playerColor: Color;
+  goal: 'win' | 'draw' | 'survive';
+  surviveMoves?: number;
+  structureTag: string;
+  description: string;
+  planPoints: string[];
+}
+
+export interface OpeningMoveNode {
+  uci: string;
+  san: string;
+  comment?: string;
+  isDeviation?: boolean; // Common club inaccuracy to punish
+  punishTargetMoves?: number; // Play out N moves vs Stockfish after deviation
+  children?: OpeningMoveNode[];
+}
+
+export interface OpeningLine {
+  id: string;
+  repertoireId: string;
+  name: string;
+  eco: string;
+  playerColor: Color;
+  isDeviationTrap?: boolean;
+  movesUci: string[]; // Full line in UCI
+  movesSan: string[];
+  keyIdea: string;
+  deviationPly?: number; // Ply where opponent deviates for Punish-the-Deviation mode
+}
+
+export interface OpeningRepertoire {
+  id: string;
+  name: string;
+  color: Color;
+  ecoRange: string;
+  description: string;
+  lines: OpeningLine[];
+}
+
+export interface NemesisCard {
+  id: string;
+  fen: string;
+  playerColor: Color;
+  bestMoveUci: string;
+  bestMoveSan: string;
+  yourBadMoveSan: string;
+  winProbDrop: number;
+  sourceModule: 'situations' | 'pawn-races' | 'openings';
+  sourceTitle: string;
+  createdAt: number;
+  dueAt: number;
+  intervalDays: number;
+  easeFactor: number;
+  reps: number;
+  lapses: number;
+}
+
+export interface DrillProgress {
+  drillId: string;
+  module: 'situations' | 'pawn-races' | 'openings';
+  completedTiers: MasteryTier[];
+  attempts: number;
+  solves: number;
+  bestAccuracy?: number;
+  lastPlayedAt: number;
+  // Spaced repetition fields for opening lines
+  dueAt?: number;
+  intervalDays?: number;
+  easeFactor?: number;
+  reps?: number;
+}
+
+export interface ActivityDay {
+  dateKey: string; // YYYY-MM-DD local date
+  drillsCompleted: number;
+  visionBestCoord?: number;
+  visionBestSquare?: number;
+  visionBestSniper?: number;
+}
+
+export type ActiveTab =
+  | 'dashboard'
+  | 'situations'
+  | 'pawn-races'
+  | 'openings'
+  | 'vision'
+  | 'review'
+  | 'nemesis'
+  | 'settings';
+
+export type BoardTheme = 'green' | 'walnut' | 'slate' | 'midnight';
