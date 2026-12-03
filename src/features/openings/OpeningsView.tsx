@@ -25,16 +25,18 @@ import { EvalBar } from '../../components/board/EvalBar';
 import { MoveListPanel } from '../../components/board/MoveListPanel';
 import { stockfishEngine } from '../../engine/stockfishController';
 import { evalToPlayerWinPercent } from '../../engine/moveClassifier';
-import { parsePgnToMoves, playMoveSound, uciToSan } from '../../utils/chessHelpers';
+import { parsePgnToMoves, playMoveSound, uciToSan, tryMove, tryMoveUci } from '../../utils/chessHelpers';
 import { soundFX } from '../../utils/sound';
 import { addNemesisMistake, db, recordDrillAttempt } from '../../db/database';
 import { formatDueRelative, scheduleNextReview } from '../../analysis/spacedRepetition';
 
 interface OpeningsViewProps {
   onNemesisUpdated: () => void;
+  /** Jump straight into a line (used by the Opening Explorer's "Train this" button). */
+  initialLine?: { repId: string; lineId: string } | null;
 }
 
-export const OpeningsView: React.FC<OpeningsViewProps> = ({ onNemesisUpdated }) => {
+export const OpeningsView: React.FC<OpeningsViewProps> = ({ onNemesisUpdated, initialLine }) => {
   const { boardTheme, showEvalBar } = useAppStore();
 
   const [customRepertoires, setCustomRepertoires] = useState<OpeningRepertoire[]>([]);
@@ -51,6 +53,7 @@ export const OpeningsView: React.FC<OpeningsViewProps> = ({ onNemesisUpdated }) 
 
   const [selectedRepId, setSelectedRepId] = useState<string>(STARTER_REPERTOIRES[0].id);
   const [selectedLineId, setSelectedLineId] = useState<string>(STARTER_REPERTOIRES[0].lines[0].id);
+  const appliedInitialRef = useRef<string | null>(null);
   const [gauntletFilter, setGauntletFilter] = useState<'all' | 'deviations'>('all');
 
   const line: OpeningLine = useMemo(
@@ -107,7 +110,7 @@ export const OpeningsView: React.FC<OpeningsViewProps> = ({ onNemesisUpdated }) 
       const from = oppUci.slice(0, 2);
       const to = oppUci.slice(2, 4);
       const promo = oppUci.length === 5 ? (oppUci[4] as any) : undefined;
-      const mv = currentChess.move({ from, to, promotion: promo });
+      const mv = tryMove(currentChess, from, to, promo);
       if (!mv) return;
 
       playMoveSound(mv, currentChess.inCheck());
@@ -173,9 +176,23 @@ export const OpeningsView: React.FC<OpeningsViewProps> = ({ onNemesisUpdated }) 
     [playOpponentBookMove]
   );
 
+  // Key on the line *id*: custom lines are re-read from the DB (new object identity) after
+  // every refresh, which used to reset the board and wipe the "Line mastered" state.
   useEffect(() => {
     startLine(line);
-  }, [line, startLine]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [line.id, startLine]);
+
+  // Apply an externally requested line once (e.g. from the Opening Explorer).
+  useEffect(() => {
+    if (!initialLine || appliedInitialRef.current === initialLine.lineId) return;
+    if (allLines.some((l) => l.id === initialLine.lineId)) {
+      appliedInitialRef.current = initialLine.lineId;
+      setSelectedRepId(initialLine.repId);
+      setSelectedLineId(initialLine.lineId);
+      setGauntletFilter('all');
+    }
+  }, [initialLine, allLines]);
 
   const finishOpeningDrill = useCallback(
     async (targetLine: OpeningLine, hadMistakes: boolean) => {
@@ -221,7 +238,7 @@ export const OpeningsView: React.FC<OpeningsViewProps> = ({ onNemesisUpdated }) 
     if (botThinking || phase === 'completed' || viewPly !== moves.length) return;
     const fenBefore = fen;
     const chess = new Chess(fenBefore);
-    const mv = chess.move({ from, to, promotion: promotion as any });
+    const mv = tryMove(chess, from, to, promotion);
     if (!mv) return;
 
     const uci = `${mv.from}${mv.to}${mv.promotion ?? ''}`;
@@ -288,11 +305,7 @@ export const OpeningsView: React.FC<OpeningsViewProps> = ({ onNemesisUpdated }) 
             if (myToken !== tokenRef.current) return;
             if (botRes.move) {
               const bChess = new Chess(fenAfter);
-              const bMv = bChess.move({
-                from: botRes.move.slice(0, 2),
-                to: botRes.move.slice(2, 4),
-                promotion: botRes.move.length === 5 ? (botRes.move[4] as any) : undefined,
-              });
+              const bMv = tryMoveUci(bChess, botRes.move);
               if (bMv) {
                 playMoveSound(bMv, bChess.inCheck());
                 setFen(bChess.fen());
@@ -397,11 +410,7 @@ export const OpeningsView: React.FC<OpeningsViewProps> = ({ onNemesisUpdated }) 
       if (myToken !== tokenRef.current) return;
       if (botRes.move) {
         const bChess = new Chess(fenAfter);
-        const bMv = bChess.move({
-          from: botRes.move.slice(0, 2),
-          to: botRes.move.slice(2, 4),
-          promotion: botRes.move.length === 5 ? (botRes.move[4] as any) : undefined,
-        });
+        const bMv = tryMoveUci(bChess, botRes.move);
         if (bMv) {
           playMoveSound(bMv, bChess.inCheck());
           setFen(bChess.fen());
@@ -445,6 +454,44 @@ export const OpeningsView: React.FC<OpeningsViewProps> = ({ onNemesisUpdated }) 
         label: '★',
       });
     }
+  };
+
+  // The line is finished - keep playing the position out as a real game against Stockfish.
+  const handlePlayItOut = async () => {
+    const myToken = tokenRef.current;
+    setPhase('prove-vs-stockfish');
+    setProveMovesLeft(9999);
+    setHintArrow(null);
+    setFeedback({
+      type: 'info',
+      text: 'Playing on against Stockfish 19 (1650) — finish the game. Pick another line whenever you want to stop.',
+    });
+    const chess = new Chess(fen);
+    if (chess.turn() === line.playerColor || chess.isGameOver()) return;
+    setBotThinking(true);
+    const botRes = await stockfishEngine.getBotMove({ fen, elo: 1650, style: 'standard', movetimeMs: 400 });
+    if (myToken !== tokenRef.current) return;
+    if (botRes.move) {
+      const bMv = tryMoveUci(chess, botRes.move);
+      if (bMv) {
+        playMoveSound(bMv, chess.inCheck());
+        const bFen = chess.fen();
+        setFen(bFen);
+        setMoves((prev) => [
+          ...prev,
+          {
+            ply: prev.length + 1,
+            san: bMv.san,
+            uci: botRes.move!,
+            fenBefore: fen,
+            fenAfter: bFen,
+            color: bMv.color,
+          },
+        ]);
+        setViewPly(moves.length + 1);
+      }
+    }
+    setBotThinking(false);
   };
 
   const handleImportPgn = async () => {
@@ -696,6 +743,14 @@ export const OpeningsView: React.FC<OpeningsViewProps> = ({ onNemesisUpdated }) 
         <MoveListPanel moves={moves} activePly={viewPly} onSelectPly={setViewPly} />
 
         <div className="p-3 border-t border-white/[0.07] bg-[#22211d] space-y-2">
+          {phase === 'completed' && (
+            <button
+              onClick={handlePlayItOut}
+              className="w-full py-2.5 rounded-xl bg-[#2c2a26] hover:bg-[#383631] text-zinc-100 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer ring-1 ring-[#81b64c]/40"
+            >
+              <Swords className="w-4 h-4 text-[#81b64c]" /> Play it out vs Stockfish
+            </button>
+          )}
           {phase === 'completed' && (
             <button
               onClick={() => {

@@ -73,6 +73,10 @@ export const ChessBoardStage: React.FC<ChessBoardStageProps> = ({
   fenRef.current = fen;
   calcLockRef.current = calculationLockMode;
 
+  // Bumped after every drop so the board re-syncs to the `fen` prop even when the parent
+  // rejected the move (otherwise the dragged piece stays on the wrong square).
+  const [syncTick, setSyncTick] = useState(0);
+
   const [pendingPromotion, setPendingPromotion] = useState<{
     from: string;
     to: string;
@@ -140,6 +144,7 @@ export const ChessBoardStage: React.FC<ChessBoardStageProps> = ({
         showDests: true,
         events: {
           after: (orig, dest) => {
+            setSyncTick((t) => t + 1);
             if (calcLockRef.current) return;
             const chess = new Chess(fenRef.current);
             const piece = chess.get(orig as any);
@@ -194,13 +199,19 @@ export const ChessBoardStage: React.FC<ChessBoardStageProps> = ({
         dests,
       },
     });
-  }, [fen, orientation, hideCoordinates, turnColor, inCheck, lastMove, dests, interactive, allowedColor, calculationLockMode]);
+  }, [fen, orientation, hideCoordinates, turnColor, inCheck, lastMove, dests, interactive, allowedColor, calculationLockMode, syncTick]);
 
   const handlePromotionChoice = (promoPiece: 'q' | 'r' | 'b' | 'n') => {
     if (!pendingPromotion) return;
     const { from, to } = pendingPromotion;
     setPendingPromotion(null);
+    setSyncTick((t) => t + 1);
     onMove?.(from, to, promoPiece);
+  };
+
+  const cancelPromotion = () => {
+    setPendingPromotion(null);
+    setSyncTick((t) => t + 1);
   };
 
   return (
@@ -474,8 +485,13 @@ export const ChessBoardStage: React.FC<ChessBoardStageProps> = ({
 
       {/* Promotion Picker Modal */}
       {pendingPromotion && (
-        <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/55 backdrop-blur-[2px]">
-          <div className="rounded-xl bg-[#262522] border border-white/15 p-4 shadow-2xl">
+        <div
+          className="absolute inset-0 z-30 flex items-center justify-center bg-black/55 backdrop-blur-[2px]"
+          onClick={cancelPromotion}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="rounded-xl bg-[#262522] border border-white/15 p-4 shadow-2xl">
             <div className="text-xs font-semibold uppercase tracking-wider text-zinc-400 mb-3 text-center">
               Promote Pawn
             </div>

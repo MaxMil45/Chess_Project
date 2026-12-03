@@ -36,6 +36,8 @@ class StockfishController {
   private readyPromise: Promise<void> | null = null;
   private currentJob: PendingJob | null = null;
   private jobCounter = 0;
+  /** `go` commands sent whose `bestmove` hasn't arrived yet. A cancelled search still emits one. */
+  private searchesInFlight = 0;
   private lastLimitStrength = false;
   private lastElo = 3000;
   private lastMultiPV = 1;
@@ -105,6 +107,16 @@ class StockfishController {
   }
 
   private handleEngineLine(line: string): void {
+    // UCI is strictly sequential: if more than one search is in flight, everything
+    // up to the next `bestmove` belongs to a cancelled search and must be discarded.
+    // Otherwise a stale `bestmove` would resolve the *next* job with empty lines.
+    if (line.startsWith('bestmove ')) {
+      this.searchesInFlight = Math.max(0, this.searchesInFlight - 1);
+      if (this.searchesInFlight > 0) return;
+    } else if (this.searchesInFlight > 1) {
+      return;
+    }
+
     const job = this.currentJob;
     if (!job || job.cancelled) return;
 
@@ -112,9 +124,7 @@ class StockfishController {
       const parsed = this.parseInfoLine(line, job.turn);
       if (parsed) {
         job.linesMap.set(parsed.multipv, parsed);
-        if (job.onUpdate) {
-          job.onUpdate(this.sortedLines(job.linesMap));
-        }
+        job.onUpdate?.(this.sortedLines(job.linesMap));
       }
       return;
     }
@@ -167,11 +177,11 @@ class StockfishController {
     };
   }
 
-  private async configureOptions(opts: {
+  private configureOptions(opts: {
     multipv: number;
     limitStrength: boolean;
     elo?: number;
-  }): Promise<void> {
+  }): void {
     if (!this.worker) return;
     if (opts.multipv !== this.lastMultiPV) {
       this.worker.postMessage(`setoption name MultiPV value ${opts.multipv}`);
@@ -202,7 +212,9 @@ class StockfishController {
     const turn: Color = req.fen.split(' ')[1] === 'b' ? 'b' : 'w';
     const multipv = req.multipv ?? 3;
 
-    await this.configureOptions({ multipv, limitStrength: false });
+    // Everything from here to `go` is synchronous so concurrent callers can't interleave
+    // and overwrite each other's job (which left one promise unresolved forever).
+    this.configureOptions({ multipv, limitStrength: false });
 
     return new Promise<AnalysisResult>((resolve) => {
       const job: PendingJob = {
@@ -218,6 +230,7 @@ class StockfishController {
       this.currentJob = job;
 
       this.worker!.postMessage(`position fen ${req.fen}`);
+      this.searchesInFlight++;
       if (req.movetimeMs) {
         this.worker!.postMessage(`go movetime ${req.movetimeMs}`);
       } else {
@@ -247,7 +260,7 @@ class StockfishController {
     const turn: Color = fen.split(' ')[1] === 'b' ? 'b' : 'w';
 
     if (style === 'standard') {
-      await this.configureOptions({ multipv: 1, limitStrength: true, elo });
+      this.configureOptions({ multipv: 1, limitStrength: true, elo });
       return new Promise((resolve) => {
         const job: PendingJob = {
           id: ++this.jobCounter,
@@ -260,6 +273,7 @@ class StockfishController {
         };
         this.currentJob = job;
         this.worker!.postMessage(`position fen ${fen}`);
+        this.searchesInFlight++;
         this.worker!.postMessage(`go movetime ${movetimeMs}`);
       });
     }

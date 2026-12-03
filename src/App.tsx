@@ -1,4 +1,5 @@
 import React, { lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { SidebarNav } from './components/layout/SidebarNav';
 import { useAppStore } from './store/useAppStore';
 import { stockfishEngine } from './engine/stockfishController';
@@ -13,8 +14,8 @@ const SituationsView = lazy(() =>
 const PawnRacesView = lazy(() =>
   import('./features/pawn-races/PawnRacesView').then((m) => ({ default: m.PawnRacesView }))
 );
-const OpeningsView = lazy(() =>
-  import('./features/openings/OpeningsView').then((m) => ({ default: m.OpeningsView }))
+const OpeningsHub = lazy(() =>
+  import('./features/openings/OpeningsHub').then((m) => ({ default: m.OpeningsHub }))
 );
 const VisionGymView = lazy(() =>
   import('./features/vision/VisionGymView').then((m) => ({ default: m.VisionGymView }))
@@ -39,6 +40,7 @@ export const App: React.FC = () => {
   const { activeTab, setActiveTab, setEngineReady, setNemesisDueCount } = useAppStore();
   const [jumpSituationId, setJumpSituationId] = useState<string | null>(null);
   const [jumpPawnRaceId, setJumpPawnRaceId] = useState<string | null>(null);
+  const [jumpOpening, setJumpOpening] = useState<{ repId: string; lineId: string } | null>(null);
 
   const refreshNemesisCount = useCallback(async () => {
     const now = Date.now();
@@ -59,7 +61,7 @@ export const App: React.FC = () => {
     const prefetch = () => {
       void import('./features/situations/SituationsView');
       void import('./features/pawn-races/PawnRacesView');
-      void import('./features/openings/OpeningsView');
+      void import('./features/openings/OpeningsHub');
       void import('./features/vision/VisionGymView');
       void import('./features/review/GameReviewView');
       void import('./features/nemesis/NemesisView');
@@ -89,6 +91,7 @@ export const App: React.FC = () => {
     <div className="h-screen w-screen overflow-hidden flex bg-[#161512] text-[#e8e6e1]">
       <SidebarNav />
       <main className="flex-1 min-w-0 h-full overflow-hidden">
+        <ErrorBoundary key={activeTab} label={activeTab}>
         <Suspense fallback={<ViewFallback />}>
         {activeTab === 'dashboard' && (
           <DashboardView
@@ -109,7 +112,11 @@ export const App: React.FC = () => {
           />
         )}
         {activeTab === 'openings' && (
-          <OpeningsView onNemesisUpdated={refreshNemesisCount} />
+          <OpeningsHub
+            onNemesisUpdated={refreshNemesisCount}
+            initialLine={jumpOpening}
+            onTrainLine={(repId, lineId) => setJumpOpening({ repId, lineId })}
+          />
         )}
         {activeTab === 'vision' && <VisionGymView />}
         {activeTab === 'review' && (
@@ -125,6 +132,7 @@ export const App: React.FC = () => {
           <SettingsView onDataChanged={refreshNemesisCount} />
         )}
         </Suspense>
+        </ErrorBoundary>
       </main>
     </div>
   );

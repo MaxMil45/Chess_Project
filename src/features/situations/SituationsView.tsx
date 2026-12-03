@@ -36,12 +36,7 @@ import {
 import { ChessBoardStage, type BoardArrow } from '../../components/board/ChessBoardStage';
 import { EvalBar } from '../../components/board/EvalBar';
 import { MoveListPanel } from '../../components/board/MoveListPanel';
-import {
-  computeMaterialDiff,
-  formatClock,
-  playMoveSound,
-  uciToSan,
-} from '../../utils/chessHelpers';
+import { computeMaterialDiff, formatClock, playMoveSound, uciToSan, tryMove } from '../../utils/chessHelpers';
 import { soundFX } from '../../utils/sound';
 import { addNemesisMistake, db, recordDrillAttempt } from '../../db/database';
 import { analyzeBoardVision } from '../../analysis/boardVision';
@@ -340,7 +335,7 @@ export const SituationsView: React.FC<SituationsViewProps> = ({
 
     const fenBefore = fen;
     const chess = new Chess(fenBefore);
-    const mv = chess.move({ from, to, promotion: promotion as any });
+    const mv = tryMove(chess, from, to, promotion);
     if (!mv) return;
 
     const uci = `${mv.from}${mv.to}${mv.promotion ?? ''}`;
@@ -469,7 +464,7 @@ export const SituationsView: React.FC<SituationsViewProps> = ({
       const bFrom = botRes.move.slice(0, 2);
       const bTo = botRes.move.slice(2, 4);
       const bPromo = botRes.move.length === 5 ? (botRes.move[4] as any) : undefined;
-      const bMove = botChess.move({ from: bFrom, to: bTo, promotion: bPromo });
+      const bMove = tryMove(botChess, bFrom, bTo, bPromo);
       if (bMove) {
         playMoveSound(bMove, botChess.inCheck());
         const bFenAfter = botChess.fen();

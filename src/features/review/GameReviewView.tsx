@@ -31,7 +31,7 @@ import {
 import { ChessBoardStage, type BoardArrow } from '../../components/board/ChessBoardStage';
 import { EvalBar } from '../../components/board/EvalBar';
 import { MoveListPanel } from '../../components/board/MoveListPanel';
-import { playMoveSound, uciToSan } from '../../utils/chessHelpers';
+import { playMoveSound, uciToSan, tryMove, tryMoveUci } from '../../utils/chessHelpers';
 import { addNemesisMistake, db } from '../../db/database';
 import { soundFX } from '../../utils/sound';
 
@@ -71,8 +71,14 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-      if (e.key === 'ArrowLeft') setViewPly((p) => Math.max(0, p - 1));
-      if (e.key === 'ArrowRight') setViewPly((p) => Math.min(moves.length, p + 1));
+      if (e.key === 'ArrowLeft') {
+        setSandboxFen(null);
+        setViewPly((p) => Math.max(0, p - 1));
+      }
+      if (e.key === 'ArrowRight') {
+        setSandboxFen(null);
+        setViewPly((p) => Math.min(moves.length, p + 1));
+      }
       if (e.key.toLowerCase() === 'f') setOrientation((o) => (o === 'white' ? 'black' : 'white'));
     };
     window.addEventListener('keydown', onKey);
@@ -136,16 +142,27 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
         multipv: 2,
       })
     ).lines;
+    if (token !== scanTokenRef.current) return;
 
     for (let i = 0; i < initialMoves.length; i++) {
       if (token !== scanTokenRef.current) return;
       const mv = initialMoves[i];
 
-      const nextRes = await stockfishEngine.analyze({
-        fen: mv.fenAfter,
-        depth: 10,
-        multipv: 2,
-      });
+      // Checkmate / stalemate positions have no legal moves, so the engine returns no
+      // lines: score them directly instead of leaving the final move unclassified.
+      const endChess = new Chess(mv.fenAfter);
+      let nextRes: { lines: EngineLine[] };
+      if (endChess.isCheckmate()) {
+        nextRes = { lines: [{ multipv: 1, depth: 0, score: { type: 'mate', value: mv.color === 'w' ? 1 : -1 }, pv: [], uciMove: '' }] };
+      } else if (endChess.isGameOver()) {
+        nextRes = { lines: [{ multipv: 1, depth: 0, score: { type: 'cp', value: 0 }, pv: [], uciMove: '' }] };
+      } else {
+        nextRes = await stockfishEngine.analyze({
+          fen: mv.fenAfter,
+          depth: 10,
+          multipv: 2,
+        });
+      }
       if (token !== scanTokenRef.current) return;
 
       const bestBefore = prevLines[0];
@@ -247,42 +264,54 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
 
   // Run live Top-3 MultiPV whenever user explores a What-If position
   useEffect(() => {
-    if (!sandboxFen || scanning) {
-      setSandboxLines([]);
-      return;
-    }
+    // Always invalidate in-flight callbacks, including when leaving the sandbox.
     sandboxTokenRef.current += 1;
     const myTok = sandboxTokenRef.current;
-    stockfishEngine.analyze({
-      fen: sandboxFen,
-      depth: 13,
-      multipv: 3,
-      onUpdate: (lines) => {
-        if (myTok === sandboxTokenRef.current) setSandboxLines(lines);
-      },
-    });
+    setSandboxLines([]);
+    if (!sandboxFen || scanning) return;
+
+    stockfishEngine
+      .analyze({
+        fen: sandboxFen,
+        depth: 13,
+        multipv: 3,
+        onUpdate: (lines) => {
+          if (myTok === sandboxTokenRef.current) setSandboxLines(lines);
+        },
+      })
+      .catch(() => {});
+
+    return () => {
+      sandboxTokenRef.current += 1;
+    };
   }, [sandboxFen, scanning]);
 
   const handleSandboxMove = (from: string, to: string, promotion?: string) => {
     if (scanning) return;
     const baseFen = displayedFen;
     const chess = new Chess(baseFen);
-    const mv = chess.move({ from, to, promotion: promotion as any });
+    const mv = tryMove(chess, from, to, promotion);
     if (!mv) return;
     playMoveSound(mv, chess.inCheck());
+    setSandboxLines([]);
     setSandboxFen(chess.fen());
     setSandboxLastMove([mv.from, mv.to]);
   };
 
   const formatPvToSan = (startFen: string, pv: string[]): string => {
-    const ch = new Chess(startFen);
-    const out: string[] = [];
-    for (const u of pv.slice(0, 5)) {
-      const m = ch.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] as any });
-      if (!m) break;
-      out.push(m.san);
+    // Never throw during render: a PV can be momentarily stale relative to the board.
+    try {
+      const ch = new Chess(startFen);
+      const out: string[] = [];
+      for (const u of pv.slice(0, 5)) {
+        const m = tryMoveUci(ch, u);
+        if (!m) break;
+        out.push(m.san);
+      }
+      return out.join(' ');
+    } catch {
+      return '';
     }
-    return out.join(' ');
   };
 
   // Side-by-side mistake comparison arrows OR live sandbox best-move arrow!
@@ -658,6 +687,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
               if (moves.length === 0) return;
               const rect = e.currentTarget.getBoundingClientRect();
               const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+              setSandboxFen(null);
               setViewPly(Math.max(1, Math.round(ratio * moves.length)));
             }}
           >

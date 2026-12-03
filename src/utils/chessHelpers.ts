@@ -14,6 +14,34 @@ export function uciToSan(fen: string, uci: string): string {
   }
 }
 
+/**
+ * chess.js 1.x THROWS on illegal moves (it no longer returns null), so a plain
+ * `if (!mv) return` guard never fires. Always go through this wrapper for moves that
+ * come from the UI or the engine so a stale/invalid move can never crash a view.
+ */
+export function tryMove(
+  chess: Chess,
+  from: string,
+  to: string,
+  promotion?: string | null
+): Move | null {
+  try {
+    return chess.move({
+      from,
+      to,
+      promotion: (promotion ? promotion.toLowerCase() : undefined) as 'q' | 'r' | 'b' | 'n' | undefined,
+    });
+  } catch {
+    return null;
+  }
+}
+
+/** Plays a UCI string (e2e4, e7e8q) through tryMove. */
+export function tryMoveUci(chess: Chess, uci: string): Move | null {
+  if (!uci || uci.length < 4) return null;
+  return tryMove(chess, uci.slice(0, 2), uci.slice(2, 4), uci[4]);
+}
+
 export function playMoveSound(move: Move, isCheck: boolean): void {
   if (move.promotion) {
     soundFX.playPromote();

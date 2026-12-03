@@ -79,3 +79,20 @@ One-time setup: add the updater private key as repo secrets `TAURI_SIGNING_PRIVA
 (contents of `~/.knightforge/updater.key`) and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` (empty).
 **Back this key up** — without it, installed apps can no longer verify updates. Never commit it.
 Local signed build: `TAURI_SIGNING_PRIVATE_KEY=~/.knightforge/updater.key npm run app:build`.
+
+## Openings
+
+**Openings** is the home screen and has three parts:
+
+- **Play** - pick any opening and your side, then play a *whole game*. The opponent answers with a
+  different book variation every game (it favours variations you haven't faced yet), and when the
+  book runs out Stockfish takes over, so the game never just stops. Off-book moves are graded and
+  big mistakes go to the Nemesis Deck. Hint, take-back, and a "variations faced" tracker included.
+- **Explore** - every one of ~3,900 named openings merged into one move tree. Click any continuation
+  (or drag a move) to walk the tree; each move shows the engine eval and how much worse it is than
+  the best book move. Percentages are Stockfish ratings of the *position*, not human results, and
+  line scores ignore the opponent's last-move gifts so trap lines don't top the list.
+- **Drills** - the exact-line repertoire trainer (with a "Play it out vs Stockfish" button at the end).
+
+The tree comes from the public-domain Lichess `chess-openings` list (`scripts/data/*.tsv`), scored
+at every position by the bundled Stockfish. Regenerate with `npm run build-opening-tree`.

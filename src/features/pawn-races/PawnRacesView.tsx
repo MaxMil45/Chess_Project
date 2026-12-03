@@ -33,7 +33,7 @@ import {
 import { ChessBoardStage, type BoardArrow } from '../../components/board/ChessBoardStage';
 import { EvalBar } from '../../components/board/EvalBar';
 import { MoveListPanel } from '../../components/board/MoveListPanel';
-import { playMoveSound, uciToSan } from '../../utils/chessHelpers';
+import { playMoveSound, uciToSan, tryMove } from '../../utils/chessHelpers';
 import { soundFX } from '../../utils/sound';
 import { addNemesisMistake, db, recordDrillAttempt } from '../../db/database';
 
@@ -174,7 +174,7 @@ export const PawnRacesView: React.FC<PawnRacesViewProps> = ({
     if (botThinking || solved || viewPly !== moves.length) return;
     const fenBefore = fen;
     const chess = new Chess(fenBefore);
-    const mv = chess.move({ from, to, promotion: promotion as any });
+    const mv = tryMove(chess, from, to, promotion);
     if (!mv) return;
 
     const uci = `${mv.from}${mv.to}${mv.promotion ?? ''}`;
@@ -303,7 +303,7 @@ export const PawnRacesView: React.FC<PawnRacesViewProps> = ({
       const bFrom = reply.bestMove.slice(0, 2);
       const bTo = reply.bestMove.slice(2, 4);
       const bPromo = reply.bestMove.length === 5 ? (reply.bestMove[4] as any) : undefined;
-      const bMove = botChess.move({ from: bFrom, to: bTo, promotion: bPromo });
+      const bMove = tryMove(botChess, bFrom, bTo, bPromo);
       if (bMove) {
         playMoveSound(bMove, botChess.inCheck());
         const bFen = botChess.fen();

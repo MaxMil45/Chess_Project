@@ -12,7 +12,7 @@ import { db } from '../../db/database';
 import type { NemesisCard } from '../../types/chess';
 import { useAppStore } from '../../store/useAppStore';
 import { ChessBoardStage, type BoardArrow } from '../../components/board/ChessBoardStage';
-import { playMoveSound } from '../../utils/chessHelpers';
+import { playMoveSound, tryMove } from '../../utils/chessHelpers';
 import { soundFX } from '../../utils/sound';
 import {
   formatDueRelative,
@@ -66,7 +66,7 @@ export const NemesisView: React.FC<NemesisViewProps> = ({ onNemesisUpdated }) =>
   const handleMove = (from: string, to: string, promotion?: string) => {
     if (!activeCard || solved) return;
     const chess = new Chess(fen);
-    const mv = chess.move({ from, to, promotion: promotion as any });
+    const mv = tryMove(chess, from, to, promotion);
     if (!mv) return;
     const uci = `${mv.from}${mv.to}${mv.promotion ?? ''}`;
 
