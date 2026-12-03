@@ -7,10 +7,13 @@ import {
   Flag,
   FlipVertical2,
   Eye,
-  Search,
   Shuffle,
   BookOpen,
   Trophy,
+  Star,
+  Check,
+  ChevronDown,
+  GraduationCap,
 } from 'lucide-react';
 import type { AnalyzedMove, Color, EvalScore } from '../../types/chess';
 import { useAppStore } from '../../store/useAppStore';
@@ -28,6 +31,14 @@ import { loadOpeningTree, type ChildInfo, type OpeningTree } from '../../data/op
 import { playMoveSound, tryMove, uciToSan } from '../../utils/chessHelpers';
 import { addNemesisMistake } from '../../db/database';
 import { soundFX } from '../../utils/sound';
+import {
+  SOUND_TOLERANCE_CP,
+  coverage as computeCoverage,
+  loadVisits,
+  saveVisits,
+  visitKey,
+} from './openingStats';
+import { removeSaved, saveOpening, savedId, useSavedOpenings } from './savedOpenings';
 
 export interface PlayRequest {
   /** Moves that define the opening (the position the game starts from). */
@@ -41,6 +52,8 @@ export interface PlayRequest {
 interface Props {
   request: PlayRequest | null;
   onNemesisUpdated: () => void;
+  /** Go to the Courses tab to choose an opening. */
+  onBrowse: () => void;
 }
 
 type Variety = 'fresh' | 'main' | 'random';
@@ -69,37 +82,9 @@ interface OppOptions {
   }[];
 }
 
-// ───────── visit tracking (so "mix it up" favours variations you haven't faced) ─────────
-const VISIT_KEY = 'kf-opening-visits';
-function loadVisits(): Record<string, number> {
-  try {
-    return JSON.parse(localStorage.getItem(VISIT_KEY) ?? '{}');
-  } catch {
-    return {};
-  }
-}
-function saveVisits(v: Record<string, number>) {
-  try {
-    localStorage.setItem(VISIT_KEY, JSON.stringify(v));
-  } catch {
-    /* storage unavailable: variety still works within the session */
-  }
-}
-
-const SOUND_TOLERANCE_CP = 80; // a "sound" reply is within 0.8 pawns of the best book reply
-
-function pgnToUcis(pgn: string): string[] {
-  try {
-    const ch = new Chess();
-    ch.loadPgn(pgn);
-    return ch.history({ verbose: true }).map((m) => `${m.from}${m.to}${m.promotion ?? ''}`);
-  } catch {
-    return [];
-  }
-}
-
-export const OpeningPlayView: React.FC<Props> = ({ request, onNemesisUpdated }) => {
+export const OpeningPlayView: React.FC<Props> = ({ request, onNemesisUpdated, onBrowse }) => {
   const { boardTheme, showEvalBar } = useAppStore();
+  const savedOpenings = useSavedOpenings();
 
   const [tree, setTree] = useState<OpeningTree | null>(null);
   const [loadError, setLoadError] = useState('');
@@ -112,7 +97,8 @@ export const OpeningPlayView: React.FC<Props> = ({ request, onNemesisUpdated }) 
   const [variety, setVariety] = useState<Variety>('fresh');
   const [soundOnly, setSoundOnly] = useState(true);
   const [showBook, setShowBook] = useState(true);
-  const [query, setQuery] = useState('');
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
 
   // ── game ──
   const gameRef = useRef<Game | null>(null);
@@ -217,7 +203,7 @@ export const OpeningPlayView: React.FC<Props> = ({ request, onNemesisUpdated }) 
         pool = sound.length > 0 ? sound : [all[0]];
       }
       const visits = loadVisits();
-      const key = (c: ChildInfo) => `${tree.nodeCount}:${cur}>${c.uci}`;
+      const key = (c: ChildInfo) => visitKey(tree, cur, c.uci);
       const weight = (c: ChildInfo) => {
         if (variety === 'random') return 1;
         if (variety === 'main') return c.size + 1;
@@ -529,27 +515,7 @@ export const OpeningPlayView: React.FC<Props> = ({ request, onNemesisUpdated }) 
 
   const coverage = useMemo(() => {
     if (!tree || scopeNode === null || phase === 'idle') return null;
-    const visits = loadVisits();
-    const seen = new Set<number>();
-    let total = 0;
-    let done = 0;
-    const stack = [scopeNode];
-    while (stack.length) {
-      const n = stack.pop()!;
-      if (seen.has(n)) continue;
-      seen.add(n);
-      const kids = tree.children(n);
-      const oppToMove = tree.turnAt(n) !== color;
-      for (const c of kids) {
-        if (oppToMove && soundOnly && c.delta < -SOUND_TOLERANCE_CP && kids[0].delta >= -SOUND_TOLERANCE_CP) continue;
-        if (oppToMove) {
-          total += 1;
-          if ((visits[`${tree.nodeCount}:${n}>${c.uci}`] ?? 0) > 0) done += 1;
-        }
-        stack.push(c.node);
-      }
-    }
-    return { total, done };
+    return computeCoverage(tree, scopeNode, color, soundOnly);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tree, scopeNode, color, soundOnly, phase, visitsTick]);
 
@@ -575,16 +541,6 @@ export const OpeningPlayView: React.FC<Props> = ({ request, onNemesisUpdated }) 
     }));
   }, [tree, node, fen, color, phase]);
 
-  const searchResults = useMemo(() => {
-    if (!tree) return [];
-    const q = query.trim().toLowerCase();
-    if (!q) {
-      // Top-level openings: names with no variation part.
-      return tree.names.filter((n) => !n.n.includes(':') && n.l <= 6).slice(0, 40);
-    }
-    return tree.names.filter((n) => n.n.toLowerCase().includes(q) || n.e.toLowerCase() === q).slice(0, 40);
-  }, [tree, query]);
-
   if (loadError)
     return <div className="h-full flex items-center justify-center text-sm text-rose-300">{loadError}</div>;
   if (!tree)
@@ -593,6 +549,18 @@ export const OpeningPlayView: React.FC<Props> = ({ request, onNemesisUpdated }) 
         <div className="h-8 w-8 rounded-full border-2 border-[#81b64c]/30 border-t-[#81b64c] animate-spin" />
       </div>
     );
+
+  const scopeSaved = savedOpenings.some((s) => s.id === savedId(color, scopeUcis));
+  const toggleSaveScope = async () => {
+    if (!tree || scopeUcis.length === 0) return;
+    const id = savedId(color, scopeUcis);
+    try {
+      if (savedOpenings.some((s) => s.id === id)) await removeSaved(id);
+      else await saveOpening(tree, { name: scopeName || 'Custom opening', ucis: scopeUcis, color });
+    } catch (err) {
+      console.error(err);
+    }
+  };
 
   const displayedFen =
     viewPly === moves.length ? fen : viewPly === 0 ? new Chess().fen() : moves[viewPly - 1]?.fenAfter ?? fen;
@@ -605,55 +573,78 @@ export const OpeningPlayView: React.FC<Props> = ({ request, onNemesisUpdated }) 
   const canMove = phase === 'playing' && !thinking && myTurn && viewPly === moves.length;
   const arrows = hint && viewPly === moves.length ? [hint] : [];
 
-  const pickOpening = (nameIdx: number) => {
-    const n = tree.names[nameIdx];
-    setScopeUcis(pgnToUcis(n.p));
-    setScopeName(n.n);
-    setQuery('');
-  };
-
   return (
     <div className="h-full flex min-h-0 bg-[#161512] text-[#e8e6e1]">
       {/* ───────── Setup column ───────── */}
-      <div className="w-[300px] xl:w-[320px] shrink-0 bg-[#1d1c19] border-r border-white/[0.07] flex flex-col min-h-0">
+      <div className="w-[280px] xl:w-[300px] shrink-0 bg-[#1d1c19] border-r border-white/[0.07] flex flex-col min-h-0">
         <div className="p-3.5 border-b border-white/[0.07]">
-          <h2 className="text-sm font-bold text-white tracking-tight">Play an Opening</h2>
-          <p className="text-[11px] text-zinc-400">
-            Full games. The opponent varies its book replies, then Stockfish takes over.
-          </p>
+          <h2 className="text-sm font-bold text-white tracking-tight">Play</h2>
+          <p className="text-[11px] text-zinc-400">A full game from your opening. The opponent varies its replies.</p>
         </div>
 
-        <div className="p-3 space-y-3 overflow-y-auto min-h-0 flex-1">
+        <div className="p-3 space-y-4 overflow-y-auto min-h-0 flex-1">
           <div>
             <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-500 mb-1.5">Opening</div>
-            <div className="rounded-xl bg-[#262522] border border-[#81b64c]/30 px-3 py-2 text-xs font-semibold text-white">
-              {scopeName || 'Choose an opening below'}
-            </div>
-            <div className="relative mt-2">
-              <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
-              <input
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search (Caro-Kann, Najdorf, B12…)"
-                className="w-full pl-8 pr-2 py-1.5 rounded-lg bg-[#262522] border border-white/[0.08] text-xs outline-none focus:border-[#81b64c]/60 placeholder:text-zinc-500"
-              />
-            </div>
-            <div className="mt-1.5 max-h-44 overflow-y-auto rounded-lg border border-white/[0.06] bg-[#1a1917]">
-              {searchResults.map((n) => {
-                const idx = tree.names.indexOf(n);
-                return (
+            {scopeName ? (
+              <div className="rounded-xl bg-[#262522] border border-[#81b64c]/30 px-3 py-2.5 flex items-center gap-2">
+                <span className="text-xs font-semibold text-white leading-snug flex-1 min-w-0">{scopeName}</span>
+                {phase !== 'playing' && (
                   <button
-                    key={idx}
-                    onClick={() => pickOpening(idx)}
-                    className="w-full text-left px-2.5 py-1.5 text-[11px] hover:bg-[#2a2925] border-b border-white/[0.04] cursor-pointer flex gap-2"
+                    onClick={() => setPickerOpen((o) => !o)}
+                    className="text-[10px] font-bold text-[#9ad163] hover:text-white shrink-0 flex items-center gap-0.5 cursor-pointer"
                   >
-                    <span className="font-mono text-zinc-500 w-8 shrink-0">{n.e}</span>
-                    <span className="text-zinc-200 truncate">{n.n}</span>
+                    Change <ChevronDown className={`w-3 h-3 transition ${pickerOpen ? 'rotate-180' : ''}`} />
                   </button>
-                );
-              })}
-              {searchResults.length === 0 && <div className="p-3 text-[11px] text-zinc-500">No match.</div>}
-            </div>
+                )}
+              </div>
+            ) : (
+              <div className="rounded-xl border border-dashed border-white/[0.12] px-3 py-2.5 text-xs text-zinc-400">
+                No opening chosen yet
+              </div>
+            )}
+
+            {((pickerOpen && phase !== 'playing') || !scopeName) && (
+              <div className="mt-2 rounded-xl border border-white/[0.06] bg-[#1a1917] overflow-hidden">
+                {savedOpenings.length > 0 && (
+                  <div className="max-h-48 overflow-y-auto">
+                    <div className="px-2.5 pt-2 pb-1 text-[10px] font-bold uppercase tracking-wider text-amber-400/80 flex items-center gap-1">
+                      <Star className="w-3 h-3" /> My openings
+                    </div>
+                    {savedOpenings.map((s) => (
+                      <button
+                        key={s.id}
+                        onClick={() => {
+                          setScopeUcis(s.saved.ucis);
+                          setScopeName(s.name);
+                          setColor(s.color);
+                          setOrientation(s.color === 'w' ? 'white' : 'black');
+                          setPickerOpen(false);
+                        }}
+                        className="w-full text-left px-2.5 py-1.5 text-[11px] hover:bg-[#2a2925] cursor-pointer flex items-center gap-2"
+                      >
+                        <span
+                          className={`w-2.5 h-2.5 rounded-full shrink-0 border ${
+                            s.color === 'w' ? 'bg-zinc-100 border-zinc-400' : 'bg-zinc-900 border-zinc-500'
+                          }`}
+                        />
+                        <span className="text-zinc-200 truncate">{s.name}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {savedOpenings.length === 0 && (
+                  <div className="px-2.5 py-2 text-[11px] text-zinc-500 leading-relaxed">
+                    Nothing saved yet. Save an opening from its course page and it will be listed here.
+                  </div>
+                )}
+                <button
+                  onClick={onBrowse}
+                  className="w-full px-2.5 py-2 text-[11px] font-bold text-[#9ad163] hover:bg-[#2a2925] border-t border-white/[0.06] flex items-center gap-1.5 cursor-pointer"
+                >
+                  <GraduationCap className="w-3.5 h-3.5" /> Browse all openings
+                </button>
+              </div>
+            )}
           </div>
 
           <div>
@@ -662,9 +653,13 @@ export const OpeningPlayView: React.FC<Props> = ({ request, onNemesisUpdated }) 
               {(['w', 'b'] as const).map((c) => (
                 <button
                   key={c}
-                  onClick={() => setColor(c)}
-                  className={`py-1.5 rounded-lg text-xs font-bold cursor-pointer transition ${
-                    color === c ? 'bg-[#81b64c] text-[#161512]' : 'bg-[#262522] text-zinc-300 hover:bg-[#2f2d29]'
+                  disabled={phase === 'playing'}
+                  onClick={() => {
+                    setColor(c);
+                    setOrientation(c === 'w' ? 'white' : 'black');
+                  }}
+                  className={`py-1.5 rounded-lg text-xs font-bold cursor-pointer transition disabled:cursor-default ${
+                    color === c ? 'bg-[#81b64c] text-[#161512]' : 'bg-[#262522] text-zinc-300 hover:bg-[#2f2d29] disabled:opacity-50'
                   }`}
                 >
                   {c === 'w' ? 'White' : 'Black'}
@@ -676,7 +671,7 @@ export const OpeningPlayView: React.FC<Props> = ({ request, onNemesisUpdated }) 
           <div>
             <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-500 mb-1.5 flex justify-between">
               <span>Opponent after book</span>
-              <span className="text-zinc-300 normal-case font-mono">Stockfish {elo}</span>
+              <span className="text-zinc-300 normal-case font-mono">{elo}</span>
             </div>
             <input
               type="range"
@@ -690,46 +685,53 @@ export const OpeningPlayView: React.FC<Props> = ({ request, onNemesisUpdated }) 
           </div>
 
           <div>
-            <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-500 mb-1.5">
-              Opponent variety
-            </div>
-            <select
-              value={variety}
-              onChange={(e) => setVariety(e.target.value as Variety)}
-              className="w-full bg-[#262522] border border-white/[0.08] rounded-lg px-2 py-1.5 text-xs outline-none cursor-pointer"
+            <button
+              onClick={() => setMoreOpen((o) => !o)}
+              className="text-[11px] font-semibold text-zinc-400 hover:text-zinc-200 flex items-center gap-1 cursor-pointer"
             >
-              <option value="fresh">Mix it up — favour variations I haven't faced</option>
-              <option value="main">Main lines first (most theory)</option>
-              <option value="random">Totally random</option>
-            </select>
+              <ChevronDown className={`w-3.5 h-3.5 transition ${moreOpen ? '' : '-rotate-90'}`} /> More options
+            </button>
+            {moreOpen && (
+              <div className="mt-2.5 space-y-3">
+                <div>
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-500 mb-1.5">
+                    Opponent variety
+                  </div>
+                  <select
+                    value={variety}
+                    onChange={(e) => setVariety(e.target.value as Variety)}
+                    className="w-full bg-[#262522] border border-white/[0.08] rounded-lg px-2 py-1.5 text-xs outline-none cursor-pointer"
+                  >
+                    <option value="fresh">Favour variations I haven't faced</option>
+                    <option value="main">Main lines first</option>
+                    <option value="random">Totally random</option>
+                  </select>
+                </div>
+                <label className="flex items-start gap-2 text-[11px] text-zinc-300 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={soundOnly}
+                    onChange={(e) => setSoundOnly(e.target.checked)}
+                    className="accent-[#81b64c] mt-0.5"
+                  />
+                  <span>
+                    Sound replies only <span className="text-zinc-500">— turn off to face traps and sidelines.</span>
+                  </span>
+                </label>
+                <label className="flex items-start gap-2 text-[11px] text-zinc-300 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={showBook}
+                    onChange={(e) => setShowBook(e.target.checked)}
+                    className="accent-[#81b64c] mt-0.5"
+                  />
+                  <span>
+                    Show book moves on my turn <span className="text-zinc-500">— turn off to test your memory.</span>
+                  </span>
+                </label>
+              </div>
+            )}
           </div>
-
-          <label className="flex items-start gap-2 text-[11px] text-zinc-300 cursor-pointer select-none">
-            <input
-              type="checkbox"
-              checked={soundOnly}
-              onChange={(e) => setSoundOnly(e.target.checked)}
-              className="accent-[#81b64c] mt-0.5"
-            />
-            <span>
-              Sound replies only{' '}
-              <span className="text-zinc-500">
-                — the opponent never picks a book move that is clearly worse than the best one. Turn off to face
-                traps and sidelines.
-              </span>
-            </span>
-          </label>
-          <label className="flex items-start gap-2 text-[11px] text-zinc-300 cursor-pointer select-none">
-            <input
-              type="checkbox"
-              checked={showBook}
-              onChange={(e) => setShowBook(e.target.checked)}
-              className="accent-[#81b64c] mt-0.5"
-            />
-            <span>
-              Show book moves on my turn <span className="text-zinc-500">— turn off to test your memory.</span>
-            </span>
-          </label>
 
           {coverage && coverage.total > 0 && (
             <div className="rounded-xl bg-[#23221e] border border-white/[0.06] p-3">
@@ -749,6 +751,7 @@ export const OpeningPlayView: React.FC<Props> = ({ request, onNemesisUpdated }) 
               </div>
               <button
                 onClick={() => {
+                  if (!window.confirm('Reset the variations-faced progress for every opening?')) return;
                   saveVisits({});
                   setVisitsTick((t) => t + 1);
                 }}
@@ -776,12 +779,22 @@ export const OpeningPlayView: React.FC<Props> = ({ request, onNemesisUpdated }) 
         {phase === 'idle' ? (
           <div className="h-full flex flex-col items-center justify-center text-center gap-3 max-w-md">
             <BookOpen className="w-8 h-8 text-[#81b64c]" />
-            <h3 className="text-lg font-extrabold text-white">Pick an opening and play it for real</h3>
+            <h3 className="text-lg font-extrabold text-white">
+              {scopeName ? scopeName : 'Choose an opening to practise'}
+            </h3>
             <p className="text-xs text-zinc-400 leading-relaxed">
-              Choose an opening and your side, then press <b>Start game</b>. The opponent answers with a different
-              book variation each game, and when the book runs out Stockfish keeps playing — so you finish a whole
-              game every time. Use the Explorer tab to browse every variation first.
+              {scopeName
+                ? 'Pick your side and press Start game. The opponent answers with a different book variation each game, and when the book runs out Stockfish keeps playing, so you always finish a whole game.'
+                : 'Open an opening course to see every variation, or play one of your saved openings.'}
             </p>
+            {!scopeName && (
+              <button
+                onClick={onBrowse}
+                className="px-4 py-2 rounded-xl bg-[#81b64c] hover:bg-[#8fc455] text-[#161512] text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
+              >
+                <GraduationCap className="w-4 h-4" /> Browse openings
+              </button>
+            )}
           </div>
         ) : (
           <div className="w-full max-w-[640px] space-y-3">
@@ -796,11 +809,25 @@ export const OpeningPlayView: React.FC<Props> = ({ request, onNemesisUpdated }) 
                   {thinking && ' · thinking…'}
                 </div>
               </div>
-              {boardEval && showEvalBar && (
-                <div className="text-xs font-mono text-zinc-300 px-2 py-1 rounded-lg bg-[#23221e]">
-                  {formatEvalScore(boardEval)}
-                </div>
-              )}
+              <div className="flex items-center gap-2 shrink-0">
+                {boardEval && showEvalBar && (
+                  <div className="text-xs font-mono text-zinc-300 px-2 py-1 rounded-lg bg-[#23221e]">
+                    {formatEvalScore(boardEval)}
+                  </div>
+                )}
+                <button
+                  onClick={() => void toggleSaveScope()}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold flex items-center gap-1 cursor-pointer ${
+                    scopeSaved
+                      ? 'bg-[#81b64c]/20 text-[#9ad163] ring-1 ring-[#81b64c]/40'
+                      : 'bg-[#262522] hover:bg-[#33312d] text-zinc-200'
+                  }`}
+                  title={scopeSaved ? 'Remove from my openings' : 'Save to my openings (adds drills)'}
+                >
+                  {scopeSaved ? <Check className="w-3.5 h-3.5" /> : <Star className="w-3.5 h-3.5" />}
+                  {scopeSaved ? 'Saved' : 'Save'}
+                </button>
+              </div>
             </div>
 
             <div className="flex gap-2.5">

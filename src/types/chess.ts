@@ -171,6 +171,11 @@ export interface OpeningRepertoire {
   ecoRange: string;
   description: string;
   lines: OpeningLine[];
+  /**
+   * Present when this repertoire was created by "Save to my openings". `ucis` is the position the
+   * opening starts from (used to launch full games from it).
+   */
+  saved?: { ucis: string[]; savedAt: number };
 }
 
 export interface NemesisCard {

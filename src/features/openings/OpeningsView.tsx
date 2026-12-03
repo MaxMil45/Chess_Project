@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Chess } from 'chess.js';
+import { liveQuery } from 'dexie';
 import {
   BookOpen,
   Zap,
@@ -11,6 +12,7 @@ import {
   ArrowRight,
   X,
   Swords,
+  Star,
 } from 'lucide-react';
 import { STARTER_REPERTOIRES } from '../../data/openings';
 import type {
@@ -42,10 +44,12 @@ export const OpeningsView: React.FC<OpeningsViewProps> = ({ onNemesisUpdated, in
   const [customRepertoires, setCustomRepertoires] = useState<OpeningRepertoire[]>([]);
   const [progressMap, setProgressMap] = useState<Record<string, { solves: number; dueAt?: number }>>({});
 
-  const allRepertoires = useMemo(
-    () => [...STARTER_REPERTOIRES, ...customRepertoires],
-    [customRepertoires]
-  );
+  // Openings saved from the Courses tab come first, then the starter repertoires, then imported lines.
+  const allRepertoires = useMemo(() => {
+    const mine = customRepertoires.filter((r) => r.saved).sort((a, b) => b.saved!.savedAt - a.saved!.savedAt);
+    const other = customRepertoires.filter((r) => !r.saved);
+    return [...mine, ...STARTER_REPERTOIRES, ...other];
+  }, [customRepertoires]);
   const allLines = useMemo(
     () => allRepertoires.flatMap((r) => r.lines),
     [allRepertoires]
@@ -53,7 +57,7 @@ export const OpeningsView: React.FC<OpeningsViewProps> = ({ onNemesisUpdated, in
 
   const [selectedRepId, setSelectedRepId] = useState<string>(STARTER_REPERTOIRES[0].id);
   const [selectedLineId, setSelectedLineId] = useState<string>(STARTER_REPERTOIRES[0].lines[0].id);
-  const appliedInitialRef = useRef<string | null>(null);
+  const appliedInitialRef = useRef<unknown>(null);
   const [gauntletFilter, setGauntletFilter] = useState<'all' | 'deviations'>('all');
 
   const line: OpeningLine = useMemo(
@@ -100,6 +104,15 @@ export const OpeningsView: React.FC<OpeningsViewProps> = ({ onNemesisUpdated, in
   useEffect(() => {
     refreshDb();
   }, [refreshDb]);
+
+  // Saving or removing an opening elsewhere (Courses, Play, Study) updates this list immediately.
+  useEffect(() => {
+    const sub = liveQuery(() => db.customRepertoires.toArray()).subscribe({
+      next: setCustomRepertoires,
+      error: (err) => console.error(err),
+    });
+    return () => sub.unsubscribe();
+  }, []);
 
   // Auto-play opponent's opening move when it's opponent's turn in book
   const playOpponentBookMove = useCallback(
@@ -185,9 +198,9 @@ export const OpeningsView: React.FC<OpeningsViewProps> = ({ onNemesisUpdated, in
 
   // Apply an externally requested line once (e.g. from the Opening Explorer).
   useEffect(() => {
-    if (!initialLine || appliedInitialRef.current === initialLine.lineId) return;
+    if (!initialLine || appliedInitialRef.current === initialLine) return;
     if (allLines.some((l) => l.id === initialLine.lineId)) {
-      appliedInitialRef.current = initialLine.lineId;
+      appliedInitialRef.current = initialLine;
       setSelectedRepId(initialLine.repId);
       setSelectedLineId(initialLine.lineId);
       setGauntletFilter('all');
@@ -587,7 +600,7 @@ export const OpeningsView: React.FC<OpeningsViewProps> = ({ onNemesisUpdated, in
 
         {/* Repertoire Picker */}
         {gauntletFilter === 'all' && (
-          <div className="px-2.5 py-2 border-b border-white/[0.05] space-y-1">
+          <div className="px-2.5 py-2 border-b border-white/[0.05] space-y-1 max-h-56 overflow-y-auto">
             {allRepertoires.map((rep) => (
               <button
                 key={rep.id}
@@ -601,7 +614,10 @@ export const OpeningsView: React.FC<OpeningsViewProps> = ({ onNemesisUpdated, in
                     : 'text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-200'
                 }`}
               >
-                <span className="truncate">{rep.name}</span>
+                <span className="truncate flex items-center gap-1.5">
+                  {rep.saved && <Star className="w-3 h-3 fill-amber-400 text-amber-400 shrink-0" />}
+                  {rep.name}
+                </span>
                 <span
                   className={`w-3 h-3 rounded-full shrink-0 border ${
                     rep.color === 'w'

@@ -1,7 +1,9 @@
 import React, { Suspense, lazy, useState } from 'react';
-import { BookOpen, Library, Swords } from 'lucide-react';
+import { BookOpen, GraduationCap, Library, Swords } from 'lucide-react';
 import { OpeningsView } from './OpeningsView';
+import { CoursesView } from './CoursesView';
 import type { PlayRequest } from './OpeningPlayView';
+import type { StudyRequest } from '../explorer/OpeningExplorerView';
 
 const OpeningPlayView = lazy(() =>
   import('./OpeningPlayView').then((m) => ({ default: m.OpeningPlayView }))
@@ -10,7 +12,7 @@ const OpeningExplorerView = lazy(() =>
   import('../explorer/OpeningExplorerView').then((m) => ({ default: m.OpeningExplorerView }))
 );
 
-type Section = 'play' | 'explore' | 'drills';
+type Section = 'courses' | 'play' | 'study' | 'drills';
 
 interface Props {
   onNemesisUpdated: () => void;
@@ -19,14 +21,15 @@ interface Props {
 }
 
 /**
- * Openings: Play (full games vs a varied opponent), Explore (every opening & variation with
- * engine ratings) and Drills (the exact-line repertoire trainer).
- * Sections stay mounted once opened so a game in progress survives a peek at the Explorer.
+ * Openings: Courses (pick an opening, see every variation, save your favourites), Play (full games vs a
+ * varied opponent), Study (walk the move tree) and Drills (exact-line repertoire trainer).
+ * Sections stay mounted once opened so a game in progress survives a peek at another tab.
  */
 export const OpeningsHub: React.FC<Props> = ({ onNemesisUpdated, initialLine, onTrainLine }) => {
-  const [section, setSection] = useState<Section>(initialLine ? 'drills' : 'play');
-  const [opened, setOpened] = useState<Set<Section>>(new Set([initialLine ? 'drills' : 'play']));
-  const [request, setRequest] = useState<PlayRequest | null>(null);
+  const [section, setSection] = useState<Section>('courses');
+  const [opened, setOpened] = useState<Set<Section>>(new Set<Section>(['courses']));
+  const [playRequest, setPlayRequest] = useState<PlayRequest | null>(null);
+  const [studyRequest, setStudyRequest] = useState<StudyRequest | null>(null);
 
   const go = (s: Section) => {
     setSection(s);
@@ -50,28 +53,48 @@ export const OpeningsHub: React.FC<Props> = ({ onNemesisUpdated, initialLine, on
   return (
     <div className="h-full flex flex-col min-h-0">
       <div className="shrink-0 flex items-center gap-1.5 px-3 py-2 bg-[#1b1a17] border-b border-white/[0.07]">
+        {tab('courses', 'Courses', GraduationCap)}
         {tab('play', 'Play', Swords)}
-        {tab('explore', 'Explore', Library)}
+        {tab('study', 'Study', Library)}
         {tab('drills', 'Drills', BookOpen)}
       </div>
       <div className="flex-1 min-h-0">
         {pane(
+          'courses',
+          <CoursesView
+            active={section === 'courses'}
+            onPlay={(launch) => {
+              setPlayRequest({ ...launch, nonce: Date.now() });
+              go('play');
+            }}
+            onStudy={(ucis) => {
+              setStudyRequest({ ucis, nonce: Date.now() });
+              go('study');
+            }}
+            onDrill={(repId, lineId) => {
+              onTrainLine(repId, lineId);
+              go('drills');
+            }}
+          />
+        )}
+        {pane(
           'play',
           <Suspense fallback={null}>
-            <OpeningPlayView request={request} onNemesisUpdated={onNemesisUpdated} />
+            <OpeningPlayView
+              request={playRequest}
+              onNemesisUpdated={onNemesisUpdated}
+              onBrowse={() => go('courses')}
+            />
           </Suspense>
         )}
         {pane(
-          'explore',
+          'study',
           <Suspense fallback={null}>
             <OpeningExplorerView
+              request={studyRequest}
               onPlay={(launch) => {
-                setRequest({ ...launch, nonce: Date.now() });
+                setPlayRequest({ ...launch, nonce: Date.now() });
                 go('play');
-              }}
-              onTrainLine={(repId, lineId) => {
-                onTrainLine(repId, lineId);
-                go('drills');
               }}
             />
           </Suspense>
