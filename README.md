@@ -66,3 +66,16 @@ browser. To move progress from the browser version, use **Settings → Export** 
 - Each trainer view is code-split and prefetched while idle, so startup only loads the shell + dashboard.
 - Fonts are self-hosted (Latin variable subsets only, ~90 KB total).
 - The Rust shell is compiled with LTO, `opt-level = "s"`, and stripped symbols.
+
+## Releasing & auto-update
+
+1. Bump `version` in `src-tauri/tauri.conf.json` (and `src-tauri/Cargo.toml`).
+2. Tag and push: `git tag v1.0.1 && git push origin v1.0.1`.
+3. The **Release** workflow builds Windows, macOS (Apple Silicon + Intel) and Linux installers,
+   signs the update packages, and publishes them with `latest.json` to GitHub Releases.
+4. Installed apps pick it up via **Settings → Check for updates**.
+
+One-time setup: add the updater private key as repo secrets `TAURI_SIGNING_PRIVATE_KEY`
+(contents of `~/.knightforge/updater.key`) and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` (empty).
+**Back this key up** — without it, installed apps can no longer verify updates. Never commit it.
+Local signed build: `TAURI_SIGNING_PRIVATE_KEY=~/.knightforge/updater.key npm run app:build`.

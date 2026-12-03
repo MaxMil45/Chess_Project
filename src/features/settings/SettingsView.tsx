@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Volume2, VolumeX, Download, Upload, Trash2, Check } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import type { BoardTheme } from '../../types/chess';
+import { UpdaterCard } from './UpdaterCard';
 import { db, exportAllData, importAllData } from '../../db/database';
 
 const THEMES: { id: BoardTheme; label: string; light: string; dark: string }[] = [
@@ -148,6 +149,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onDataChanged }) => 
             </button>
           </div>
         </div>
+
+        <UpdaterCard />
 
         {/* Data Ownership */}
         <div className="rounded-2xl bg-[#1f1e1a] border border-white/[0.07] p-5 space-y-3">
