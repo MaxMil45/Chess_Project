@@ -1,16 +1,39 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { SidebarNav } from './components/layout/SidebarNav';
 import { useAppStore } from './store/useAppStore';
 import { stockfishEngine } from './engine/stockfishController';
 import { db } from './db/database';
 import { DashboardView } from './features/dashboard/DashboardView';
-import { SituationsView } from './features/situations/SituationsView';
-import { PawnRacesView } from './features/pawn-races/PawnRacesView';
-import { OpeningsView } from './features/openings/OpeningsView';
-import { VisionGymView } from './features/vision/VisionGymView';
-import { GameReviewView } from './features/review/GameReviewView';
-import { NemesisView } from './features/nemesis/NemesisView';
-import { SettingsView } from './features/settings/SettingsView';
+
+// Feature views are code-split so the app shell and dashboard paint immediately;
+// each trainer's code loads the first time its tab is opened.
+const SituationsView = lazy(() =>
+  import('./features/situations/SituationsView').then((m) => ({ default: m.SituationsView }))
+);
+const PawnRacesView = lazy(() =>
+  import('./features/pawn-races/PawnRacesView').then((m) => ({ default: m.PawnRacesView }))
+);
+const OpeningsView = lazy(() =>
+  import('./features/openings/OpeningsView').then((m) => ({ default: m.OpeningsView }))
+);
+const VisionGymView = lazy(() =>
+  import('./features/vision/VisionGymView').then((m) => ({ default: m.VisionGymView }))
+);
+const GameReviewView = lazy(() =>
+  import('./features/review/GameReviewView').then((m) => ({ default: m.GameReviewView }))
+);
+const NemesisView = lazy(() =>
+  import('./features/nemesis/NemesisView').then((m) => ({ default: m.NemesisView }))
+);
+const SettingsView = lazy(() =>
+  import('./features/settings/SettingsView').then((m) => ({ default: m.SettingsView }))
+);
+
+const ViewFallback: React.FC = () => (
+  <div className="h-full w-full flex items-center justify-center">
+    <div className="h-8 w-8 rounded-full border-2 border-[#81b64c]/30 border-t-[#81b64c] animate-spin" />
+  </div>
+);
 
 export const App: React.FC = () => {
   const { activeTab, setActiveTab, setEngineReady, setNemesisDueCount } = useAppStore();
@@ -31,6 +54,25 @@ export const App: React.FC = () => {
         console.error('Failed to boot local Stockfish 19 WASM:', err);
       });
     refreshNemesisCount();
+
+    // Warm the remaining view chunks once the UI is idle so tab switches are instant.
+    const prefetch = () => {
+      void import('./features/situations/SituationsView');
+      void import('./features/pawn-races/PawnRacesView');
+      void import('./features/openings/OpeningsView');
+      void import('./features/vision/VisionGymView');
+      void import('./features/review/GameReviewView');
+      void import('./features/nemesis/NemesisView');
+      void import('./features/settings/SettingsView');
+    };
+    const hasIdle = typeof window.requestIdleCallback === 'function';
+    const idleId = hasIdle
+      ? window.requestIdleCallback(prefetch, { timeout: 3000 })
+      : window.setTimeout(prefetch, 1500);
+    return () => {
+      if (hasIdle) window.cancelIdleCallback(idleId);
+      else window.clearTimeout(idleId);
+    };
   }, [setEngineReady, refreshNemesisCount]);
 
   const handleJumpToSituation = (drillId: string) => {
@@ -47,6 +89,7 @@ export const App: React.FC = () => {
     <div className="h-screen w-screen overflow-hidden flex bg-[#161512] text-[#e8e6e1]">
       <SidebarNav />
       <main className="flex-1 min-w-0 h-full overflow-hidden">
+        <Suspense fallback={<ViewFallback />}>
         {activeTab === 'dashboard' && (
           <DashboardView
             onJumpToSituation={handleJumpToSituation}
@@ -81,6 +124,7 @@ export const App: React.FC = () => {
         {activeTab === 'settings' && (
           <SettingsView onDataChanged={refreshNemesisCount} />
         )}
+        </Suspense>
       </main>
     </div>
   );

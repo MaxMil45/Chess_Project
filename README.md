@@ -32,3 +32,37 @@ Open the local URL printed by Vite (typically `http://localhost:5173`).
 - `npm run dev` — Start the local dev server
 - `npm run build` — Typecheck and build the production bundle
 - `npm run verify-drills` — Run Stockfish 19 locally against every drill & opening line to verify FEN legality and evaluations
+- `npm run app:dev` — Run KnightForge as a desktop window with hot reload
+- `npm run app:build` — Build the optimized Windows app + installers
+
+## Desktop App (Windows)
+
+KnightForge ships as a native desktop app built with [Tauri 2](https://tauri.app). It uses the
+WebView2 runtime that comes with Windows 11, so the installer is only ~2.5 MB.
+
+**Prerequisites (one-time):** Node 20+, the Rust toolchain (`rustup`), and the
+Visual Studio C++ Build Tools.
+
+```bash
+npm install
+npm run app:build
+```
+
+Outputs, in `src-tauri/target/release/`:
+
+| File | Use |
+| --- | --- |
+| `bundle/nsis/KnightForge_<ver>_x64-setup.exe` | Recommended installer (per-user, no admin needed) |
+| `bundle/msi/KnightForge_<ver>_x64_en-US.msi` | MSI installer for managed installs |
+| `knightforge.exe` | Portable executable (needs WebView2, preinstalled on Windows 11) |
+
+The app runs fully offline: Stockfish 19 (WASM), fonts and all drills are bundled, and a
+strict Content-Security-Policy blocks all outbound network requests. Your progress lives in
+the app's own IndexedDB store under `%LOCALAPPDATA%\com.knightforge.app`, separate from any
+browser. To move progress from the browser version, use **Settings → Export** there and
+**Import** in the app.
+
+### Performance notes
+- Each trainer view is code-split and prefetched while idle, so startup only loads the shell + dashboard.
+- Fonts are self-hosted (Latin variable subsets only, ~90 KB total).
+- The Rust shell is compiled with LTO, `opt-level = "s"`, and stripped symbols.
