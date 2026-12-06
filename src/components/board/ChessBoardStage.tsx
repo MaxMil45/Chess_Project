@@ -102,6 +102,11 @@ export const ChessBoardStage: React.FC<ChessBoardStageProps> = ({
         const list = map.get(m.from as Key) ?? [];
         if (!list.includes(m.to as Key)) list.push(m.to as Key);
         map.set(m.from as Key, list);
+        // Castling can also be played by moving the king onto its own rook.
+        if (m.flags.includes('k') || m.flags.includes('q')) {
+          const rookSq = (m.flags.includes('k') ? 'h' : 'a') + m.from[1];
+          if (!list.includes(rookSq as Key)) list.push(rookSq as Key);
+        }
       }
     }
 
@@ -151,6 +156,13 @@ export const ChessBoardStage: React.FC<ChessBoardStageProps> = ({
             if (calcLockRef.current) return;
             const chess = new Chess(fenRef.current);
             const piece = chess.get(orig as any);
+            // King moved onto its own rook = castling; translate to the king's real destination.
+            const target = chess.get(dest as any);
+            if (piece?.type === 'k' && target?.type === 'r' && target.color === piece.color) {
+              const castleTo = (dest[0] === 'h' ? 'g' : 'c') + dest[1];
+              onMoveRef.current?.(orig, castleTo);
+              return;
+            }
             const isPromo =
               piece?.type === 'p' &&
               ((piece.color === 'w' && dest[1] === '8') ||

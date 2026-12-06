@@ -1,6 +1,7 @@
 import React, { Suspense, lazy, useState } from 'react';
-import { BookOpen, GraduationCap, Library, Swords } from 'lucide-react';
+import { BookOpen, GraduationCap, Library, Lightbulb, Swords } from 'lucide-react';
 import { OpeningsView } from './OpeningsView';
+import { LearnView, type LearnRequest } from './LearnView';
 import { CoursesView } from './CoursesView';
 import type { PlayRequest } from './OpeningPlayView';
 import type { StudyRequest } from '../explorer/OpeningExplorerView';
@@ -12,7 +13,7 @@ const OpeningExplorerView = lazy(() =>
   import('../explorer/OpeningExplorerView').then((m) => ({ default: m.OpeningExplorerView }))
 );
 
-type Section = 'courses' | 'play' | 'study' | 'drills';
+type Section = 'learn' | 'courses' | 'play' | 'study' | 'drills';
 
 interface Props {
   onNemesisUpdated: () => void;
@@ -21,14 +22,15 @@ interface Props {
 }
 
 /**
- * Openings: Courses (pick an opening, see every variation, save your favourites), Play (full games vs a
+ * Openings: Learn (guided lessons and quizzes), Courses (pick an opening, see every variation, save your favourites), Play (full games vs a
  * varied opponent), Study (walk the move tree) and Drills (exact-line repertoire trainer).
  * Sections stay mounted once opened so a game in progress survives a peek at another tab.
  */
 export const OpeningsHub: React.FC<Props> = ({ onNemesisUpdated, initialLine, onTrainLine }) => {
-  const [section, setSection] = useState<Section>('courses');
-  const [opened, setOpened] = useState<Set<Section>>(new Set<Section>(['courses']));
+  const [section, setSection] = useState<Section>('learn');
+  const [opened, setOpened] = useState<Set<Section>>(new Set<Section>(['learn']));
   const [playRequest, setPlayRequest] = useState<PlayRequest | null>(null);
+  const [learnRequest, setLearnRequest] = useState<LearnRequest | null>(null);
   const [studyRequest, setStudyRequest] = useState<StudyRequest | null>(null);
 
   const go = (s: Section) => {
@@ -53,6 +55,7 @@ export const OpeningsHub: React.FC<Props> = ({ onNemesisUpdated, initialLine, on
   return (
     <div className="h-full flex flex-col min-h-0">
       <div className="shrink-0 flex items-center gap-1.5 px-3 py-2 bg-[#1b1a17] border-b border-white/[0.07]">
+        {tab('learn', 'Learn', Lightbulb)}
         {tab('courses', 'Courses', GraduationCap)}
         {tab('play', 'Play', Swords)}
         {tab('study', 'Study', Library)}
@@ -60,9 +63,23 @@ export const OpeningsHub: React.FC<Props> = ({ onNemesisUpdated, initialLine, on
       </div>
       <div className="flex-1 min-h-0">
         {pane(
+          'learn',
+          <LearnView
+            request={learnRequest}
+            onPlay={(launch) => {
+              setPlayRequest({ ...launch, nonce: Date.now() });
+              go('play');
+            }}
+          />
+        )}
+        {pane(
           'courses',
           <CoursesView
             active={section === 'courses'}
+            onLearn={(launch) => {
+              setLearnRequest({ ...launch, nonce: Date.now() });
+              go('learn');
+            }}
             onPlay={(launch) => {
               setPlayRequest({ ...launch, nonce: Date.now() });
               go('play');

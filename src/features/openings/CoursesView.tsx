@@ -14,6 +14,7 @@ interface Props {
   /** True while this tab is on screen (progress is re-read each time it is shown). */
   active: boolean;
   onPlay: (launch: PlayLaunch) => void;
+  onLearn: (launch: PlayLaunch) => void;
   onStudy: (ucis: string[]) => void;
   onDrill: (repId: string, lineId: string) => void;
 }
@@ -21,7 +22,7 @@ interface Props {
 const compactMoves = (pgn: string) => pgn.replace(/(\d+)\.\s+/g, '$1.');
 const MAIN = '__main__';
 
-export const CoursesView: React.FC<Props> = ({ active, onPlay, onStudy, onDrill }) => {
+export const CoursesView: React.FC<Props> = ({ active, onPlay, onLearn, onStudy, onDrill }) => {
   const { boardTheme } = useAppStore();
   const saved = useSavedOpenings();
 
@@ -156,6 +157,11 @@ export const CoursesView: React.FC<Props> = ({ active, onPlay, onStudy, onDrill 
   const playChapter = (key: string, entryName: string) => {
     const ucis = chapterUcis.get(key);
     if (ucis && ucis.length) onPlay({ ucis, color, name: entryName });
+  };
+
+  const learnChapter = (key: string, entryName: string) => {
+    const ucis = chapterUcis.get(key);
+    if (ucis && ucis.length) onLearn({ ucis, color, name: entryName });
   };
 
   const playRandom = () => {
@@ -338,10 +344,16 @@ export const CoursesView: React.FC<Props> = ({ active, onPlay, onStudy, onDrill 
               )}
 
               <button
-                onClick={() => playChapter(selected.key, selected.entry.n)}
+                onClick={() => learnChapter(selected.key, selected.entry.n)}
                 className="w-full py-2.5 rounded-xl bg-[#81b64c] hover:bg-[#8fc455] text-[#161512] text-sm font-extrabold flex items-center justify-center gap-2 cursor-pointer"
               >
-                <Play className="w-4 h-4 fill-current" /> Play this variation
+                <GraduationCap className="w-4 h-4" /> Learn this variation
+              </button>
+              <button
+                onClick={() => playChapter(selected.key, selected.entry.n)}
+                className="w-full py-2 rounded-xl bg-[#2c2a26] hover:bg-[#383631] text-zinc-100 text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <Play className="w-3.5 h-3.5 fill-current" /> Play it against the computer
               </button>
               <div className="grid grid-cols-2 gap-2">
                 <button

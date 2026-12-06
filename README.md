@@ -16,7 +16,7 @@ A clean, Chess.com-inspired chess training suite running **100% locally in your 
 - **Stats (`Stats`)**: type your Chess.com username for your all-time records straight from Chess.com's free public data: current and best rating for rapid, blitz, bullet and daily (with dates), win/draw/loss and timeout rates, best puzzle rating and Puzzle Rush. One click downloads your full game history (stored on your computer; later updates only fetch new months) for longest win/loss streaks, biggest upset, highest-rated win, busiest day, best month, rating history charts, how you win and lose, your openings with scores, and your results by weekday and time of day.
 - **Vision Speed Gym (`Vision`)**: 3 zero-AI pattern-reflex blitz drills—**Race the Pawn** (you move as White: push the pawn if it outruns the king, otherwise move your king), **Hanging Piece Sniper** (click undefended pieces on real middlegames), and **Blind Coordinate Blitz** with personal best tracking.
 - **Game Review with Chess.com import (`Review`)**: type your Chess.com username to list your recent games (free public API, only the username is sent; no Premium needed) or paste any PGN. Stockfish 19 grades every move locally and writes a plain-language note for each mistake (hung piece, missed mate, missed capture, error in time trouble using the PGN clocks). A **Coach report** shows the turning point, where you left opening theory, accuracy by phase, what to work on, and your key moments. **Turn mistakes into puzzles** sends the exact positions to the Nemesis Deck with the explanation, **Try it yourself** opens a live What-If sandbox from the position before your mistake, and every analysed game is kept in **My games** with habits across games (error rate by phase, most common mistake types). Saved games are included in the Settings backup. **Progress & plan** analyses your last 5/10/20 Chess.com games in one click, estimates your rating (results vs your opponents plus move quality), detects habits like not castling or leaving pieces undeveloped, and builds a training plan with one-click puzzles from your own mistakes (filterable by type in Nemesis). Grading follows Chess.com's tiers (Brilliant, Great, Best, Excellent, Good, Book, Inaccuracy, Mistake, Miss, Blunder), softens the evaluation curve for lower-rated players and re-checks questionable moves at a deeper search before calling them mistakes.
-- **Daily Workout & 28-Day Streak Heatmap (`Home`)**: Guided 10-minute 4-step daily training circuit + local streak & consistency tracker.
+- **Today (`Home`)**: a short plan that adapts to you (due Nemesis cards, the top weakness found in your reviewed games, an opening to learn, a warm-up, a calculation drill), plus streak, 4-week consistency and progress bars.
 - **Auto-Captured Nemesis Deck (`Nemesis`)**: Any move dropping ≥12% win probability is automatically saved to your local IndexedDB spaced-repetition deck so you eliminate recurring blind spots.
 
 ## Quick Start
@@ -83,8 +83,14 @@ Local signed build: `TAURI_SIGNING_PRIVATE_KEY=~/.knightforge/updater.key npm ru
 
 ## Openings
 
-**Openings** is the home screen and has four tabs:
+**Openings** has five tabs:
 
+- **Learn** - the teaching mode. Choose your colour and what your opponent played ("White opened 1.e4");
+  you see every sound reply with the reason behind it, a "still to bring out" checklist (knights,
+  bishops, castling) and the plan that follows. **Learn this** walks the whole opening from move 1 with an
+  explanation of every move and the alternatives; **Test me** has you play your side from memory with
+  hints; **Quiz me** drops you into random positions ("they played Nc3 - what do you bring out?").
+  All explanations are generated from the opening book and chess rules, no AI.
 - **Courses** - one course per opening (149 of them: Four Knights, Caro-Kann, Sicilian...). A course
   page lists every variation as a chapter, with a board preview, an honest engine verdict for your side
   ("Equal", "Risky for you" for gambits...) and a "replies faced" progress bar. Press **Save to my
