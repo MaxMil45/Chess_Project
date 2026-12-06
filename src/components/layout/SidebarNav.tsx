@@ -19,8 +19,8 @@ const NAV_ITEMS: {
   label: string;
   icon: React.FC<{ className?: string }>;
 }[] = [
-  { id: 'openings', label: 'Openings', icon: BookOpen },
   { id: 'dashboard', label: 'Home', icon: LayoutDashboard },
+  { id: 'openings', label: 'Openings', icon: BookOpen },
   { id: 'situations', label: 'Situations', icon: Swords },
   { id: 'pawn-races', label: 'Pawn Races', icon: Flag },
   { id: 'vision', label: 'Vision', icon: Crosshair },
