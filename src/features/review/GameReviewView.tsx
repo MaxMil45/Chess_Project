@@ -406,6 +406,16 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
     setOrientation(m.color === 'w' ? 'white' : 'black');
   };
 
+  const moveBadge =
+    activeMove && activeMove.classification && !sandboxFen
+      ? (() => {
+          const meta = getClassificationMeta(activeMove.classification);
+          return meta.symbol
+            ? { square: activeMove.uci.slice(2, 4), symbol: meta.symbol, color: meta.color }
+            : null;
+        })()
+      : null;
+
   const showCoachNote = activeMove?.reason && !sandboxFen;
   const coachMeta = getClassificationMeta(activeMove?.classification);
 
@@ -504,6 +514,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
         )}
         {analysed && (
           <div className="rounded-xl bg-[#22211d] border border-white/[0.05] p-2.5 grid grid-cols-2 gap-x-3 gap-y-1 text-[11px]">
+            <div className="flex justify-between"><span className="text-teal-300 font-semibold">!! Brilliant</span><span className="font-mono font-bold">{summary.counts.brilliant}</span></div>
             <div className="flex justify-between"><span className="text-sky-400 font-semibold">! Great</span><span className="font-mono font-bold">{summary.counts.great}</span></div>
             <div className="flex justify-between"><span className="text-[#81b64c] font-semibold">★ Best</span><span className="font-mono font-bold">{summary.counts.best}</span></div>
             <div className="flex justify-between"><span className="text-amber-300 font-semibold">?! Inaccuracy</span><span className="font-mono font-bold">{summary.counts.inaccuracy}</span></div>
@@ -591,6 +602,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
                 showBoardVision={showBoardVision}
                 showPawnGeometry={showPawnGeometry}
                 customArrows={reviewArrows}
+                badge={moveBadge}
               />
             </div>
           </div>

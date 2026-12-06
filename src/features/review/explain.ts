@@ -67,6 +67,21 @@ function mateAgainst(score: EvalScore | undefined, color: Color): number | null 
   return bad ? Math.abs(score.value) : null;
 }
 
+/**
+ * True when the move gives up real material (at least a minor piece net, after the obvious
+ * recaptures in the engine's line) - the raw material for a "brilliant" label.
+ */
+export function isSacrifice(fenBefore: string, uci: string, replyPv: string[], color: Color): boolean {
+  const chess = new Chess(fenBefore);
+  const base = balance(chess, color);
+  const m = tryMoveUci(chess, uci);
+  if (!m || m.promotion) return false;
+  const n = replyPv.length >= 2 ? Math.min(4, replyPv.length - (replyPv.length % 2)) : 0;
+  if (n === 0) return false;
+  const r = play(chess.fen(), replyPv, n);
+  return base - balance(r.chess, color) >= 2;
+}
+
 export interface ExplainInput {
   fenBefore: string;
   color: Color;
@@ -98,6 +113,12 @@ const BAD: MoveClassification[] = ['inaccuracy', 'mistake', 'blunder'];
 export function explainMove(input: ExplainInput): Explanation | null {
   const { classification, color, bestSan, san } = input;
 
+  if (classification === 'brilliant') {
+    return {
+      reason: `Brilliant! ${san} gives up material, but the engine confirms it is the strongest move and your position holds up. Sacrifices like this are easy to miss.`,
+      tags: [],
+    };
+  }
   if (classification === 'great') {
     return { reason: `Only move! ${san} was the one move that kept your position healthy.`, tags: [] };
   }

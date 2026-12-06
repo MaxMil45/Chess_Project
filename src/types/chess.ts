@@ -13,6 +13,7 @@ export interface EngineLine {
 }
 
 export type MoveClassification =
+  | 'brilliant'
   | 'great'
   | 'best'
   | 'good'

@@ -32,7 +32,7 @@ export interface PhaseStat {
 
 export interface GameSummary {
   accuracy: { w: number | null; b: number | null };
-  counts: Record<'great' | 'best' | 'good' | 'book' | 'inaccuracy' | 'mistake' | 'blunder', number>;
+  counts: Record<'brilliant' | 'great' | 'best' | 'good' | 'book' | 'inaccuracy' | 'mistake' | 'blunder', number>;
   phases: Record<GamePhase, PhaseStat>;
   tags: Partial<Record<MistakeTag, number>>;
   /** Your biggest errors, worst first. */
@@ -50,7 +50,7 @@ export function summarize(moves: AnalyzedMove[], userColor: Color): GameSummary 
   const bd = drops('b');
   const mine = moves.filter((m) => m.color === userColor);
 
-  const counts = { great: 0, best: 0, good: 0, book: 0, inaccuracy: 0, mistake: 0, blunder: 0 };
+  const counts = { brilliant: 0, great: 0, best: 0, good: 0, book: 0, inaccuracy: 0, mistake: 0, blunder: 0 };
   for (const m of mine) {
     if (m.classification && m.classification in counts) {
       counts[m.classification as keyof typeof counts]++;

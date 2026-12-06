@@ -8,7 +8,7 @@ import {
 } from '../../engine/moveClassifier';
 import { uciToSan } from '../../utils/chessHelpers';
 import { loadOpeningTree } from '../../data/openingTree';
-import { explainMove, gamePhase } from './explain';
+import { explainMove, gamePhase, isSacrifice } from './explain';
 
 export interface ParsedGame {
   moves: AnalyzedMove[];
@@ -125,6 +125,16 @@ export async function analyzeGame(
       });
       const drop = graded.drop;
       let classification = graded.classification;
+
+      if (
+        (classification === 'best' || classification === 'great') &&
+        drop <= 1.2 &&
+        winBefore < 85 &&
+        winAfter >= 50 &&
+        isSacrifice(mv.fenBefore, mv.uci, next.lines[0]?.pv ?? [], mv.color)
+      ) {
+        classification = 'brilliant';
+      }
 
       const inBook = i < bookPlies;
       if (inBook && (classification === 'best' || classification === 'good' || classification === 'great')) {

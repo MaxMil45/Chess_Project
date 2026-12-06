@@ -29,6 +29,8 @@ interface ChessBoardStageProps {
   onSquareClick?: (square: string) => void;
   calculationLockMode?: boolean;
   hideCoordinates?: boolean;
+  /** A small medal on a square's top-right corner, e.g. the move-quality symbol in Review. */
+  badge?: { square: string; symbol: string; color: string } | null;
 }
 
 function squareToSvgCenter(sq: string, orientation: 'white' | 'black'): { x: number; y: number } {
@@ -60,6 +62,7 @@ export const ChessBoardStage: React.FC<ChessBoardStageProps> = ({
   onSquareClick,
   calculationLockMode = false,
   hideCoordinates = false,
+  badge = null,
 }) => {
   const boardRef = useRef<HTMLDivElement | null>(null);
   const cgRef = useRef<Api | null>(null);
@@ -425,6 +428,25 @@ export const ChessBoardStage: React.FC<ChessBoardStageProps> = ({
             })}
           </g>
         )}
+
+        {/* Move-quality badge (Review) */}
+        {badge && (() => {
+          const r = squareToSvgRect(badge.square, orientation);
+          return (
+            <g transform={`translate(${r.x + 82}, ${r.y + 18})`}>
+              <circle r={22} fill={badge.color} stroke="#161512" strokeWidth={4} />
+              <text
+                textAnchor="middle"
+                dominantBaseline="central"
+                fill="#ffffff"
+                fontSize={badge.symbol.length > 1 ? 21 : 26}
+                fontWeight="900"
+              >
+                {badge.symbol}
+              </text>
+            </g>
+          );
+        })()}
 
         {/* Custom Arrows (Best Move, Hint, Calculation Lock Ghost Moves) */}
         {customArrows.map((arr, idx) => {

@@ -78,6 +78,8 @@ export function getClassificationMeta(c?: MoveClassification): {
   bg: string;
 } {
   switch (c) {
+    case 'brilliant':
+      return { symbol: '!!', label: 'Brilliant', color: '#26c2a3', bg: 'rgba(38,194,163,0.2)' };
     case 'great':
       return { symbol: '!', label: 'Great Only-Move', color: '#5c9ce6', bg: 'rgba(92,156,230,0.18)' };
     case 'best':
