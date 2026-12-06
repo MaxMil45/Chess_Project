@@ -108,7 +108,7 @@ export interface Explanation {
   tags: MistakeTag[];
 }
 
-const BAD: MoveClassification[] = ['inaccuracy', 'mistake', 'blunder'];
+const BAD: MoveClassification[] = ['inaccuracy', 'mistake', 'blunder', 'miss'];
 
 export function explainMove(input: ExplainInput): Explanation | null {
   const { classification, color, bestSan, san } = input;

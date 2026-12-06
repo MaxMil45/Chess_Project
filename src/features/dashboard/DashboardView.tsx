@@ -180,7 +180,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   <div>
                     <div className="text-xs font-bold text-white">Warmup: Vision Speed Gym</div>
                     <div className="text-[11px] text-zinc-400">
-                      45s Rule-of-the-Square Flash or Hanging Piece Sniper
+                      45s Race the Pawn or Hanging Piece Sniper
                     </div>
                   </div>
                 </div>
@@ -334,7 +334,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               tab: 'vision' as const,
               title: 'Vision Speed Gym',
               stat: '3 Blitz Drills',
-              desc: 'Rule-of-the-Square Flash, Hanging Piece Sniper, and Blind Coordinate Sprint.',
+              desc: 'Race the Pawn, Hanging Piece Sniper, and Blind Coordinate Sprint.',
               icon: Crosshair,
               accent: 'text-violet-400 bg-violet-500/15 border-violet-500/30',
             },

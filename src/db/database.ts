@@ -3,7 +3,10 @@ import type {
   ActivityDay,
   DrillProgress,
   NemesisCard,
+  MistakeTag,
   NemesisSource,
+  ArchiveGame,
+  ArchiveMonth,
   OpeningRepertoire,
   ReviewedGame,
   SituationDrill,
@@ -16,6 +19,8 @@ class ChessDojoDB extends Dexie {
   customRepertoires!: EntityTable<OpeningRepertoire, 'id'>;
   activityLog!: EntityTable<ActivityDay, 'dateKey'>;
   reviewedGames!: EntityTable<ReviewedGame, 'id'>;
+  archiveGames!: EntityTable<ArchiveGame, 'id'>;
+  archiveMonths!: EntityTable<ArchiveMonth, 'key'>;
 
   constructor() {
     super('KnightForgeChessDB');
@@ -39,6 +44,17 @@ class ChessDojoDB extends Dexie {
       customRepertoires: 'id, color',
       activityLog: 'dateKey',
       reviewedGames: 'id, playedAt, analyzedAt',
+    });
+    // Chess.com history used by the Stats page (re-downloadable, so not part of the backup).
+    this.version(4).stores({
+      nemesisCards: 'id, dueAt, sourceModule, createdAt',
+      drillProgress: 'drillId, module, lastPlayedAt, dueAt',
+      customSituations: 'id, category',
+      customRepertoires: 'id, color',
+      activityLog: 'dateKey',
+      reviewedGames: 'id, playedAt, analyzedAt',
+      archiveGames: 'id, user, month, endTime',
+      archiveMonths: 'key, user',
     });
   }
 }
@@ -115,6 +131,7 @@ export async function addNemesisMistake(params: {
   yourBadMoveSan: string;
   winProbDrop: number;
   why?: string;
+  tags?: MistakeTag[];
   sourceModule: NemesisSource;
   sourceTitle: string;
 }): Promise<NemesisCard> {
@@ -131,6 +148,7 @@ export async function addNemesisMistake(params: {
       ...match,
       yourBadMoveSan: params.yourBadMoveSan,
       why: params.why ?? match.why,
+      tags: params.tags ?? match.tags,
       winProbDrop: Math.max(match.winProbDrop, Math.round(params.winProbDrop)),
       dueAt: now,
       lapses: match.lapses + 1,
@@ -148,6 +166,7 @@ export async function addNemesisMistake(params: {
     yourBadMoveSan: params.yourBadMoveSan,
     winProbDrop: Math.round(params.winProbDrop),
     why: params.why,
+    tags: params.tags,
     sourceModule: params.sourceModule,
     sourceTitle: params.sourceTitle,
     createdAt: now,

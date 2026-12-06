@@ -9,7 +9,8 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import { db } from '../../db/database';
-import type { NemesisCard } from '../../types/chess';
+import type { MistakeTag, NemesisCard } from '../../types/chess';
+import { TAG_LABEL } from '../review/gameStats';
 import { useAppStore } from '../../store/useAppStore';
 import { ChessBoardStage, type BoardArrow } from '../../components/board/ChessBoardStage';
 import { playMoveSound, tryMove } from '../../utils/chessHelpers';
@@ -33,6 +34,7 @@ export const NemesisView: React.FC<NemesisViewProps> = ({ onNemesisUpdated }) =>
   const [failedAttempt, setFailedAttempt] = useState(false);
   const [hintArrow, setHintArrow] = useState<BoardArrow | null>(null);
   const [message, setMessage] = useState<string>('');
+  const [filter, setFilter] = useState<MistakeTag | null>(null);
 
   const loadCards = useCallback(async () => {
     const all = await db.nemesisCards.orderBy('dueAt').toArray();
@@ -49,7 +51,12 @@ export const NemesisView: React.FC<NemesisViewProps> = ({ onNemesisUpdated }) =>
     loadCards();
   }, [loadCards]);
 
-  const activeCard = cards.find((c) => c.id === selectedId) || cards[0] || null;
+  const tagsPresent = Array.from(new Set(cards.flatMap((c) => c.tags ?? []))).filter((t) => t !== 'positional') as MistakeTag[];
+  const visible = filter ? cards.filter((c) => c.tags?.includes(filter)) : cards;
+  useEffect(() => {
+    if (filter && !cards.some((c) => c.tags?.includes(filter))) setFilter(null);
+  }, [cards, filter]);
+  const activeCard = visible.find((c) => c.id === selectedId) || visible[0] || null;
 
   useEffect(() => {
     if (activeCard) {
@@ -140,8 +147,23 @@ export const NemesisView: React.FC<NemesisViewProps> = ({ onNemesisUpdated }) =>
           <p className="text-[11px] text-zinc-400">Your personal auto-captured blind spots</p>
         </div>
 
+        {tagsPresent.length > 0 && (
+          <div className="flex flex-wrap gap-1 px-2 pt-2">
+            {[null, ...tagsPresent].map((t) => (
+              <button
+                key={t ?? 'all'}
+                onClick={() => setFilter(t)}
+                className={`px-2 py-0.5 rounded-full text-[10px] font-bold cursor-pointer ${
+                  filter === t ? 'bg-rose-500/25 text-rose-200 ring-1 ring-rose-500/50' : 'bg-[#2a2925] text-zinc-400'
+                }`}
+              >
+                {t ? TAG_LABEL[t] : 'All'}
+              </button>
+            ))}
+          </div>
+        )}
         <div className="flex-1 overflow-y-auto p-2 space-y-1.5">
-          {cards.map((c) => {
+          {visible.map((c) => {
             const active = c.id === activeCard.id;
             const due = c.dueAt <= Date.now();
             return (

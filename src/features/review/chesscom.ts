@@ -26,7 +26,7 @@ export interface ImportedGame {
 }
 
 const API = 'https://api.chess.com/pub/player';
-const DRAW_RESULTS = new Set([
+export const DRAW_RESULTS = new Set([
   'agreed',
   'repetition',
   'stalemate',
@@ -41,7 +41,7 @@ export function validUsername(name: string): boolean {
   return /^[A-Za-z0-9_-]{2,25}$/.test(name.trim());
 }
 
-async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
+export async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
   let res: Response;
   try {
     res = await fetch(url, { signal, headers: { Accept: 'application/json' } });
@@ -55,7 +55,7 @@ async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
   return (await res.json()) as T;
 }
 
-function openingFromEco(url?: string): string | undefined {
+export function openingFromEco(url?: string): string | undefined {
   if (!url) return undefined;
   const slug = url.split('/').pop() ?? '';
   // "Modern-Defense-3.Nc3-Bg7-4.Nf3" -> "Modern Defense"
@@ -63,12 +63,12 @@ function openingFromEco(url?: string): string | undefined {
   return name || undefined;
 }
 
-interface RawPlayer {
+export interface RawPlayer {
   username: string;
   rating?: number;
   result: string;
 }
-interface RawGame {
+export interface RawGame {
   url: string;
   pgn?: string;
   rules: string;

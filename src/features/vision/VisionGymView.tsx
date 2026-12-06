@@ -32,7 +32,7 @@ function randInt(min: number, max: number): number {
 /**
  * Generates an instant, razor-sharp Rule-of-the-Square flash position:
  * 1 White passed pawn (rank 2..6) vs Black king near the edge of the square,
- * with random side-to-move (White or Black!).
+ * and White (you) to move.
  */
 function makeSquareFlashPosition(): {
   fen: string;
@@ -43,7 +43,7 @@ function makeSquareFlashPosition(): {
   for (let tries = 0; tries < 50; tries++) {
     const pFile = randInt(0, 7);
     const pRank = randInt(2, 6);
-    const turn: 'w' | 'b' = Math.random() < 0.5 ? 'w' : 'b';
+    const turn: 'w' | 'b' = 'w'; // you always move, as White
     const effDist = 8 - (pRank === 2 ? 3 : pRank);
     const radius = turn === 'w' ? Math.max(1, effDist - 1) : effDist;
 
@@ -276,16 +276,10 @@ export const VisionGymView: React.FC = () => {
     [running, revealSquareOverlay, squareDrill.inside]
   );
 
-  // Keyboard shortcuts 1 / 2 for Rule-of-the-Square Flash Quiz
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (mode !== 'square' || !running) return;
-      if (e.key === '1') handleSquareAnswer(true);
-      if (e.key === '2') handleSquareAnswer(false);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [mode, running, handleSquareAnswer]);
+  // You move a piece: pushing the pawn means "it can run", anything else means "the king catches it".
+  const handleSquareMove = (from: string) => {
+    handleSquareAnswer(from !== squareDrill.pawnSq);
+  };
 
   // Square click handler for Hanging Sniper & Coordinate Blitz
   const handleBoardSquareClick = (sq: string) => {
@@ -368,8 +362,8 @@ export const VisionGymView: React.FC = () => {
             [
               {
                 id: 'square' as const,
-                title: 'Rule-of-the-Square Flash',
-                desc: 'Instantly judge if the king catches the passed pawn before seeing the box.',
+                title: 'Race the Pawn',
+                desc: 'You move as White. Push the pawn if it outruns the king, otherwise move your own king.',
                 icon: Compass,
                 best: bests.square,
               },
@@ -496,7 +490,9 @@ export const VisionGymView: React.FC = () => {
               fen={activeFen}
               orientation={mode === 'coord' ? coordOrientation : 'white'}
               theme={boardTheme}
-              interactive={false}
+              interactive={mode === 'square' && running && !revealSquareOverlay}
+              allowedColor="w"
+              onMove={(from) => handleSquareMove(from)}
               showPawnGeometry={mode === 'square' && revealSquareOverlay}
               highlightedSquares={highlights}
               onSquareClick={handleBoardSquareClick}
@@ -522,14 +518,14 @@ export const VisionGymView: React.FC = () => {
                     {timeLeft === 0
                       ? `Time’s Up! Final Score: ${score}`
                       : mode === 'square'
-                      ? 'Rule-of-the-Square Flash'
+                      ? 'Race the Pawn'
                       : mode === 'sniper'
                       ? 'Hanging Piece Sniper'
                       : 'Coordinate Blitz'}
                   </div>
                   <p className="text-xs text-zinc-400 leading-relaxed">
                     {mode === 'square'
-                      ? 'Judge whether Black’s king catches White’s passed pawn. Watch who has the move!'
+                      ? 'You are White and it is your move. If your pawn can outrun the black king, drag the pawn forward. If the king would catch it, drag your own king instead.'
                       : mode === 'sniper'
                       ? 'Click every undefended piece under attack on the board!'
                       : 'Click the displayed algebraic coordinate as fast as possible!'}
@@ -547,53 +543,29 @@ export const VisionGymView: React.FC = () => {
 
           {/* Bottom Interactive Controls per Mode */}
           {mode === 'square' && (
-            <div className="space-y-2">
-              <div className="flex items-center justify-between text-xs px-1">
-                <span className="font-bold text-white">
-                  Side to move:{' '}
-                  <span
-                    className={
-                      squareDrill.turn === 'w' ? 'text-emerald-300' : 'text-amber-300'
-                    }
-                  >
-                    {squareDrill.turn === 'w' ? 'WHITE TO MOVE' : 'BLACK TO MOVE'}
-                  </span>
+            <div className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl bg-[#21201d] border border-white/[0.07] text-xs">
+              <span className="text-zinc-200">
+                <strong className="text-emerald-300">White to move.</strong> Pawn can run? Drag the{' '}
+                <strong>pawn</strong>. King catches it? Drag your <strong>king</strong>.
+              </span>
+              {lastFlashResult && (
+                <span
+                  className={`font-bold flex items-center gap-1 shrink-0 ${
+                    lastFlashResult === 'correct' ? 'text-emerald-400' : 'text-rose-400'
+                  }`}
+                >
+                  {lastFlashResult === 'correct' ? (
+                    <>
+                      <CheckCircle2 className="w-4 h-4" /> Correct!
+                    </>
+                  ) : (
+                    <>
+                      <XCircle className="w-4 h-4" />{' '}
+                      {squareDrill.inside ? 'The king catches it!' : 'The pawn could queen!'}
+                    </>
+                  )}
                 </span>
-                {lastFlashResult && (
-                  <span
-                    className={`font-bold flex items-center gap-1 ${
-                      lastFlashResult === 'correct' ? 'text-emerald-400' : 'text-rose-400'
-                    }`}
-                  >
-                    {lastFlashResult === 'correct' ? (
-                      <>
-                        <CheckCircle2 className="w-4 h-4" /> Correct!
-                      </>
-                    ) : (
-                      <>
-                        <XCircle className="w-4 h-4" />{' '}
-                        {squareDrill.inside ? 'King WAS inside!' : 'Pawn QUEENS!'}
-                      </>
-                    )}
-                  </span>
-                )}
-              </div>
-              <div className="grid grid-cols-2 gap-2.5">
-                <button
-                  disabled={!running || revealSquareOverlay}
-                  onClick={() => handleSquareAnswer(true)}
-                  className="py-3 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 disabled:opacity-40 border border-amber-500/40 text-amber-200 font-bold text-sm transition cursor-pointer"
-                >
-                  [1] King Catches (Inside Square)
-                </button>
-                <button
-                  disabled={!running || revealSquareOverlay}
-                  onClick={() => handleSquareAnswer(false)}
-                  className="py-3 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 disabled:opacity-40 border border-emerald-500/40 text-emerald-200 font-bold text-sm transition cursor-pointer"
-                >
-                  [2] Pawn Queens (Outside Square)
-                </button>
-              </div>
+              )}
             </div>
           )}
 

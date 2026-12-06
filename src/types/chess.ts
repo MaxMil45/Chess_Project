@@ -16,10 +16,12 @@ export type MoveClassification =
   | 'brilliant'
   | 'great'
   | 'best'
+  | 'excellent'
   | 'good'
   | 'inaccuracy'
   | 'mistake'
   | 'blunder'
+  | 'miss'
   | 'book';
 
 export type GamePhase = 'opening' | 'middlegame' | 'endgame';
@@ -45,6 +47,10 @@ export interface AnalyzedMove {
   winProbBefore?: number;
   winProbAfter?: number;
   winProbDrop?: number;
+  /** Win% drop on the standard (rating-neutral) curve; accuracy is computed from this. */
+  accuracyDrop?: number;
+  /** Centipawns lost versus the engine's best move (for rating estimates). */
+  cpLoss?: number;
   bestMoveUci?: string;
   bestMoveSan?: string;
   sharpness?: number; // Win% gap between PV1 and PV2
@@ -74,6 +80,8 @@ export interface ReviewedGame {
   timeClass?: string;
   playedAt: number;
   opening?: string;
+  /** Chess.com's own accuracy for you, when that site reviewed the game. */
+  siteAccuracy?: number;
   depth: number;
   analyzedAt: number;
   moves: AnalyzedMove[];
@@ -229,6 +237,7 @@ export interface NemesisCard {
   winProbDrop: number;
   /** Plain-language explanation of what went wrong (from game review). */
   why?: string;
+  tags?: MistakeTag[];
   sourceModule: NemesisSource;
   sourceTitle: string;
   createdAt: number;
@@ -269,7 +278,31 @@ export type ActiveTab =
   | 'openings'
   | 'vision'
   | 'review'
+  | 'stats'
   | 'nemesis'
   | 'settings';
 
 export type BoardTheme = 'green' | 'walnut' | 'slate' | 'midnight';
+
+/** Light record of one Chess.com game, kept for all-time statistics. */
+export interface ArchiveGame {
+  id: string;
+  user: string; // lowercase username
+  month: string; // YYYY/MM
+  endTime: number; // ms
+  timeClass: string;
+  rated: boolean;
+  color: Color;
+  result: 'win' | 'loss' | 'draw';
+  how: string;
+  myElo?: number;
+  oppElo?: number;
+  opponent: string;
+  opening?: string;
+}
+
+export interface ArchiveMonth {
+  key: string; // user/YYYY/MM
+  user: string;
+  fetchedAt: number;
+}

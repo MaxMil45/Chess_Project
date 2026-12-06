@@ -23,6 +23,9 @@ const VisionGymView = lazy(() =>
 const GameReviewView = lazy(() =>
   import('./features/review/GameReviewView').then((m) => ({ default: m.GameReviewView }))
 );
+const StatsView = lazy(() =>
+  import('./features/stats/StatsView').then((m) => ({ default: m.StatsView }))
+);
 const NemesisView = lazy(() =>
   import('./features/nemesis/NemesisView').then((m) => ({ default: m.NemesisView }))
 );
@@ -64,6 +67,7 @@ export const App: React.FC = () => {
       void import('./features/openings/OpeningsHub');
       void import('./features/vision/VisionGymView');
       void import('./features/review/GameReviewView');
+      void import('./features/stats/StatsView');
       void import('./features/nemesis/NemesisView');
       void import('./features/settings/SettingsView');
     };
@@ -125,6 +129,7 @@ export const App: React.FC = () => {
             onJumpToSituation={handleJumpToSituation}
           />
         )}
+        {activeTab === 'stats' && <StatsView />}
         {activeTab === 'nemesis' && (
           <NemesisView onNemesisUpdated={refreshNemesisCount} />
         )}

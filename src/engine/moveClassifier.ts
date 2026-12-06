@@ -4,19 +4,30 @@ import type { Color, EngineLine, EvalScore, MoveClassification } from '../types/
  * Lichess's deterministic centipawn-to-win-probability sigmoid.
  * Returns White's expected win% in [0, 100].
  */
-export function evalToWhiteWinPercent(score: EvalScore): number {
+export function evalToWhiteWinPercent(score: EvalScore, rating?: number): number {
   if (score.type === 'mate') {
     if (score.value > 0) return 100;
     if (score.value < 0) return 0;
     return 50;
   }
   const cp = Math.max(-1500, Math.min(1500, score.value));
-  const raw = 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * cp)) - 1);
+  const raw = 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * ratingScale(rating) * cp)) - 1);
   return Math.max(0, Math.min(100, raw));
 }
 
-export function evalToPlayerWinPercent(score: EvalScore, playerColor: Color): number {
-  const whitePct = evalToWhiteWinPercent(score);
+/**
+ * The cp->win% curve above is fitted to strong players. Club players convert and throw away
+ * advantages far more often, so the same centipawn lead is worth less to them. Softening the
+ * curve for lower ratings stops 400cp swings from being called blunders when, at that level,
+ * the game is still very much alive. 1.0 at 2300+, down to 0.5 at 400.
+ */
+export function ratingScale(rating?: number): number {
+  if (!rating || !Number.isFinite(rating)) return 1;
+  return Math.max(0.5, Math.min(1, 0.5 + ((rating - 400) / 1900) * 0.5));
+}
+
+export function evalToPlayerWinPercent(score: EvalScore, playerColor: Color, rating?: number): number {
+  const whitePct = evalToWhiteWinPercent(score, rating);
   return playerColor === 'w' ? whitePct : 100 - whitePct;
 }
 
@@ -58,16 +69,16 @@ export function classifyMove(params: {
   const { winProbBefore, winProbAfter, playedUci, bestUci, sharpness } = params;
   const drop = Math.max(0, winProbBefore - winProbAfter);
 
-  if (playedUci === bestUci || drop <= 1.2) {
-    // Only-move / knife-edge find!
-    if (sharpness >= 12 && winProbBefore >= 20) {
-      return { classification: 'great', drop };
-    }
-    return { classification: 'best', drop };
+  const top = playedUci === bestUci || drop <= 0.4;
+  // Only-move / knife-edge find!
+  if ((top || drop <= 1.2) && sharpness >= 12 && winProbBefore >= 20) {
+    return { classification: 'great', drop };
   }
+  if (top) return { classification: 'best', drop };
+  if (drop <= 2.0) return { classification: 'excellent', drop };
   if (drop <= 5.0) return { classification: 'good', drop };
-  if (drop <= 10.5) return { classification: 'inaccuracy', drop };
-  if (drop <= 19.0) return { classification: 'mistake', drop };
+  if (drop <= 10.0) return { classification: 'inaccuracy', drop };
+  if (drop <= 20.0) return { classification: 'mistake', drop };
   return { classification: 'blunder', drop };
 }
 
@@ -84,6 +95,10 @@ export function getClassificationMeta(c?: MoveClassification): {
       return { symbol: '!', label: 'Great Only-Move', color: '#5c9ce6', bg: 'rgba(92,156,230,0.18)' };
     case 'best':
       return { symbol: '★', label: 'Best', color: '#81b64c', bg: 'rgba(129,182,76,0.18)' };
+    case 'excellent':
+      return { symbol: '👍', label: 'Excellent', color: '#96bc4b', bg: 'rgba(150,188,75,0.14)' };
+    case 'miss':
+      return { symbol: '✕', label: 'Miss', color: '#ee6b6e', bg: 'rgba(238,107,110,0.18)' };
     case 'good':
       return { symbol: '✓', label: 'Good', color: '#96bc4b', bg: 'rgba(150,188,75,0.12)' };
     case 'book':

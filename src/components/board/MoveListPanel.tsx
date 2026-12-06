@@ -70,7 +70,7 @@ export const MoveListPanel: React.FC<MoveListPanelProps> = ({
                         className="text-[10px] font-bold px-1 rounded"
                         style={{ color: meta.color, backgroundColor: meta.bg }}
                         title={
-                          mv.bestMoveSan && mv.classification && ['inaccuracy', 'mistake', 'blunder'].includes(mv.classification)
+                          mv.bestMoveSan && mv.classification && ['inaccuracy', 'mistake', 'blunder', 'miss'].includes(mv.classification)
                             ? `${meta.label} (-${Math.round(mv.winProbDrop ?? 0)}% win) • Best: ${mv.bestMoveSan}`
                             : meta.label
                         }

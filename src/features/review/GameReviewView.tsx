@@ -41,16 +41,16 @@ import type { ImportedGame } from './chesscom';
 import type { Color, ReviewedGame } from '../../types/chess';
 import { ImportPanel } from './ImportPanel';
 import { CoachPanel } from './CoachPanel';
-import { summarize } from './gameStats';
+import { ProgressView } from './ProgressView';
+import { isError, isSerious, summarize } from './gameStats';
 import { useReviewedGames } from './useReviewedGames';
+import { metaFromImported, metaFromSaved, saveAnalysis } from './library';
 
 interface GameReviewViewProps {
   onNemesisUpdated: () => void;
   onJumpToSituation: (drillId: string) => void;
 }
 
-const isMistake = (m: AnalyzedMove) => m.classification === 'mistake' || m.classification === 'blunder';
-const isError = (m: AnalyzedMove) => isMistake(m) || m.classification === 'inaccuracy';
 
 export const GameReviewView: React.FC<GameReviewViewProps> = ({
   onNemesisUpdated,
@@ -78,6 +78,8 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
   const [errorMsg, setErrorMsg] = useState('');
   const [notice, setNotice] = useState('');
   const [rightTab, setRightTab] = useState<'report' | 'moves'>('moves');
+  const [pane, setPane] = useState<'game' | 'progress'>('game');
+  const [batchBusy, setBatchBusy] = useState(false);
   const [opening, setOpening] = useState<{ name: string | null; leftBookPly: number | null } | null>(null);
 
   // Interactive "What-If" MultiPV Sandbox state
@@ -127,6 +129,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
     scanTokenRef.current += 1;
     const token = scanTokenRef.current;
     stockfishEngine.stop();
+    setPane('game');
     setErrorMsg('');
     setNotice('');
     setSandboxFen(null);
@@ -185,44 +188,10 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
     const info = await describeOpening(result);
     if (token !== scanTokenRef.current) return;
     setOpening(info);
-
-    const row: ReviewedGame = {
-      id: meta.id,
-      source: meta.source,
-      url: meta.url,
-      pgn: meta.pgn,
-      userColor: meta.userColor,
-      white: meta.white,
-      black: meta.black,
-      whiteElo: meta.whiteElo,
-      blackElo: meta.blackElo,
-      result: meta.result,
-      timeClass: meta.timeClass,
-      playedAt: meta.playedAt,
-      opening: meta.opening ?? info.name ?? undefined,
-      depth,
-      analyzedAt: Date.now(),
-      moves: result,
-    };
-    await db.reviewedGames.put(row);
+    await saveAnalysis(meta, depth, result);
   };
 
-  const openImported = (g: ImportedGame) =>
-    void openGame({
-      id: g.id,
-      source: 'chesscom',
-      url: g.url,
-      pgn: g.pgn,
-      userColor: g.userColor,
-      white: g.white,
-      black: g.black,
-      whiteElo: g.whiteElo,
-      blackElo: g.blackElo,
-      result: g.result,
-      timeClass: g.timeClass,
-      playedAt: g.endTime,
-      opening: g.opening,
-    });
+  const openImported = (g: ImportedGame) => void openGame(metaFromImported(g));
 
   const openPgn = (pgn: string, color: Color) => {
     const parsed = parseGame(pgn);
@@ -233,28 +202,10 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
     void openGame(metaFromPgn(pgn, parsed.headers, color));
   };
 
-  const openSaved = (g: ReviewedGame) =>
-    void openGame(
-      {
-        id: g.id,
-        source: g.source,
-        url: g.url,
-        pgn: g.pgn,
-        userColor: g.userColor,
-        white: g.white,
-        black: g.black,
-        whiteElo: g.whiteElo,
-        blackElo: g.blackElo,
-        result: g.result,
-        timeClass: g.timeClass,
-        playedAt: g.playedAt,
-        opening: g.opening,
-      },
-      { savedMoves: g.moves }
-    );
+  const openSaved = (g: ReviewedGame) => void openGame(metaFromSaved(g), { savedMoves: g.moves });
 
   const puzzleMoves = useMemo(
-    () => moves.filter((m) => m.color === userColor && isMistake(m) && m.bestMoveUci && m.bestMoveUci !== m.uci),
+    () => moves.filter((m) => m.color === userColor && isSerious(m) && m.bestMoveUci && m.bestMoveUci !== m.uci),
     [moves, userColor]
   );
 
@@ -269,6 +220,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
       yourBadMoveSan: m.san,
       winProbDrop: m.winProbDrop ?? 15,
       why: m.reason,
+      tags: m.tags,
       sourceModule: 'review',
       sourceTitle: `vs ${opponentName || 'opponent'} • move ${Math.ceil(m.ply / 2)}`,
     });
@@ -432,8 +384,23 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
           </p>
         </div>
 
+        <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[#161512]">
+          {(['game', 'progress'] as const).map((p) => (
+            <button
+              key={p}
+              disabled={scanning}
+              onClick={() => setPane(p)}
+              className={`py-1.5 rounded-md text-[11px] font-bold cursor-pointer transition disabled:opacity-50 ${
+                pane === p ? 'bg-[#2c2a26] text-white ring-1 ring-white/15' : 'text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              {p === 'game' ? 'Game review' : 'Progress & plan'}
+            </button>
+          ))}
+        </div>
+
         <ImportPanel
-          busy={scanning}
+          busy={scanning || batchBusy}
           analysedIds={analysedIds}
           saved={saved}
           currentId={game?.id ?? null}
@@ -503,6 +470,9 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
               <div className="text-xl font-black font-mono text-white mt-0.5">
                 {myAcc !== null ? `${myAcc}%` : '—'}
               </div>
+              {game?.siteAccuracy !== undefined && (
+                <div className="text-[10px] text-zinc-500 mt-0.5">Chess.com: {game.siteAccuracy}%</div>
+              )}
             </div>
             <div className="p-2.5 rounded-xl bg-[#252420] border border-white/[0.06] text-center">
               <div className="text-[10px] uppercase font-bold text-zinc-400">Opponent</div>
@@ -517,14 +487,20 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
             <div className="flex justify-between"><span className="text-teal-300 font-semibold">!! Brilliant</span><span className="font-mono font-bold">{summary.counts.brilliant}</span></div>
             <div className="flex justify-between"><span className="text-sky-400 font-semibold">! Great</span><span className="font-mono font-bold">{summary.counts.great}</span></div>
             <div className="flex justify-between"><span className="text-[#81b64c] font-semibold">★ Best</span><span className="font-mono font-bold">{summary.counts.best}</span></div>
+            <div className="flex justify-between"><span className="text-lime-400 font-semibold">👍 Excellent</span><span className="font-mono font-bold">{summary.counts.excellent}</span></div>
             <div className="flex justify-between"><span className="text-amber-300 font-semibold">?! Inaccuracy</span><span className="font-mono font-bold">{summary.counts.inaccuracy}</span></div>
             <div className="flex justify-between"><span className="text-orange-400 font-semibold">? Mistake</span><span className="font-mono font-bold">{summary.counts.mistake}</span></div>
+            <div className="flex justify-between"><span className="text-rose-300 font-semibold">✕ Miss</span><span className="font-mono font-bold">{summary.counts.miss}</span></div>
             <div className="flex justify-between"><span className="text-rose-400 font-semibold">?? Blunder</span><span className="font-mono font-bold">{summary.counts.blunder}</span></div>
             <div className="flex justify-between"><span className="text-[#c4a46c] font-semibold">Book</span><span className="font-mono font-bold">{summary.counts.book}</span></div>
           </div>
         )}
       </div>
 
+      {pane === 'progress' ? (
+        <ProgressView saved={saved} onBusyChange={setBatchBusy} onNemesisUpdated={onNemesisUpdated} />
+      ) : (
+        <>
       {/* Center Board Stage */}
       <div className="flex-1 flex flex-col items-center justify-center p-4 min-w-0 bg-[#161512]">
         <div className="w-full max-w-[min(70vh,620px)] flex flex-col gap-2.5">
@@ -790,6 +766,8 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
           </button>
         </div>
       </div>
+        </>
+      )}
     </div>
   );
 };

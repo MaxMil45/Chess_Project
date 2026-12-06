@@ -32,7 +32,10 @@ export interface PhaseStat {
 
 export interface GameSummary {
   accuracy: { w: number | null; b: number | null };
-  counts: Record<'brilliant' | 'great' | 'best' | 'good' | 'book' | 'inaccuracy' | 'mistake' | 'blunder', number>;
+  counts: Record<
+    'brilliant' | 'great' | 'best' | 'excellent' | 'good' | 'book' | 'inaccuracy' | 'mistake' | 'miss' | 'blunder',
+    number
+  >;
   phases: Record<GamePhase, PhaseStat>;
   tags: Partial<Record<MistakeTag, number>>;
   /** Your biggest errors, worst first. */
@@ -40,17 +43,39 @@ export interface GameSummary {
   weakestPhase: GamePhase | null;
 }
 
-const isError = (m: AnalyzedMove) =>
-  m.classification === 'inaccuracy' || m.classification === 'mistake' || m.classification === 'blunder';
+export const isError = (m: AnalyzedMove) =>
+  m.classification === 'inaccuracy' ||
+  m.classification === 'mistake' ||
+  m.classification === 'blunder' ||
+  m.classification === 'miss';
+
+/** Errors worth turning into a puzzle. */
+export const isSerious = (m: AnalyzedMove) =>
+  m.classification === 'mistake' ||
+  m.classification === 'blunder' ||
+  (m.classification === 'miss' && (m.winProbDrop ?? 0) >= 10);
+
+const accDrop = (m: AnalyzedMove) => m.accuracyDrop ?? m.winProbDrop;
 
 export function summarize(moves: AnalyzedMove[], userColor: Color): GameSummary {
   const drops = (c: Color) =>
-    moves.filter((m) => m.color === c && m.winProbDrop !== undefined).map((m) => m.winProbDrop!);
+    moves.filter((m) => m.color === c && accDrop(m) !== undefined).map((m) => accDrop(m)!);
   const wd = drops('w');
   const bd = drops('b');
   const mine = moves.filter((m) => m.color === userColor);
 
-  const counts = { brilliant: 0, great: 0, best: 0, good: 0, book: 0, inaccuracy: 0, mistake: 0, blunder: 0 };
+  const counts = {
+    brilliant: 0,
+    great: 0,
+    best: 0,
+    excellent: 0,
+    good: 0,
+    book: 0,
+    inaccuracy: 0,
+    mistake: 0,
+    miss: 0,
+    blunder: 0,
+  };
   for (const m of mine) {
     if (m.classification && m.classification in counts) {
       counts[m.classification as keyof typeof counts]++;
@@ -60,11 +85,11 @@ export function summarize(moves: AnalyzedMove[], userColor: Color): GameSummary 
   const phases = {} as Record<GamePhase, PhaseStat>;
   for (const p of PHASES) {
     const inPhase = mine.filter((m) => m.phase === p);
-    const d = inPhase.filter((m) => m.winProbDrop !== undefined).map((m) => m.winProbDrop!);
+    const d = inPhase.filter((m) => accDrop(m) !== undefined).map((m) => accDrop(m)!);
     phases[p] = {
       moves: inPhase.length,
       errors: inPhase.filter(isError).length,
-      serious: inPhase.filter((m) => m.classification === 'mistake' || m.classification === 'blunder').length,
+      serious: inPhase.filter(isSerious).length,
       accuracy: d.length ? computeAverageAccuracy(d) : null,
     };
   }
@@ -137,13 +162,13 @@ export function aggregatePatterns(games: ReviewedGame[]): Patterns {
   for (const g of games) {
     record[g.result]++;
     const mine = g.moves.filter((m) => m.color === g.userColor);
-    const d = mine.filter((m) => m.winProbDrop !== undefined).map((m) => m.winProbDrop!);
+    const d = mine.filter((m) => accDrop(m) !== undefined).map((m) => accDrop(m)!);
     if (d.length) accs.push(computeAverageAccuracy(d));
     for (const m of mine) {
       const ph = phases[m.phase ?? 'middlegame'];
       ph.moves++;
       if (isError(m)) ph.errors++;
-      if (m.classification === 'mistake' || m.classification === 'blunder') ph.serious++;
+      if (isSerious(m)) ph.serious++;
       for (const t of m.tags ?? []) tags[t] = (tags[t] ?? 0) + 1;
     }
     if (g.opening) {

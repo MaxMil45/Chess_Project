@@ -1,5 +1,5 @@
 import { Chess } from 'chess.js';
-import type { AnalyzedMove, Color, EngineLine } from '../../types/chess';
+import type { AnalyzedMove, Color, EngineLine, EvalScore } from '../../types/chess';
 import { stockfishEngine } from '../../engine/stockfishController';
 import {
   classifyMove,
@@ -65,6 +65,14 @@ export interface AnalyzeOptions {
   onProgress: (moves: AnalyzedMove[], done: number) => void;
 }
 
+const eloOf = (v?: string) => (v && Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : undefined);
+
+/** Centipawns from the mover's side (mates count as +/-1000). */
+function moverCp(score: EvalScore, color: Color): number {
+  const white = score.type === 'mate' ? (score.value > 0 ? 1000 : score.value < 0 ? -1000 : 0) : Math.max(-1000, Math.min(1000, score.value));
+  return color === 'w' ? white : -white;
+}
+
 const terminal = (fen: string, mover: Color): { lines: EngineLine[] } | null => {
   const end = new Chess(fen);
   if (end.isCheckmate()) {
@@ -97,7 +105,36 @@ export async function analyzeGame(
   }
   const timeTroubleSec = Math.max(15, (parsed.baseSeconds ?? 600) * 0.1);
 
-  const run = (fen: string) => stockfishEngine.analyze({ fen, depth: opts.depth, multipv: 2 });
+  const run = (fen: string, depth = opts.depth) => stockfishEngine.analyze({ fen, depth, multipv: 2 });
+  // Questionable moves are re-checked deeper so a shallow-search fluke can't be called a blunder.
+  const verifyDepth = Math.min(18, opts.depth + 4);
+  const ratings: Record<Color, number | undefined> = {
+    w: eloOf(parsed.headers.WhiteElo),
+    b: eloOf(parsed.headers.BlackElo),
+  };
+
+  const grade = (before: EngineLine[], after: EngineLine[], mv: AnalyzedMove) => {
+    const best = before[0];
+    const evalAfter = after[0]?.score;
+    if (!best || !evalAfter) return null;
+    const r = ratings[mv.color];
+    const winBefore = evalToPlayerWinPercent(best.score, mv.color, r);
+    const winAfter = evalToPlayerWinPercent(evalAfter, mv.color, r);
+    const sharpness = computeSharpness(before, mv.color);
+    const graded = classifyMove({
+      winProbBefore: winBefore,
+      winProbAfter: winAfter,
+      playedUci: mv.uci,
+      bestUci: best.uciMove,
+      sharpness,
+    });
+    const stdDrop = Math.max(
+      0,
+      evalToPlayerWinPercent(best.score, mv.color) - evalToPlayerWinPercent(evalAfter, mv.color)
+    );
+    const cpLoss = Math.min(500, Math.max(0, moverCp(best.score, mv.color) - moverCp(evalAfter, mv.color)));
+    return { best, evalAfter, winBefore, winAfter, sharpness, ...graded, stdDrop, cpLoss };
+  };
 
   let prev = (await run(moves[0].fenBefore)).lines;
   if (opts.isCancelled()) return null;
@@ -105,39 +142,50 @@ export async function analyzeGame(
   for (let i = 0; i < moves.length; i++) {
     if (opts.isCancelled()) return null;
     const mv = moves[i];
-    const next = terminal(mv.fenAfter, mv.color) ?? (await run(mv.fenAfter));
+    let next = terminal(mv.fenAfter, mv.color) ?? (await run(mv.fenAfter));
     if (opts.isCancelled()) return null;
 
-    const bestBefore = prev[0];
-    const evalAfter = next.lines[0]?.score;
-    if (bestBefore && evalAfter) {
-      const winBefore = evalToPlayerWinPercent(bestBefore.score, mv.color);
-      const winAfter = evalToPlayerWinPercent(evalAfter, mv.color);
-      const bestUci = bestBefore.uciMove;
+    let g = grade(prev, next.lines, mv);
+    if (g && g.drop >= 6 && g.classification !== 'book') {
+      const deepBefore = (await run(mv.fenBefore, verifyDepth)).lines;
+      if (opts.isCancelled()) return null;
+      const deepAfter = terminal(mv.fenAfter, mv.color) ?? (await run(mv.fenAfter, verifyDepth));
+      if (opts.isCancelled()) return null;
+      const again = grade(deepBefore, deepAfter.lines, mv);
+      if (again) {
+        g = again;
+        prev = deepBefore;
+        next = deepAfter;
+      }
+    }
+
+    if (g) {
+      const { best, evalAfter, winBefore, winAfter, sharpness, drop } = g;
+      let classification = g.classification;
+      const bestUci = best.uciMove;
       const bestSan = bestUci ? uciToSan(mv.fenBefore, bestUci) : mv.san;
-      const sharpness = computeSharpness(prev, mv.color);
-      const graded = classifyMove({
-        winProbBefore: winBefore,
-        winProbAfter: winAfter,
-        playedUci: mv.uci,
-        bestUci,
-        sharpness,
-      });
-      const drop = graded.drop;
-      let classification = graded.classification;
 
       if (
-        (classification === 'best' || classification === 'great') &&
-        drop <= 1.2 &&
-        winBefore < 85 &&
-        winAfter >= 50 &&
+        (classification === 'best' || classification === 'great' || classification === 'excellent') &&
+        drop <= 2 &&
+        winBefore < 90 &&
+        winAfter >= 45 &&
         isSacrifice(mv.fenBefore, mv.uci, next.lines[0]?.pv ?? [], mv.color)
       ) {
         classification = 'brilliant';
       }
 
+      // Opponent just slipped and this move let them off the hook.
+      const oppDrop = moves[i - 1]?.winProbDrop ?? 0;
+      const missed =
+        oppDrop >= 10 && winBefore >= 55 && drop > 5 && (classification === 'inaccuracy' || classification === 'mistake');
+      if (missed) classification = 'miss';
+
       const inBook = i < bookPlies;
-      if (inBook && (classification === 'best' || classification === 'good' || classification === 'great')) {
+      if (
+        inBook &&
+        (classification === 'best' || classification === 'excellent' || classification === 'good' || classification === 'great')
+      ) {
         classification = 'book';
       }
 
@@ -150,9 +198,9 @@ export async function analyzeGame(
         drop,
         bestUci,
         bestSan,
-        bestPv: bestBefore.pv,
+        bestPv: best.pv,
         replyPv: next.lines[0]?.pv ?? [],
-        evalBefore: bestBefore.score,
+        evalBefore: best.score,
         evalAfter,
         phase: mv.phase ?? 'middlegame',
         clockSec: mv.clockSec,
@@ -165,11 +213,15 @@ export async function analyzeGame(
         winProbBefore: winBefore,
         winProbAfter: winAfter,
         winProbDrop: drop,
+        accuracyDrop: g.stdDrop,
+        cpLoss: g.cpLoss,
         bestMoveUci: bestUci,
         bestMoveSan: bestSan,
         sharpness,
         evalAfter,
-        reason: explanation?.reason,
+        reason: missed
+          ? `Your opponent had just slipped, and ${mv.san} let them off the hook. ${explanation?.reason ?? ''}`.trim()
+          : explanation?.reason,
         tags: explanation?.tags,
       };
     }
@@ -213,6 +265,7 @@ export interface GameMeta {
   timeClass?: string;
   playedAt: number;
   opening?: string;
+  siteAccuracy?: number;
 }
 
 function hashText(s: string): string {

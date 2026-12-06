@@ -113,7 +113,10 @@ export const ImportPanel: React.FC<Props> = ({
           >
             <input
               value={username}
-              onChange={(e) => setUsername(e.target.value)}
+              onChange={(e) => {
+                setUsername(e.target.value);
+                localStorage.setItem(USER_KEY, e.target.value);
+              }}
               placeholder="Chess.com username"
               spellCheck={false}
               className="flex-1 min-w-0 rounded-lg bg-[#161512] border border-white/10 px-2.5 py-2 text-xs text-zinc-100 focus:outline-none focus:border-[#81b64c]"

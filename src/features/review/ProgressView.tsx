@@ -1,0 +1,395 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Download, Flame, Loader2, Square, Target, TrendingUp } from 'lucide-react';
+import type { ReviewedGame } from '../../types/chess';
+import { addNemesisMistake } from '../../db/database';
+import { useAppStore } from '../../store/useAppStore';
+import { soundFX } from '../../utils/sound';
+import { stockfishEngine } from '../../engine/stockfishController';
+import { ChessComError, fetchRecentGames, validUsername } from './chesscom';
+import { analyseAndSave, metaFromImported } from './library';
+import { aggregatePatterns, PHASES, summarize, TAG_LABEL } from './gameStats';
+import { buildPlan, collectPuzzleSources, estimateRating, type PlanAction } from './progress';
+import type { MistakeTag } from '../../types/chess';
+
+interface Props {
+  saved: ReviewedGame[];
+  onBusyChange: (busy: boolean) => void;
+  onNemesisUpdated: () => void;
+}
+
+const USER_KEY = 'kf-chesscom-user';
+
+const Card: React.FC<{ title?: string; children: React.ReactNode; className?: string }> = ({
+  title,
+  children,
+  className = '',
+}) => (
+  <div className={`rounded-2xl bg-[#1e1d1a] border border-white/[0.07] p-4 ${className}`}>
+    {title && <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 mb-2.5">{title}</div>}
+    {children}
+  </div>
+);
+
+export const ProgressView: React.FC<Props> = ({ saved, onBusyChange, onNemesisUpdated }) => {
+  const { setActiveTab } = useAppStore();
+  const [windowSize, setWindowSize] = useState(10);
+  const [username, setUsername] = useState(() => localStorage.getItem(USER_KEY) ?? '');
+  const [batch, setBatch] = useState<{ done: number; total: number } | null>(null);
+  const [message, setMessage] = useState('');
+  const [notice, setNotice] = useState('');
+  const tokenRef = useRef(0);
+
+  const games = useMemo(() => saved.slice(0, windowSize), [saved, windowSize]);
+  const rating = useMemo(() => estimateRating(games), [games]);
+  const patterns = useMemo(() => aggregatePatterns(games), [games]);
+  const plan = useMemo(() => buildPlan(games), [games]);
+  const accuracies = useMemo(
+    () =>
+      [...games]
+        .reverse()
+        .map((g) => (g.userColor === 'w' ? summarize(g.moves, 'w').accuracy.w : summarize(g.moves, 'b').accuracy.b)),
+    [games]
+  );
+  const allPuzzles = useMemo(() => collectPuzzleSources(games).length, [games]);
+
+  const stopBatch = () => {
+    tokenRef.current += 1;
+    stockfishEngine.stop();
+  };
+
+  // Leaving this page must not leave a batch running in the background.
+  useEffect(
+    () => () => {
+      tokenRef.current += 1;
+      stockfishEngine.stop();
+    },
+    []
+  );
+
+  const analyseRecent = async () => {
+    const name = username.trim();
+    if (!validUsername(name)) {
+      setMessage('Enter your Chess.com username first.');
+      return;
+    }
+    tokenRef.current += 1;
+    const token = tokenRef.current;
+    const cancelled = () => token !== tokenRef.current;
+    setMessage('Loading your recent games…');
+    onBusyChange(true);
+    setBatch({ done: 0, total: 0 });
+    try {
+      const recent = (await fetchRecentGames(name, { limit: windowSize })).slice(0, windowSize);
+      localStorage.setItem(USER_KEY, name);
+      const have = new Set(saved.map((g) => g.id));
+      const todo = recent.filter((g) => !have.has(g.id));
+      if (todo.length === 0) {
+        setMessage(recent.length ? 'All your recent games are already analysed.' : 'No recent games found.');
+        return;
+      }
+      setBatch({ done: 0, total: todo.length });
+      setMessage('');
+      for (let i = 0; i < todo.length; i++) {
+        if (cancelled()) break;
+        await analyseAndSave(metaFromImported(todo[i]), 10, cancelled);
+        if (cancelled()) break;
+        setBatch({ done: i + 1, total: todo.length });
+      }
+      if (!cancelled()) {
+        soundFX.playSuccess();
+        setMessage(`Analysed ${todo.length} new game${todo.length === 1 ? '' : 's'}.`);
+      } else {
+        setMessage('Stopped. Games finished so far are saved.');
+      }
+    } catch (e) {
+      if (!cancelled()) setMessage(e instanceof ChessComError ? e.message : 'Something went wrong loading games.');
+    } finally {
+      setBatch(null);
+      onBusyChange(false);
+    }
+  };
+
+  const makePuzzles = async (tags?: MistakeTag[]) => {
+    const sources = collectPuzzleSources(games, tags);
+    for (const { game, move } of sources) {
+      const opp = game.userColor === 'w' ? game.black : game.white;
+      await addNemesisMistake({
+        fen: move.fenBefore,
+        playerColor: move.color,
+        bestMoveUci: move.bestMoveUci!,
+        bestMoveSan: move.bestMoveSan ?? move.bestMoveUci!,
+        yourBadMoveSan: move.san,
+        winProbDrop: move.winProbDrop ?? 15,
+        why: move.reason,
+        tags: move.tags,
+        sourceModule: 'review',
+        sourceTitle: `vs ${opp} • move ${Math.ceil(move.ply / 2)}`,
+      });
+    }
+    onNemesisUpdated();
+    soundFX.playSuccess();
+    setNotice(`Added ${sources.length} puzzle${sources.length === 1 ? '' : 's'} to your Nemesis Deck.`);
+  };
+
+  const runAction = (a: PlanAction) => {
+    if (a.kind === 'tab') setActiveTab(a.tab);
+    else void makePuzzles(a.tags);
+  };
+
+  const known = accuracies.filter((a): a is number => a !== null);
+  const lo = Math.max(0, Math.min(...known, 100) - 5);
+  const hi = Math.min(100, Math.max(...known, 0) + 5);
+  const spark = accuracies
+    .map((a, i) => {
+      const x = accuracies.length === 1 ? 150 : (i / (accuracies.length - 1)) * 300;
+      const y = 58 - (((a ?? lo) - lo) / Math.max(1, hi - lo)) * 56;
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    })
+    .join(' ');
+
+  return (
+    <div className="flex-1 min-w-0 overflow-y-auto bg-[#161512] p-6">
+      <div className="max-w-3xl mx-auto space-y-4">
+        <div className="flex items-end justify-between gap-4 flex-wrap">
+          <div>
+            <h2 className="text-lg font-bold text-white flex items-center gap-2">
+              <TrendingUp className="w-5 h-5 text-[#81b64c]" /> Progress & training plan
+            </h2>
+            <p className="text-xs text-zinc-400">
+              Built from your last {games.length || windowSize} analysed games. Everything runs on your computer.
+            </p>
+          </div>
+          <div className="flex gap-1">
+            {[5, 10, 20].map((n) => (
+              <button
+                key={n}
+                onClick={() => setWindowSize(n)}
+                className={`px-2.5 py-1 rounded-md text-[11px] font-bold cursor-pointer ${
+                  windowSize === n ? 'bg-[#81b64c]/20 text-[#9ad163] ring-1 ring-[#81b64c]/50' : 'bg-[#252420] text-zinc-400'
+                }`}
+              >
+                Last {n}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Analyse recent games */}
+        <Card title="Analyse your recent games">
+          <form
+            className="flex gap-2 flex-wrap items-center"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void analyseRecent();
+            }}
+          >
+            <input
+              value={username}
+              onChange={(e) => {
+                setUsername(e.target.value);
+                localStorage.setItem(USER_KEY, e.target.value);
+              }}
+              placeholder="Chess.com username"
+              spellCheck={false}
+              className="flex-1 min-w-[160px] rounded-lg bg-[#161512] border border-white/10 px-3 py-2 text-xs text-zinc-100 focus:outline-none focus:border-[#81b64c]"
+            />
+            {batch ? (
+              <button
+                type="button"
+                onClick={stopBatch}
+                className="px-3.5 py-2 rounded-lg bg-rose-500/20 border border-rose-500/40 text-rose-200 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+              >
+                <Square className="w-3.5 h-3.5" /> Stop
+              </button>
+            ) : (
+              <button
+                type="submit"
+                className="px-3.5 py-2 rounded-lg bg-[#81b64c] hover:bg-[#95c961] text-[#161512] text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" /> Analyse my last {windowSize} games
+              </button>
+            )}
+          </form>
+          {batch && (
+            <div className="mt-3 space-y-1.5">
+              <div className="h-2 rounded-full bg-[#2a2925] overflow-hidden">
+                <div
+                  className="h-full bg-[#81b64c] transition-all"
+                  style={{ width: `${batch.total ? (batch.done / batch.total) * 100 : 5}%` }}
+                />
+              </div>
+              <div className="text-[11px] text-zinc-400 flex items-center gap-1.5">
+                <Loader2 className="w-3 h-3 animate-spin" />
+                {batch.total ? `Analysing game ${Math.min(batch.done + 1, batch.total)} of ${batch.total}…` : 'Loading games…'}
+              </div>
+            </div>
+          )}
+          {message && <p className="mt-2 text-[11px] text-zinc-300">{message}</p>}
+        </Card>
+
+        {games.length === 0 ? (
+          <Card>
+            <p className="text-xs text-zinc-400 leading-relaxed">
+              Analyse a few games and this page will estimate your rating, find your habits and build a plan.
+            </p>
+          </Card>
+        ) : (
+          <>
+            {/* Rating */}
+            {rating && (
+              <Card title="Estimated rating">
+                <div className="flex items-end gap-6 flex-wrap">
+                  <div>
+                    <div className="text-4xl font-black font-mono text-white">{rating.rating}</div>
+                    <div className="text-[11px] text-zinc-400">
+                      likely between {rating.low} and {rating.high}
+                    </div>
+                  </div>
+                  <div className="flex-1 min-w-[200px] grid grid-cols-2 gap-x-6 gap-y-1 text-[11px]">
+                    <span className="text-zinc-400">Record</span>
+                    <span className="font-mono text-zinc-200">
+                      {rating.record.win}W {rating.record.draw}D {rating.record.loss}L
+                    </span>
+                    {rating.fromResults !== null && (
+                      <>
+                        <span className="text-zinc-400">From results (avg opp {rating.avgOpponent})</span>
+                        <span className="font-mono text-zinc-200">{rating.fromResults}</span>
+                      </>
+                    )}
+                    {rating.fromPlay !== null && (
+                      <>
+                        <span className="text-zinc-400">From move quality (ACPL {rating.acpl})</span>
+                        <span className="font-mono text-zinc-200">{rating.fromPlay}</span>
+                      </>
+                    )}
+                    {patterns.accuracy !== null && (
+                      <>
+                        <span className="text-zinc-400">Average accuracy</span>
+                        <span className="font-mono text-zinc-200">{patterns.accuracy}%</span>
+                      </>
+                    )}
+                  </div>
+                </div>
+                <p className="mt-3 text-[10px] text-zinc-500 leading-snug">
+                  An estimate, not an official rating. It blends how you score against your opponents’ ratings with
+                  how many centipawns your moves lose on average. More games make it steadier.
+                </p>
+              </Card>
+            )}
+
+            {/* Accuracy trend + phases */}
+            <div className="grid md:grid-cols-2 gap-4">
+              <Card title="Accuracy per game (oldest → newest)">
+                <div className="h-16 rounded-lg bg-[#161512] border border-white/[0.06] overflow-hidden">
+                  <svg viewBox="0 0 300 60" preserveAspectRatio="none" className="w-full h-full">
+                    <polyline fill="none" stroke="#81b64c" strokeWidth="2" points={spark} />
+                  </svg>
+                </div>
+                <div className="mt-1.5 flex justify-between text-[10px] text-zinc-500 font-mono">
+                  <span>{accuracies[0] ?? '—'}%</span>
+                  <span>{accuracies[accuracies.length - 1] ?? '—'}%</span>
+                </div>
+              </Card>
+              <Card title="Where you drop points">
+                <div className="space-y-1.5">
+                  {PHASES.map((p) => {
+                    const ph = patterns.phases[p];
+                    const rate = ph.moves ? Math.round((ph.errors / ph.moves) * 100) : 0;
+                    return (
+                      <div key={p} className="flex items-center gap-2 text-[11px]">
+                        <span className="w-20 capitalize text-zinc-300">{p}</span>
+                        <div className="flex-1 h-2 rounded bg-[#161512] overflow-hidden">
+                          <div className="h-full bg-amber-400" style={{ width: `${Math.min(100, rate * 3)}%` }} />
+                        </div>
+                        <span className="w-20 text-right font-mono text-zinc-300">{rate}% errors</span>
+                      </div>
+                    );
+                  })}
+                </div>
+                {Object.keys(patterns.tags).length > 0 && (
+                  <div className="mt-3 flex flex-wrap gap-1.5">
+                    {(Object.entries(patterns.tags) as [MistakeTag, number][])
+                      .sort((a, b) => b[1] - a[1])
+                      .slice(0, 5)
+                      .map(([t, n]) => (
+                        <span key={t} className="px-2 py-0.5 rounded-full bg-[#2a2925] text-[10px] text-zinc-300">
+                          {TAG_LABEL[t]} ×{n}
+                        </span>
+                      ))}
+                  </div>
+                )}
+              </Card>
+            </div>
+
+            {/* Training plan */}
+            <Card title="Your training plan">
+              {plan.length === 0 ? (
+                <p className="text-xs text-zinc-400">
+                  Nothing stands out yet. Analyse more games to find patterns.
+                </p>
+              ) : (
+                <div className="space-y-2.5">
+                  {plan.map((item, idx) => (
+                    <div key={item.id} className="rounded-xl bg-[#24231f] border border-white/[0.05] p-3">
+                      <div className="flex items-start gap-3">
+                        <span className="w-6 h-6 rounded-full bg-[#81b64c]/20 text-[#9ad163] text-xs font-black flex items-center justify-center shrink-0">
+                          {idx + 1}
+                        </span>
+                        <div className="flex-1 min-w-0">
+                          <div className="text-sm font-bold text-white">{item.title}</div>
+                          <div className="text-[11px] text-amber-300/90 mt-0.5">{item.evidence}</div>
+                          <p className="text-[11px] text-zinc-400 mt-1 leading-snug">{item.advice}</p>
+                          <div className="mt-2 flex gap-2 flex-wrap">
+                            {item.actions.map((a) => (
+                              <button
+                                key={a.label}
+                                disabled={a.kind === 'puzzles' && a.count === 0}
+                                onClick={() => runAction(a)}
+                                className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold flex items-center gap-1 cursor-pointer disabled:opacity-40 ${
+                                  a.kind === 'puzzles'
+                                    ? 'bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-200'
+                                    : 'bg-[#2c2a26] hover:bg-[#383631] text-zinc-100'
+                                }`}
+                              >
+                                {a.kind === 'puzzles' ? (
+                                  <Flame className="w-3.5 h-3.5 text-rose-400" />
+                                ) : (
+                                  <Target className="w-3.5 h-3.5 text-[#81b64c]" />
+                                )}
+                                {a.label}
+                                {a.kind === 'puzzles' && ` (${a.count})`}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="mt-3 pt-3 border-t border-white/[0.07] flex items-center gap-3 flex-wrap">
+                <button
+                  onClick={() => void makePuzzles()}
+                  disabled={allPuzzles === 0}
+                  className="px-3 py-2 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-200 text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
+                >
+                  <Flame className="w-4 h-4 text-rose-400" />
+                  Make puzzles from all my mistakes ({allPuzzles})
+                </button>
+                {notice && (
+                  <span className="text-[11px] text-emerald-300">
+                    {notice}{' '}
+                    <button onClick={() => setActiveTab('nemesis')} className="underline text-sky-300 cursor-pointer">
+                      Practise now
+                    </button>
+                  </span>
+                )}
+              </div>
+            </Card>
+          </>
+        )}
+      </div>
+    </div>
+  );
+};

@@ -6,6 +6,7 @@ import {
   BookOpen,
   Crosshair,
   FileSearch,
+  BarChart3,
   Flame,
   Settings,
   Cpu,
@@ -24,6 +25,7 @@ const NAV_ITEMS: {
   { id: 'pawn-races', label: 'Pawn Races', icon: Flag },
   { id: 'vision', label: 'Vision', icon: Crosshair },
   { id: 'review', label: 'Review', icon: FileSearch },
+  { id: 'stats', label: 'Stats', icon: BarChart3 },
   { id: 'nemesis', label: 'Nemesis', icon: Flame },
   { id: 'settings', label: 'Settings', icon: Settings },
 ];
