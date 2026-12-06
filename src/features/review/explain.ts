@@ -1,0 +1,192 @@
+/**
+ * Turns engine output into plain-language coaching notes. Everything here is deterministic
+ * (material counting + the engine's own lines), no AI involved.
+ */
+import { Chess } from 'chess.js';
+import type { Color, EvalScore, GamePhase, MistakeTag, MoveClassification } from '../../types/chess';
+import { tryMoveUci } from '../../utils/chessHelpers';
+
+const VALUE: Record<string, number> = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
+const NAME: Record<string, string> = {
+  p: 'pawn',
+  n: 'knight',
+  b: 'bishop',
+  r: 'rook',
+  q: 'queen',
+  k: 'king',
+};
+
+/** Material balance from `color`'s point of view, in pawns. */
+function balance(chess: Chess, color: Color): number {
+  let mine = 0;
+  let theirs = 0;
+  for (const row of chess.board()) {
+    for (const sq of row) {
+      if (!sq) continue;
+      if (sq.color === color) mine += VALUE[sq.type];
+      else theirs += VALUE[sq.type];
+    }
+  }
+  return mine - theirs;
+}
+
+/** Plays the first `plies` moves of a UCI line and returns the resulting position + SAN. */
+function play(fen: string, pv: string[], plies: number): { chess: Chess; sans: string[] } {
+  const chess = new Chess(fen);
+  const sans: string[] = [];
+  for (const u of pv.slice(0, plies)) {
+    const m = tryMoveUci(chess, u);
+    if (!m) break;
+    sans.push(m.san);
+  }
+  return { chess, sans };
+}
+
+export function gamePhase(fen: string, ply: number): GamePhase {
+  const chess = new Chess(fen);
+  let heavy = 0;
+  for (const row of chess.board()) {
+    for (const sq of row) {
+      if (sq && sq.type !== 'p' && sq.type !== 'k') heavy += VALUE[sq.type];
+    }
+  }
+  if (heavy <= 24) return 'endgame';
+  if (ply <= 20) return 'opening';
+  return 'middlegame';
+}
+
+function mateFor(score: EvalScore | undefined, color: Color): number | null {
+  if (!score || score.type !== 'mate') return null;
+  const good = color === 'w' ? score.value > 0 : score.value < 0;
+  return good ? Math.abs(score.value) : null;
+}
+
+function mateAgainst(score: EvalScore | undefined, color: Color): number | null {
+  if (!score || score.type !== 'mate') return null;
+  const bad = color === 'w' ? score.value < 0 : score.value > 0;
+  return bad ? Math.abs(score.value) : null;
+}
+
+export interface ExplainInput {
+  fenBefore: string;
+  color: Color;
+  san: string;
+  uci: string;
+  classification: MoveClassification;
+  drop: number;
+  bestUci: string;
+  bestSan: string;
+  /** Engine's best line from the position before the move. */
+  bestPv: string[];
+  /** Engine's best line after the move that was played (starts with the opponent's reply). */
+  replyPv: string[];
+  evalBefore: EvalScore | undefined;
+  evalAfter: EvalScore | undefined;
+  phase: GamePhase;
+  clockSec?: number;
+  /** Clock below which a mistake is blamed on time pressure. */
+  timeTroubleSec: number;
+}
+
+export interface Explanation {
+  reason: string;
+  tags: MistakeTag[];
+}
+
+const BAD: MoveClassification[] = ['inaccuracy', 'mistake', 'blunder'];
+
+export function explainMove(input: ExplainInput): Explanation | null {
+  const { classification, color, bestSan, san } = input;
+
+  if (classification === 'great') {
+    return { reason: `Only move! ${san} was the one move that kept your position healthy.`, tags: [] };
+  }
+  if (!BAD.includes(classification)) return null;
+
+  const tags: MistakeTag[] = [];
+  const notes: string[] = [];
+
+  const myMate = mateFor(input.evalBefore, color);
+  const theirMate = mateAgainst(input.evalAfter, color);
+  const playedMateToo = mateFor(input.evalAfter, color);
+
+  // Replay both lines to count material.
+  const afterPlayed = new Chess(input.fenBefore);
+  const playedMove = tryMoveUci(afterPlayed, input.uci);
+  const base = balance(new Chess(input.fenBefore), color);
+
+  let lostMaterial = 0;
+  let replySan = '';
+  let capturedByReply: { type: string; square: string } | null = null;
+  if (playedMove) {
+    const replies = input.replyPv.length >= 2 ? Math.min(4, input.replyPv.length - (input.replyPv.length % 2)) : input.replyPv.length;
+    const r = play(afterPlayed.fen(), input.replyPv, replies);
+    lostMaterial = base - balance(r.chess, color);
+    replySan = r.sans[0] ?? '';
+    const first = new Chess(afterPlayed.fen());
+    const m = input.replyPv[0] ? tryMoveUci(first, input.replyPv[0]) : null;
+    if (m?.captured) capturedByReply = { type: m.captured, square: m.to };
+  }
+
+  let wonMaterialByBest = 0;
+  if (input.bestPv.length > 0) {
+    const n = input.bestPv.length >= 3 ? 3 : input.bestPv.length;
+    const b = play(input.fenBefore, input.bestPv, n);
+    wonMaterialByBest = balance(b.chess, color) - base;
+  }
+
+  const bestMove = new Chess(input.fenBefore);
+  const bestPlayed = input.bestUci ? tryMoveUci(bestMove, input.bestUci) : null;
+
+  if (myMate !== null && playedMateToo === null) {
+    tags.push('missed-mate');
+    notes.push(`You had a forced checkmate in ${myMate} with ${bestSan}. Always check every check and capture first.`);
+  } else if (theirMate !== null) {
+    tags.push('allowed-mate');
+    notes.push(
+      `${san} lets your opponent force checkmate in ${theirMate}${replySan ? ` (starting with ${replySan})` : ''}. Before moving, look at what checks your opponent has against your king.`
+    );
+  } else if (lostMaterial >= 2) {
+    tags.push('hung-piece');
+    if (capturedByReply && playedMove && capturedByReply.square === playedMove.to) {
+      notes.push(
+        `${san} puts your ${NAME[playedMove.piece]} on ${playedMove.to} where it can be captured (${replySan}). Check that the square is protected before you move there.`
+      );
+    } else if (capturedByReply) {
+      notes.push(
+        `${san} leaves your ${NAME[capturedByReply.type]} on ${capturedByReply.square} unprotected: ${replySan} wins it. Ask "what can my opponent capture after this move?" every turn.`
+      );
+    } else {
+      notes.push(
+        `${san} loses about ${lostMaterial} pawns of material after ${replySan || 'your opponent’s reply'}. Look one move deeper at what your opponent can force.`
+      );
+    }
+  } else if (wonMaterialByBest >= 2) {
+    tags.push('missed-win');
+    notes.push(
+      `You missed a chance to win material: ${bestSan} wins about ${wonMaterialByBest} pawns' worth. Before settling on a quiet move, scan for captures and threats.`
+    );
+  } else if (bestPlayed && (bestPlayed.captured || bestMove.inCheck()) && input.bestUci !== input.uci) {
+    tags.push('missed-forcing');
+    notes.push(
+      `${bestSan} was a ${bestMove.inCheck() ? 'check' : 'capture'} that kept more of your advantage. Look at forcing moves (checks, captures, threats) first.`
+    );
+  } else {
+    tags.push('positional');
+    const phaseTip =
+      input.phase === 'opening'
+        ? 'In the opening, stick to development, the center and king safety.'
+        : input.phase === 'endgame'
+        ? 'In the endgame, activate your king and count pawn races carefully.'
+        : 'Compare your plan with what your opponent is threatening.';
+    const pawn = lostMaterial >= 1 && replySan ? ` and ${replySan} wins a pawn` : replySan ? `; after ${san} your opponent gets ${replySan}` : '';
+    notes.push(`${bestSan} was stronger${pawn}. ${phaseTip}`);
+  }
+
+  if (input.clockSec !== undefined && input.clockSec <= input.timeTroubleSec) {
+    tags.push('time-trouble');
+    notes.push(`You had only ${Math.round(input.clockSec)}s left, so manage your clock earlier.`);
+  }
+
+  return { reason: notes.join(' '), tags };
+}

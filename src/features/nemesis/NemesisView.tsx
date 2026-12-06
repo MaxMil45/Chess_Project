@@ -77,7 +77,9 @@ export const NemesisView: React.FC<NemesisViewProps> = ({ onNemesisUpdated }) =>
       setSolved(true);
       setHintArrow(null);
       setMessage(
-        `Nailed it! ${activeCard.bestMoveSan} is Stockfish 19’s best move. Grade your recall below to schedule your next spaced review.`
+        `Nailed it! ${activeCard.bestMoveSan} is Stockfish 19’s best move.${
+          activeCard.why ? ` Why it matters: ${activeCard.why}` : ''
+        } Grade your recall below to schedule your next spaced review.`
       );
     } else {
       soundFX.playError();
@@ -200,7 +202,7 @@ export const NemesisView: React.FC<NemesisViewProps> = ({ onNemesisUpdated }) =>
       <div className="w-[340px] shrink-0 bg-[#1e1d1a] border-l border-white/[0.07] flex flex-col p-4 gap-4">
         <div className="rounded-xl bg-[#24231f] border border-white/[0.07] p-3.5">
           <div className="text-[10px] font-bold uppercase tracking-wider text-rose-400 mb-1">
-            Blunder Replay • {activeCard.sourceModule}
+            Blunder Replay • {activeCard.sourceModule === 'review' ? 'game review' : activeCard.sourceModule}
           </div>
           <div className="text-sm font-bold text-white mb-2">{activeCard.sourceTitle}</div>
           <p className="text-xs text-zinc-300 leading-relaxed">{message}</p>
@@ -240,14 +242,15 @@ export const NemesisView: React.FC<NemesisViewProps> = ({ onNemesisUpdated }) =>
               </div>
             )}
             <button
-              onClick={() =>
+              onClick={() => {
                 setHintArrow({
                   from: activeCard.bestMoveUci.slice(0, 2),
                   to: activeCard.bestMoveUci.slice(2, 4),
                   color: '#81b64c',
                   label: '★',
-                })
-              }
+                });
+                if (activeCard.why) setMessage(`${activeCard.bestMoveSan} was best. ${activeCard.why}`);
+              }}
               className="w-full py-2.5 rounded-xl bg-[#2c2a26] hover:bg-[#383631] text-zinc-200 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
             >
               <Lightbulb className="w-4 h-4 text-amber-400" /> Show Best Move ({activeCard.bestMoveSan})

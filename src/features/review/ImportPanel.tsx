@@ -1,0 +1,289 @@
+import React, { useRef, useState } from 'react';
+import { CheckCircle2, Download, Loader2, Trash2 } from 'lucide-react';
+import type { Color, ReviewedGame } from '../../types/chess';
+import { db } from '../../db/database';
+import { ChessComError, fetchRecentGames, type ImportedGame, validUsername } from './chesscom';
+import { aggregatePatterns, TAG_LABEL, PHASES } from './gameStats';
+import type { MistakeTag } from '../../types/chess';
+
+type Tab = 'chesscom' | 'pgn' | 'saved';
+
+const USER_KEY = 'kf-chesscom-user';
+const gameCache = new Map<string, ImportedGame[]>();
+
+const SAMPLE_PGN = `1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. c3 Nf6 5. d4 exd4 6. cxd4 Bb4+ 7. Nc3 Nxe4 8. O-O Nxc3 9. bxc3 Bxc3 10. Qb3 Bxa1 11. Bxf7+ Kf8 12. Bg5 Ne7 13. Ne5 Bxd4 14. Bg6 d5 15. Qf3+ Bf5 16. Bxf5 Bxe5 17. Be6+ Bf6 18. Bxf6`;
+
+const RESULT_STYLE = {
+  win: 'bg-emerald-500',
+  loss: 'bg-rose-500',
+  draw: 'bg-zinc-500',
+} as const;
+
+interface Props {
+  busy: boolean;
+  analysedIds: Set<string>;
+  saved: ReviewedGame[];
+  currentId: string | null;
+  onOpenImported: (g: ImportedGame) => void;
+  onOpenPgn: (pgn: string, color: Color) => void;
+  onOpenSaved: (g: ReviewedGame) => void;
+}
+
+const when = (ms: number) =>
+  new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+
+export const ImportPanel: React.FC<Props> = ({
+  busy,
+  analysedIds,
+  saved,
+  currentId,
+  onOpenImported,
+  onOpenPgn,
+  onOpenSaved,
+}) => {
+  const [tab, setTab] = useState<Tab>('chesscom');
+  const [username, setUsername] = useState(() => localStorage.getItem(USER_KEY) ?? '');
+  const [games, setGames] = useState<ImportedGame[]>(() => {
+    const u = (localStorage.getItem(USER_KEY) ?? '').toLowerCase();
+    return gameCache.get(u) ?? [];
+  });
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [pgn, setPgn] = useState(SAMPLE_PGN);
+  const [color, setColor] = useState<Color>('w');
+  const abortRef = useRef<AbortController | null>(null);
+
+  const load = async () => {
+    const name = username.trim();
+    if (!validUsername(name)) {
+      setError('Enter your Chess.com username (letters, numbers, - and _).');
+      return;
+    }
+    abortRef.current?.abort();
+    const ac = new AbortController();
+    abortRef.current = ac;
+    setLoading(true);
+    setError('');
+    try {
+      const list = await fetchRecentGames(name, { signal: ac.signal });
+      localStorage.setItem(USER_KEY, name);
+      gameCache.set(name.toLowerCase(), list);
+      setGames(list);
+      if (list.length === 0) setError('No recent standard games found for that player.');
+    } catch (e) {
+      if ((e as Error).name === 'AbortError') return;
+      setError(e instanceof ChessComError ? e.message : 'Something went wrong loading games.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const patterns = aggregatePatterns(saved);
+  const worstTags = (Object.entries(patterns.tags) as [MistakeTag, number][])
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 3);
+
+  const tabBtn = (id: Tab, label: string) => (
+    <button
+      onClick={() => setTab(id)}
+      className={`flex-1 py-1.5 rounded-md text-[11px] font-bold cursor-pointer transition ${
+        tab === id ? 'bg-[#2c2a26] text-white ring-1 ring-white/15' : 'text-zinc-400 hover:text-zinc-200'
+      }`}
+    >
+      {label}
+    </button>
+  );
+
+  return (
+    <div className="flex flex-col gap-2.5 min-h-0">
+      <div className="flex gap-1 p-1 rounded-lg bg-[#161512]">
+        {tabBtn('chesscom', 'Chess.com')}
+        {tabBtn('pgn', 'Paste PGN')}
+        {tabBtn('saved', `My games${saved.length ? ` (${saved.length})` : ''}`)}
+      </div>
+
+      {tab === 'chesscom' && (
+        <div className="space-y-2">
+          <form
+            className="flex gap-1.5"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void load();
+            }}
+          >
+            <input
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              placeholder="Chess.com username"
+              spellCheck={false}
+              className="flex-1 min-w-0 rounded-lg bg-[#161512] border border-white/10 px-2.5 py-2 text-xs text-zinc-100 focus:outline-none focus:border-[#81b64c]"
+            />
+            <button
+              type="submit"
+              disabled={loading}
+              className="px-3 rounded-lg bg-[#81b64c] hover:bg-[#95c961] disabled:opacity-50 text-[#161512] text-xs font-extrabold flex items-center gap-1 cursor-pointer"
+            >
+              {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+              Load
+            </button>
+          </form>
+          <p className="text-[10px] text-zinc-500 leading-snug">
+            Uses Chess.com’s free public game data. Only the username is sent. Analysis runs on your own
+            Stockfish, so you don’t need Premium.
+          </p>
+          {error && <p className="text-[11px] text-rose-400">{error}</p>}
+
+          <div className="space-y-1 max-h-[340px] overflow-y-auto pr-0.5">
+            {games.map((g) => {
+              const opp = g.userColor === 'w' ? g.black : g.white;
+              const oppElo = g.userColor === 'w' ? g.blackElo : g.whiteElo;
+              const done = analysedIds.has(g.id);
+              return (
+                <button
+                  key={g.id}
+                  disabled={busy}
+                  onClick={() => onOpenImported(g)}
+                  className={`w-full text-left p-2 rounded-lg border transition cursor-pointer disabled:opacity-50 ${
+                    currentId === g.id
+                      ? 'bg-[#2a2925] border-[#81b64c]/60'
+                      : 'bg-[#21201d] border-white/[0.05] hover:bg-[#2a2925]'
+                  }`}
+                >
+                  <div className="flex items-center gap-2">
+                    <span className={`w-2 h-2 rounded-full shrink-0 ${RESULT_STYLE[g.result]}`} />
+                    <span className="text-xs font-semibold text-zinc-100 truncate">
+                      vs {opp}
+                      {oppElo ? <span className="text-zinc-500 font-normal"> ({oppElo})</span> : null}
+                    </span>
+                    {done && <CheckCircle2 className="w-3.5 h-3.5 text-[#81b64c] shrink-0 ml-auto" />}
+                  </div>
+                  <div className="mt-0.5 text-[10px] text-zinc-500 truncate">
+                    {g.result === 'win' ? 'Won' : g.result === 'loss' ? 'Lost' : 'Drew'} by {g.how} •{' '}
+                    {g.timeClass} • {when(g.endTime)}
+                    {g.opening ? ` • ${g.opening}` : ''}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {tab === 'pgn' && (
+        <div className="space-y-2">
+          <div className="grid grid-cols-2 gap-1.5">
+            {(['w', 'b'] as const).map((c) => (
+              <button
+                key={c}
+                onClick={() => setColor(c)}
+                className={`py-1.5 rounded-lg text-[11px] font-bold border cursor-pointer transition ${
+                  color === c
+                    ? 'bg-[#81b64c]/20 border-[#81b64c] text-[#9ad163]'
+                    : 'bg-[#252420] border-white/[0.06] text-zinc-400'
+                }`}
+              >
+                I played {c === 'w' ? 'White' : 'Black'}
+              </button>
+            ))}
+          </div>
+          <textarea
+            value={pgn}
+            onChange={(e) => setPgn(e.target.value)}
+            rows={6}
+            placeholder="Paste a PGN from Chess.com, Lichess, or any site…"
+            className="w-full rounded-xl bg-[#161512] border border-white/10 p-2.5 text-[11px] font-mono text-zinc-200 focus:outline-none focus:border-[#81b64c] resize-none"
+          />
+          <button
+            disabled={busy}
+            onClick={() => onOpenPgn(pgn, color)}
+            className="w-full py-2 rounded-xl bg-[#81b64c] hover:bg-[#95c961] disabled:opacity-50 text-[#161512] text-xs font-extrabold cursor-pointer"
+          >
+            Analyse this game
+          </button>
+        </div>
+      )}
+
+      {tab === 'saved' && (
+        <div className="space-y-2.5">
+          {saved.length === 0 ? (
+            <p className="text-[11px] text-zinc-500 leading-snug">
+              Every game you analyse is kept here, so you can reopen it without re-running the engine and see
+              your habits across games.
+            </p>
+          ) : (
+            <>
+              {patterns.games >= 2 && (
+                <div className="rounded-xl bg-[#22211d] border border-white/[0.06] p-2.5 space-y-1.5">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                    Your habits • {patterns.games} games
+                  </div>
+                  <div className="text-[11px] text-zinc-300">
+                    {patterns.record.win}W {patterns.record.draw}D {patterns.record.loss}L
+                    {patterns.accuracy !== null && ` • avg accuracy ${patterns.accuracy}%`}
+                  </div>
+                  <div className="space-y-0.5">
+                    {PHASES.map((p) => {
+                      const ph = patterns.phases[p];
+                      const rate = ph.moves ? Math.round((ph.errors / ph.moves) * 100) : 0;
+                      return (
+                        <div key={p} className="flex items-center gap-2 text-[11px]">
+                          <span className="w-16 capitalize text-zinc-400">{p}</span>
+                          <div className="flex-1 h-1.5 rounded bg-[#161512] overflow-hidden">
+                            <div className="h-full bg-amber-400" style={{ width: `${Math.min(100, rate * 3)}%` }} />
+                          </div>
+                          <span className="w-16 text-right font-mono text-zinc-300">{rate}% errors</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  {worstTags.length > 0 && (
+                    <div className="text-[11px] text-zinc-300">
+                      Most common: {worstTags.map(([t, n]) => `${TAG_LABEL[t]} ×${n}`).join(', ')}
+                    </div>
+                  )}
+                </div>
+              )}
+              <div className="space-y-1 max-h-[300px] overflow-y-auto pr-0.5">
+                {saved.map((g) => {
+                  const opp = g.userColor === 'w' ? g.black : g.white;
+                  return (
+                    <div
+                      key={g.id}
+                      className={`flex items-center gap-1 rounded-lg border transition ${
+                        currentId === g.id
+                          ? 'bg-[#2a2925] border-[#81b64c]/60'
+                          : 'bg-[#21201d] border-white/[0.05] hover:bg-[#2a2925]'
+                      }`}
+                    >
+                      <button
+                        disabled={busy}
+                        onClick={() => onOpenSaved(g)}
+                        className="flex-1 min-w-0 text-left p-2 cursor-pointer disabled:opacity-50"
+                      >
+                        <div className="flex items-center gap-2">
+                          <span className={`w-2 h-2 rounded-full shrink-0 ${RESULT_STYLE[g.result]}`} />
+                          <span className="text-xs font-semibold text-zinc-100 truncate">vs {opp}</span>
+                        </div>
+                        <div className="mt-0.5 text-[10px] text-zinc-500 truncate">
+                          {when(g.playedAt)}
+                          {g.opening ? ` • ${g.opening}` : ''}
+                        </div>
+                      </button>
+                      <button
+                        title="Remove from library"
+                        onClick={() => void db.reviewedGames.delete(g.id)}
+                        className="p-2 text-zinc-600 hover:text-rose-400 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};

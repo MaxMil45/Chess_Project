@@ -1,0 +1,135 @@
+/**
+ * Imports games from Chess.com's free public API (https://www.chess.com/news/view/published-data-api).
+ * No login, no premium. The only thing sent is the username you type.
+ */
+import type { Color } from '../../types/chess';
+
+export interface ImportedGame {
+  id: string;
+  url: string;
+  pgn: string;
+  white: string;
+  black: string;
+  whiteElo?: number;
+  blackElo?: number;
+  userColor: Color;
+  result: 'win' | 'loss' | 'draw';
+  /** How the game ended, e.g. "resigned", "checkmated", "timeout". */
+  how: string;
+  timeClass: string;
+  timeControl: string;
+  endTime: number; // ms
+  rated: boolean;
+  opening?: string;
+  /** Chess.com's own accuracy for you, when that game was reviewed there. */
+  accuracy?: number;
+}
+
+const API = 'https://api.chess.com/pub/player';
+const DRAW_RESULTS = new Set([
+  'agreed',
+  'repetition',
+  'stalemate',
+  'insufficient',
+  '50move',
+  'timevsinsufficient',
+]);
+
+export class ChessComError extends Error {}
+
+export function validUsername(name: string): boolean {
+  return /^[A-Za-z0-9_-]{2,25}$/.test(name.trim());
+}
+
+async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(url, { signal, headers: { Accept: 'application/json' } });
+  } catch (e) {
+    if ((e as Error).name === 'AbortError') throw e;
+    throw new ChessComError('Could not reach Chess.com. Check your internet connection and try again.');
+  }
+  if (res.status === 404) throw new ChessComError('No Chess.com player with that username.');
+  if (res.status === 429) throw new ChessComError('Chess.com is rate limiting requests. Wait a minute and retry.');
+  if (!res.ok) throw new ChessComError(`Chess.com returned an error (${res.status}).`);
+  return (await res.json()) as T;
+}
+
+function openingFromEco(url?: string): string | undefined {
+  if (!url) return undefined;
+  const slug = url.split('/').pop() ?? '';
+  // "Modern-Defense-3.Nc3-Bg7-4.Nf3" -> "Modern Defense"
+  const name = slug.split(/-\d+\.(?:\.\.)?/)[0].replace(/-/g, ' ').trim();
+  return name || undefined;
+}
+
+interface RawPlayer {
+  username: string;
+  rating?: number;
+  result: string;
+}
+interface RawGame {
+  url: string;
+  pgn?: string;
+  rules: string;
+  rated: boolean;
+  time_class: string;
+  time_control: string;
+  end_time: number;
+  eco?: string;
+  accuracies?: { white: number; black: number };
+  white: RawPlayer;
+  black: RawPlayer;
+}
+
+function toImported(g: RawGame, username: string): ImportedGame | null {
+  if (g.rules !== 'chess' || !g.pgn) return null;
+  const me = username.toLowerCase();
+  const userColor: Color = g.white.username.toLowerCase() === me ? 'w' : 'b';
+  const mine = userColor === 'w' ? g.white : g.black;
+  const theirs = userColor === 'w' ? g.black : g.white;
+  const result = mine.result === 'win' ? 'win' : DRAW_RESULTS.has(mine.result) ? 'draw' : 'loss';
+  return {
+    id: g.url,
+    url: g.url,
+    pgn: g.pgn,
+    white: g.white.username,
+    black: g.black.username,
+    whiteElo: g.white.rating,
+    blackElo: g.black.rating,
+    userColor,
+    result,
+    how: result === 'win' ? theirs.result : mine.result,
+    timeClass: g.time_class,
+    timeControl: g.time_control,
+    endTime: g.end_time * 1000,
+    rated: g.rated,
+    opening: openingFromEco(g.eco),
+    accuracy: g.accuracies ? g.accuracies[userColor === 'w' ? 'white' : 'black'] : undefined,
+  };
+}
+
+/** Most recent standard-chess games, newest first. Reads the latest `months` monthly archives. */
+export async function fetchRecentGames(
+  username: string,
+  opts: { months?: number; limit?: number; signal?: AbortSignal } = {}
+): Promise<ImportedGame[]> {
+  const name = username.trim();
+  if (!validUsername(name)) throw new ChessComError('Enter a valid Chess.com username.');
+  const { archives } = await getJson<{ archives: string[] }>(
+    `${API}/${encodeURIComponent(name.toLowerCase())}/games/archives`,
+    opts.signal
+  );
+  const months = archives.slice(-(opts.months ?? 2)).reverse();
+  const out: ImportedGame[] = [];
+  for (const url of months) {
+    const data = await getJson<{ games: RawGame[] }>(url, opts.signal);
+    for (const g of data.games) {
+      const game = toImported(g, name);
+      if (game) out.push(game);
+    }
+    if (out.length >= (opts.limit ?? 60)) break;
+  }
+  out.sort((a, b) => b.endTime - a.endTime);
+  return out.slice(0, opts.limit ?? 60);
+}

@@ -3,7 +3,9 @@ import type {
   ActivityDay,
   DrillProgress,
   NemesisCard,
+  NemesisSource,
   OpeningRepertoire,
+  ReviewedGame,
   SituationDrill,
 } from '../types/chess';
 
@@ -13,6 +15,7 @@ class ChessDojoDB extends Dexie {
   customSituations!: EntityTable<SituationDrill, 'id'>;
   customRepertoires!: EntityTable<OpeningRepertoire, 'id'>;
   activityLog!: EntityTable<ActivityDay, 'dateKey'>;
+  reviewedGames!: EntityTable<ReviewedGame, 'id'>;
 
   constructor() {
     super('KnightForgeChessDB');
@@ -28,6 +31,14 @@ class ChessDojoDB extends Dexie {
       customSituations: 'id, category',
       customRepertoires: 'id, color',
       activityLog: 'dateKey',
+    });
+    this.version(3).stores({
+      nemesisCards: 'id, dueAt, sourceModule, createdAt',
+      drillProgress: 'drillId, module, lastPlayedAt, dueAt',
+      customSituations: 'id, category',
+      customRepertoires: 'id, color',
+      activityLog: 'dateKey',
+      reviewedGames: 'id, playedAt, analyzedAt',
     });
   }
 }
@@ -103,7 +114,8 @@ export async function addNemesisMistake(params: {
   bestMoveSan: string;
   yourBadMoveSan: string;
   winProbDrop: number;
-  sourceModule: 'situations' | 'pawn-races' | 'openings';
+  why?: string;
+  sourceModule: NemesisSource;
   sourceTitle: string;
 }): Promise<NemesisCard> {
   // Deduplicate by position (first 4 FEN fields)
@@ -118,6 +130,7 @@ export async function addNemesisMistake(params: {
     const updated: NemesisCard = {
       ...match,
       yourBadMoveSan: params.yourBadMoveSan,
+      why: params.why ?? match.why,
       winProbDrop: Math.max(match.winProbDrop, Math.round(params.winProbDrop)),
       dueAt: now,
       lapses: match.lapses + 1,
@@ -134,6 +147,7 @@ export async function addNemesisMistake(params: {
     bestMoveSan: params.bestMoveSan,
     yourBadMoveSan: params.yourBadMoveSan,
     winProbDrop: Math.round(params.winProbDrop),
+    why: params.why,
     sourceModule: params.sourceModule,
     sourceTitle: params.sourceTitle,
     createdAt: now,
@@ -186,23 +200,25 @@ export async function recordDrillAttempt(params: {
 }
 
 export async function exportAllData(): Promise<string> {
-  const [nemesisCards, drillProgress, customSituations, customRepertoires, activityLog] =
+  const [nemesisCards, drillProgress, customSituations, customRepertoires, activityLog, reviewedGames] =
     await Promise.all([
       db.nemesisCards.toArray(),
       db.drillProgress.toArray(),
       db.customSituations.toArray(),
       db.customRepertoires.toArray(),
       db.activityLog.toArray(),
+      db.reviewedGames.toArray(),
     ]);
   return JSON.stringify(
     {
-      version: 2,
+      version: 3,
       exportedAt: new Date().toISOString(),
       nemesisCards,
       drillProgress,
       customSituations,
       customRepertoires,
       activityLog,
+      reviewedGames,
     },
     null,
     2
@@ -225,5 +241,8 @@ export async function importAllData(jsonText: string): Promise<void> {
   }
   if (Array.isArray(parsed.activityLog)) {
     await db.activityLog.bulkPut(parsed.activityLog);
+  }
+  if (Array.isArray(parsed.reviewedGames)) {
+    await db.reviewedGames.bulkPut(parsed.reviewedGames);
   }
 }

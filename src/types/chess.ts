@@ -21,6 +21,18 @@ export type MoveClassification =
   | 'blunder'
   | 'book';
 
+export type GamePhase = 'opening' | 'middlegame' | 'endgame';
+
+/** Why a move was a mistake, in plain language buckets (used for coaching + pattern tracking). */
+export type MistakeTag =
+  | 'hung-piece'
+  | 'missed-win'
+  | 'missed-mate'
+  | 'allowed-mate'
+  | 'missed-forcing'
+  | 'time-trouble'
+  | 'positional';
+
 export interface AnalyzedMove {
   ply: number;
   san: string;
@@ -36,6 +48,34 @@ export interface AnalyzedMove {
   bestMoveSan?: string;
   sharpness?: number; // Win% gap between PV1 and PV2
   evalAfter?: EvalScore;
+  phase?: GamePhase;
+  /** Plain-language coaching note for this move (mistakes, missed chances, great finds). */
+  reason?: string;
+  tags?: MistakeTag[];
+  /** Seconds left on the mover's clock after this move (chess.com PGNs carry clocks). */
+  clockSec?: number;
+}
+
+export type NemesisSource = 'situations' | 'pawn-races' | 'openings' | 'review';
+
+/** A game that has been analysed and kept in the library. */
+export interface ReviewedGame {
+  id: string;
+  source: 'chesscom' | 'pgn';
+  url?: string;
+  pgn: string;
+  userColor: Color;
+  white: string;
+  black: string;
+  whiteElo?: number;
+  blackElo?: number;
+  result: 'win' | 'loss' | 'draw';
+  timeClass?: string;
+  playedAt: number;
+  opening?: string;
+  depth: number;
+  analyzedAt: number;
+  moves: AnalyzedMove[];
 }
 
 export type BotStyle = 'standard' | 'swindler' | 'grinder';
@@ -186,7 +226,9 @@ export interface NemesisCard {
   bestMoveSan: string;
   yourBadMoveSan: string;
   winProbDrop: number;
-  sourceModule: 'situations' | 'pawn-races' | 'openings';
+  /** Plain-language explanation of what went wrong (from game review). */
+  why?: string;
+  sourceModule: NemesisSource;
   sourceTitle: string;
   createdAt: number;
   dueAt: number;
