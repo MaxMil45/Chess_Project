@@ -217,6 +217,9 @@ export async function analyzeGame(
         cpLoss: g.cpLoss,
         bestMoveUci: bestUci,
         bestMoveSan: bestSan,
+        bestPv: best.pv.slice(0, 6),
+        replyPv: (next.lines[0]?.pv ?? []).slice(0, 6),
+        tacticalMotif: explanation?.motif,
         sharpness,
         evalAfter,
         reason: missed
@@ -253,7 +256,7 @@ export async function describeOpening(
 /** What we know about a game being reviewed, wherever it came from. */
 export interface GameMeta {
   id: string;
-  source: 'chesscom' | 'pgn';
+  source: 'chesscom' | 'lichess' | 'pgn';
   url?: string;
   pgn: string;
   userColor: Color;

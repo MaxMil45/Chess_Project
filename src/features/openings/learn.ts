@@ -8,6 +8,90 @@ import type { Color } from '../../types/chess';
 import type { ChildInfo, NameEntry, OpeningTree } from '../../data/openingTree';
 import { tryMoveUci, uciToSan } from '../../utils/chessHelpers';
 import { SOUND_TOLERANCE_CP } from './openingStats';
+import { detectImmediateThreats, detectMoveMotif } from '../../analysis/tacticalMotifs';
+
+export interface OpeningGuide {
+  plan: string;
+  watchOut: string;
+}
+
+/** Curated strategic plans and traps for the core openings (pure text, zero AI). */
+export const OPENING_GUIDES: Record<string, OpeningGuide> = {
+  'Italian Game': {
+    plan: 'Control the center with c3 + d4 (or d3), aim your light-squared bishop at f7, and castle quickly.',
+    watchOut: 'Watch out for ...Nd4?! traps (take on d4, never Nxe5??) and ...Nxe4 central fork tricks.',
+  },
+  'Ruy Lopez': {
+    plan: 'Pressure the c6 knight defending e5, castle early, then build a big center with c3 and d4.',
+    watchOut: 'Don’t forget to protect e4 after ...Nf6; play O-O or Re1 before expanding.',
+  },
+  'Four Knights Game': {
+    plan: 'Develop all four knights toward the center cleanly, then contest the center with d4 or Bb5.',
+    watchOut: 'Watch out for the Halloween Gambit (Nxe5?!) and symmetric ...Nd4/Bb5 pins.',
+  },
+  'Scotch Game': {
+    plan: 'Open the center on move 3 with d4 to gain fast piece activity and central space.',
+    watchOut: 'After 3...exd4 4.Nxd4, keep track of ...Qh4 or ...Bc5 pressure against e4 and d4.',
+  },
+  'Vienna Game': {
+    plan: 'Support e4 with Nc3 first, keeping the f2-f4 pawn break ready to launch a kingside attack.',
+    watchOut: 'Against 2...Nf6 3.f4, always meet 3...d5! accurately — don’t get caught with an exposed king.',
+  },
+  'Queen\'s Gambit': {
+    plan: 'Challenge Black’s d5 pawn immediately with c4, aiming for central control and open c-file pressure.',
+    watchOut: 'If Black clings to the c4 pawn with ...b5?, undermine it immediately with a4!.',
+  },
+  'London System': {
+    plan: 'Build the rock-solid d4-e3-c3 pyramid, plant a knight on e5, and attack the kingside.',
+    watchOut: 'When Black plays ...Qb6 attacking b2, don’t panic — often Nc3 or Qb3 gives strong counterplay.',
+  },
+  'Sicilian Defense': {
+    plan: 'Trade your flank c-pawn for White’s central d-pawn, fight along the half-open c-file, and counterattack.',
+    watchOut: 'Don’t neglect development or castling — White’s kingside attacks arrive fast in open Sicilians.',
+  },
+  'Caro-Kann Defense': {
+    plan: 'Support ...d5 with ...c6, get your light-squared bishop outside the pawn chain (...Bf5), then strike with ...c5.',
+    watchOut: 'Never lock your c8 bishop behind ...e6 before developing it (unless playing the Tartakower/Exchange).',
+  },
+  'French Defense': {
+    plan: 'Build a sturdy ...e6/...d5 chain, then relentlessly undermine White’s d4 pawn base with ...c5 and ...Qb6.',
+    watchOut: 'Your c8 light-squared bishop can get trapped behind e6 — plan ...Bd7-b5 or ...b6-Ba6 to activate it.',
+  },
+  'Queen\'s Gambit Declined': {
+    plan: 'Hold the d5 stronghold with ...e6, castle cleanly, then free your position with ...c5 or ...e5.',
+    watchOut: 'Watch the classic Elephant Trap motif if White gets greedy on d5 while your f6 knight is pinned.',
+  },
+  'Slav Defense': {
+    plan: 'Defend d5 with ...c6 so your c8 bishop stays free to develop to f5 or g4 before playing ...e6.',
+    watchOut: 'If you capture ...dxc4, be ready for White’s e4 push unless you counterattack the center quickly.',
+  },
+  'King\'s Indian Defense': {
+    plan: 'Fianchetto the g7 bishop, castle early, then counterstrike White’s broad center with ...e5 and a ...f5 pawn storm.',
+    watchOut: 'Don’t wait passively if White closes the center with d5 — launch ...f5-f4 before White breaks through on the queenside.',
+  },
+  'Scandinavian Defense': {
+    plan: 'Challenge e4 on move 1 with ...d5, put the queen safely on a5 or d6, and build a solid ...c6/...e6 fortress.',
+    watchOut: 'Don’t keep moving your queen around the board early — develop your minor pieces and castle.',
+  },
+  'Petrov\'s Defense': {
+    plan: 'Counterattack White’s e4 pawn right away with 2...Nf6 to neutralize sharp Italian/Ruy Lopez attacks.',
+    watchOut: 'After 3.Nxe5, ALWAYS kick the knight with 3...d6! first — never copy with 3...Nxe4?? (4.Qe2!).',
+  },
+  'Nimzo-Indian Defense': {
+    plan: 'Pin White’s c3 knight with ...Bb4 to control e4 and damage White’s queenside pawn structure.',
+    watchOut: 'If you trade your dark-squared bishop for the c3 knight, keep the position closed so White’s bishop pair stays quiet.',
+  },
+};
+
+export function findOpeningGuide(name: string | null | undefined): OpeningGuide | null {
+  if (!name) return null;
+  const family = name.split(':')[0].trim();
+  if (OPENING_GUIDES[family]) return OPENING_GUIDES[family];
+  for (const [k, v] of Object.entries(OPENING_GUIDES)) {
+    if (family.toLowerCase().includes(k.toLowerCase())) return v;
+  }
+  return null;
+}
 
 const PIECE: Record<string, string> = { p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen', k: 'king' };
 const CENTRE = new Set(['d4', 'e4', 'd5', 'e5']);
@@ -46,19 +130,35 @@ export interface MoveExplanation {
   headline: string;
 }
 
-/** Why a book move is played, in plain words. */
+/** Why a book move is played, in plain words — including opponent threats stopped & tactical motifs! */
 export function explainBookMove(fenBefore: string, uci: string): MoveExplanation {
   const chess = new Chess(fenBefore);
+  const moverBefore = chess.turn() as Color;
+  const enemyBefore: Color = moverBefore === 'w' ? 'b' : 'w';
+  const threatsBefore = detectImmediateThreats(fenBefore, enemyBefore);
+  const motif = detectMoveMotif(fenBefore, uci);
+
   const mv = tryMoveUci(chess, uci);
   if (!mv) return { san: uci, text: '', headline: '' };
   const color = mv.color as Color;
   const piece = mv.piece;
-  const { targets, centre } = reach(chess.fen(), mv.to, color);
+  const fenAfter = chess.fen();
+  const threatsAfter = detectImmediateThreats(fenAfter, enemyBefore);
+  const afterTargets = new Set(threatsAfter.map((t) => t.targetSq));
+  const stoppedThreats = threatsBefore.filter((t) => !afterTargets.has(t.targetSq));
+
+  const { targets, centre } = reach(fenAfter, mv.to, color);
   const ply = fenBefore.split(' ')[5] ? (Number(fenBefore.split(' ')[5]) - 1) * 2 + (color === 'b' ? 1 : 0) : 0;
   const bits: string[] = [];
   let headline = '';
   const file = mv.from[0];
   const rankDiff = Math.abs(Number(mv.to[1]) - Number(mv.from[1]));
+
+  // Call out concrete threat defense FIRST — that's what learners actually need!
+  if (stoppedThreats.length > 0 && !mv.captured) {
+    const t = stoppedThreats[0];
+    bits.push(`Defends your ${PIECE[t.targetPiece]} on ${t.targetSq} from the opponent’s immediate threat.`);
+  }
 
   if (mv.flags.includes('k') || mv.flags.includes('q')) {
     headline = 'Castles';
@@ -121,6 +221,9 @@ export function explainBookMove(fenBefore: string, uci: string): MoveExplanation
     bits.push(`Moves the king, which gives up the right to castle — normally only done for a concrete reason.`);
   }
 
+  if (motif && motif.motif !== 'Checkmate') {
+    bits.push(`${motif.description}.`);
+  }
   if (mv.san.includes('+')) bits.push(`It gives check.`);
   return { san: mv.san, text: bits.join(' '), headline };
 }

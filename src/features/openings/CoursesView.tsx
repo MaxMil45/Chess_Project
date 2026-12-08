@@ -13,6 +13,7 @@ import type { Color } from '../../types/chess';
 interface Props {
   /** True while this tab is on screen (progress is re-read each time it is shown). */
   active: boolean;
+  initialCourse?: { name: string; nonce: number } | null;
   onPlay: (launch: PlayLaunch) => void;
   onLearn: (launch: PlayLaunch) => void;
   onStudy: (ucis: string[]) => void;
@@ -22,7 +23,14 @@ interface Props {
 const compactMoves = (pgn: string) => pgn.replace(/(\d+)\.\s+/g, '$1.');
 const MAIN = '__main__';
 
-export const CoursesView: React.FC<Props> = ({ active, onPlay, onLearn, onStudy, onDrill }) => {
+export const CoursesView: React.FC<Props> = ({
+  active,
+  initialCourse,
+  onPlay,
+  onLearn,
+  onStudy,
+  onDrill,
+}) => {
   const { boardTheme } = useAppStore();
   const saved = useSavedOpenings();
 
@@ -52,6 +60,23 @@ export const CoursesView: React.FC<Props> = ({ active, onPlay, onLearn, onStudy,
   const courses = useMemo(() => (tree ? buildCourses(tree) : []), [tree]);
   const byName = useMemo(() => new Map(courses.map((c) => [c.name, c])), [courses]);
   const course = courseName ? byName.get(courseName) ?? null : null;
+
+  // Deep-link directly into a course (e.g., from Progress & Plan "Study the Sicilian Defense")
+  const appliedCourseNonce = React.useRef<number | null>(null);
+  useEffect(() => {
+    if (!initialCourse || courses.length === 0 || appliedCourseNonce.current === initialCourse.nonce) return;
+    appliedCourseNonce.current = initialCourse.nonce;
+    const q = initialCourse.name.trim().toLowerCase();
+    const hit =
+      byName.get(initialCourse.name.trim()) ??
+      courses.find((c) => c.name.toLowerCase().includes(q) || q.includes(c.name.toLowerCase()));
+    if (hit) {
+      setCourseName(hit.name);
+      setColor(saved.find((s) => s.name.split(':')[0].trim() === hit.name)?.color ?? hit.defaultColor);
+      setChapterKey(MAIN);
+      setChapterQuery('');
+    }
+  }, [initialCourse, courses, byName, saved]);
 
   // ───────── catalogue ─────────
   const startHere = useMemo(

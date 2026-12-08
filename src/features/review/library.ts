@@ -6,7 +6,7 @@ import type { ImportedGame } from './chesscom';
 export function metaFromImported(g: ImportedGame): GameMeta {
   return {
     id: g.id,
-    source: 'chesscom',
+    source: g.source ?? 'chesscom',
     url: g.url,
     pgn: g.pgn,
     userColor: g.userColor,

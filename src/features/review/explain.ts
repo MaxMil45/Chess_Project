@@ -3,8 +3,9 @@
  * (material counting + the engine's own lines), no AI involved.
  */
 import { Chess } from 'chess.js';
-import type { Color, EvalScore, GamePhase, MistakeTag, MoveClassification } from '../../types/chess';
+import type { Color, EvalScore, GamePhase, MistakeTag, MoveClassification, TacticMotif } from '../../types/chess';
 import { tryMoveUci } from '../../utils/chessHelpers';
+import { detectMoveMotif } from '../../analysis/tacticalMotifs';
 
 const VALUE: Record<string, number> = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
 const NAME: Record<string, string> = {
@@ -106,6 +107,7 @@ export interface ExplainInput {
 export interface Explanation {
   reason: string;
   tags: MistakeTag[];
+  motif?: TacticMotif;
 }
 
 const BAD: MoveClassification[] = ['inaccuracy', 'mistake', 'blunder', 'miss'];
@@ -159,17 +161,32 @@ export function explainMove(input: ExplainInput): Explanation | null {
   const bestMove = new Chess(input.fenBefore);
   const bestPlayed = input.bestUci ? tryMoveUci(bestMove, input.bestUci) : null;
 
+  // Deterministic tactical motif detection for both missed best move and opponent's punishment!
+  const bestMotif = input.bestUci ? detectMoveMotif(input.fenBefore, input.bestUci) : null;
+  const replyMotif =
+    playedMove && input.replyPv[0]
+      ? detectMoveMotif(afterPlayed.fen(), input.replyPv[0])
+      : null;
+  let motif: TacticMotif | undefined = bestMotif?.motif ?? replyMotif?.motif;
+
   if (myMate !== null && playedMateToo === null) {
     tags.push('missed-mate');
-    notes.push(`You had a forced checkmate in ${myMate} with ${bestSan}. Always check every check and capture first.`);
+    motif = bestMotif?.motif ?? (myMate === 1 ? 'Mate in 1' : 'Mate in 2+');
+    notes.push(
+      `You had a forced checkmate in ${myMate} with ${bestSan}${bestMotif ? ` (${bestMotif.description})` : ''}. Always check every check and capture first.`
+    );
   } else if (theirMate !== null) {
     tags.push('allowed-mate');
     notes.push(
-      `${san} lets your opponent force checkmate in ${theirMate}${replySan ? ` (starting with ${replySan})` : ''}. Before moving, look at what checks your opponent has against your king.`
+      `${san} lets your opponent force checkmate in ${theirMate}${replySan ? ` (starting with ${replySan})` : ''}${replyMotif ? ` — ${replyMotif.description}` : ''}. Before moving, look at what checks your opponent has against your king.`
     );
   } else if (lostMaterial >= 2) {
     tags.push('hung-piece');
-    if (capturedByReply && playedMove && capturedByReply.square === playedMove.to) {
+    if (replyMotif && replyMotif.motif !== 'Checkmate') {
+      notes.push(
+        `${san} runs into a ${replyMotif.motif.toLowerCase()}: ${replyMotif.description}, losing about ${lostMaterial} pawns of material.`
+      );
+    } else if (capturedByReply && playedMove && capturedByReply.square === playedMove.to) {
       notes.push(
         `${san} puts your ${NAME[playedMove.piece]} on ${playedMove.to} where it can be captured (${replySan}). Check that the square is protected before you move there.`
       );
@@ -184,8 +201,19 @@ export function explainMove(input: ExplainInput): Explanation | null {
     }
   } else if (wonMaterialByBest >= 2) {
     tags.push('missed-win');
+    if (bestMotif) {
+      notes.push(
+        `You missed a ${bestMotif.motif.toLowerCase()}! ${bestMotif.description}, winning about ${wonMaterialByBest} pawns' worth.`
+      );
+    } else {
+      notes.push(
+        `You missed a chance to win material: ${bestSan} wins about ${wonMaterialByBest} pawns' worth. Before settling on a quiet move, scan for captures and threats.`
+      );
+    }
+  } else if (bestMotif && input.bestUci !== input.uci) {
+    tags.push('missed-forcing');
     notes.push(
-      `You missed a chance to win material: ${bestSan} wins about ${wonMaterialByBest} pawns' worth. Before settling on a quiet move, scan for captures and threats.`
+      `Missed tactical motif (${bestMotif.motif}): ${bestMotif.description}. Look for forks, pins, skewers, and forcing moves first.`
     );
   } else if (bestPlayed && (bestPlayed.captured || bestMove.inCheck()) && input.bestUci !== input.uci) {
     tags.push('missed-forcing');
@@ -209,5 +237,5 @@ export function explainMove(input: ExplainInput): Explanation | null {
     notes.push(`You had only ${Math.round(input.clockSec)}s left, so manage your clock earlier.`);
   }
 
-  return { reason: notes.join(' '), tags };
+  return { reason: notes.join(' '), tags, motif };
 }

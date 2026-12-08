@@ -14,7 +14,9 @@ import {
   Check,
   ChevronDown,
   GraduationCap,
+  Shield,
 } from 'lucide-react';
+import { detectImmediateThreats } from '../../analysis/tacticalMotifs';
 import type { AnalyzedMove, Color, EvalScore } from '../../types/chess';
 import { useAppStore } from '../../store/useAppStore';
 import { ChessBoardStage, type BoardArrow } from '../../components/board/ChessBoardStage';
@@ -121,6 +123,13 @@ export const OpeningPlayView: React.FC<Props> = ({ request, onNemesisUpdated, on
   const [revealBook, setRevealBook] = useState(false);
   const [visitsTick, setVisitsTick] = useState(0);
   const [gamesThisSession, setGamesThisSession] = useState(0);
+  const [coachMode, setCoachMode] = useState(false);
+  const [blunderPause, setBlunderPause] = useState<{
+    san: string;
+    drop: number;
+    hint: string;
+    proceed: () => void;
+  } | null>(null);
 
   // Load the opening tree once.
   useEffect(() => {
@@ -341,6 +350,7 @@ export const OpeningPlayView: React.FC<Props> = ({ request, onNemesisUpdated, on
       setLastOpp(null);
       setEngineEval(null);
       setRevealBook(false);
+      setBlunderPause(null);
       setThinking(false);
       setFeedback({
         type: 'info',
@@ -431,11 +441,39 @@ export const OpeningPlayView: React.FC<Props> = ({ request, onNemesisUpdated, on
               bestMoveUci: bestUci,
               bestMoveSan: bestSan,
               yourBadMoveSan: res.mv.san,
+              yourBadMoveUci: res.entry.uci,
+              bestPv: pre.lines[0].pv.slice(0, 6),
+              replyPv: post.lines[0].pv.slice(0, 6),
               winProbDrop: drop,
               sourceModule: 'openings',
               sourceTitle: scopeName || 'Opening game',
             });
             onNemesisUpdated();
+
+            if (coachMode && drop >= 15) {
+              soundFX.playError();
+              const oppCol: Color = g.color === 'w' ? 'b' : 'w';
+              const threats = detectImmediateThreats(g.chess.fen(), oppCol);
+              const hintText =
+                threats[0]?.text ??
+                `opponent can answer with ${uciToSan(g.chess.fen(), post.lines[0].uciMove)}`;
+              setThinking(false);
+              setBlunderPause({
+                san: res.mv.san,
+                drop: Math.round(drop),
+                hint: hintText,
+                proceed: () => {
+                  setBlunderPause(null);
+                  void opponentTurn(g, token);
+                },
+              });
+              setFeedback({
+                type: 'warning',
+                text: `Coach Shield: ${res.mv.san} drops ${Math.round(drop)}% (${hintText}). Take back or continue below.`,
+              });
+              return;
+            }
+
             setFeedback({
               type: 'error',
               text: `${res.mv.san} dropped ${Math.round(drop)}% win chance (best: ${bestSan}). Saved to your Nemesis Deck.`,
@@ -446,7 +484,7 @@ export const OpeningPlayView: React.FC<Props> = ({ request, onNemesisUpdated, on
 
       await opponentTurn(g, token);
     },
-    [tree, thinking, applyMove, sync, finishIfOver, opponentTurn, onNemesisUpdated, scopeName]
+    [tree, thinking, coachMode, applyMove, sync, finishIfOver, opponentTurn, onNemesisUpdated, scopeName]
   );
 
   // ───────── controls ─────────
@@ -472,6 +510,7 @@ export const OpeningPlayView: React.FC<Props> = ({ request, onNemesisUpdated, on
     setResult('');
     setThinking(false);
     setHint(null);
+    setBlunderPause(null);
     setLastOpp(null);
     setFeedback({ type: 'info', text: 'Move taken back — try something different.' });
     sync();
@@ -570,8 +609,17 @@ export const OpeningPlayView: React.FC<Props> = ({ request, onNemesisUpdated, on
       : null;
   const boardEval: EvalScore | null = node !== null ? { type: 'cp', value: tree.evalOf(node) } : engineEval;
   const myTurn = phase === 'playing' && new Chess(fen).turn() === color;
-  const canMove = phase === 'playing' && !thinking && myTurn && viewPly === moves.length;
-  const arrows = hint && viewPly === moves.length ? [hint] : [];
+  const canMove = phase === 'playing' && !thinking && !blunderPause && myTurn && viewPly === moves.length;
+  const coachThreats =
+    coachMode && canMove
+      ? detectImmediateThreats(displayedFen, color === 'w' ? 'b' : 'w')
+          .filter((t) => t.severity !== 'pawn')
+          .slice(0, 2)
+      : [];
+  const arrows: BoardArrow[] = [
+    ...(hint && viewPly === moves.length ? [hint] : []),
+    ...coachThreats.map((t) => ({ from: t.attackerSq, to: t.targetSq, color: '#ef4444', label: '!' })),
+  ];
 
   return (
     <div className="h-full flex min-h-0 bg-[#161512] text-[#e8e6e1]">
@@ -850,7 +898,29 @@ export const OpeningPlayView: React.FC<Props> = ({ request, onNemesisUpdated, on
               </div>
             </div>
 
-            {feedback && (
+            {blunderPause && (
+              <div className="rounded-xl px-3.5 py-2.5 bg-amber-500/15 border border-amber-500/40 space-y-2">
+                <div className="text-xs font-bold text-amber-200 flex items-center gap-1.5">
+                  <Shield className="w-4 h-4" /> Coach Shield: {blunderPause.san} drops {blunderPause.drop}% ({blunderPause.hint})
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    onClick={handleTakeback}
+                    className="px-3 py-1.5 rounded-lg bg-[#81b64c] hover:bg-[#95c961] text-[#161512] text-[11px] font-extrabold cursor-pointer"
+                  >
+                    Take Back & Rethink
+                  </button>
+                  <button
+                    onClick={blunderPause.proceed}
+                    className="px-3 py-1.5 rounded-lg bg-[#2c2a26] hover:bg-[#383631] text-zinc-200 text-[11px] font-bold cursor-pointer"
+                  >
+                    Play Anyway
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {feedback && !blunderPause && (
               <div
                 className={`rounded-xl px-3.5 py-2.5 text-xs leading-relaxed border ${
                   feedback.type === 'success'
@@ -885,6 +955,11 @@ export const OpeningPlayView: React.FC<Props> = ({ request, onNemesisUpdated, on
                 disabled={moves.length <= (gameRef.current?.setupPly ?? 0)}
                 icon={<Undo2 className="w-4 h-4" />}
                 label="Take back"
+              />
+              <CtlBtn
+                onClick={() => setCoachMode((v) => !v)}
+                icon={<Shield className={`w-4 h-4 ${coachMode ? 'text-amber-400' : ''}`} />}
+                label={coachMode ? 'Coach: ON' : 'Coach'}
               />
               <CtlBtn
                 onClick={() => setOrientation((o) => (o === 'white' ? 'black' : 'white'))}

@@ -23,6 +23,7 @@ export interface ImportedGame {
   opening?: string;
   /** Chess.com's own accuracy for you, when that game was reviewed there. */
   accuracy?: number;
+  source?: 'chesscom' | 'lichess';
 }
 
 const API = 'https://api.chess.com/pub/player';

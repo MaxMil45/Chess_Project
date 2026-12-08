@@ -24,12 +24,16 @@ import {
   buildLesson,
   developmentChecklist,
   explainBookMove,
+  findOpeningGuide,
   makeQuestion,
   sideName,
   type ChecklistItem,
   type LessonStep,
   type Question,
 } from './learn';
+import { logDailyActivity } from '../../db/database';
+import { stockfishEngine } from '../../engine/stockfishController';
+import { evalToPlayerWinPercent } from '../../engine/moveClassifier';
 import type { PlayLaunch } from './courses';
 
 export interface LearnRequest extends PlayLaunch {
@@ -473,6 +477,15 @@ const LessonPane: React.FC<{
   const [showHint, setShowHint] = useState(false);
 
   const done = idx >= steps.length;
+  const loggedRef = useRef(false);
+  useEffect(() => {
+    if (done && !loggedRef.current) {
+      loggedRef.current = true;
+      void logDailyActivity(1);
+    }
+    if (!done) loggedRef.current = false;
+  }, [done]);
+  const guide = useMemo(() => findOpeningGuide(lesson.name), [lesson.name]);
   const cur = idx > 0 ? steps[idx - 1] : null;
   const next = steps[idx];
   const fen = cur ? cur.fenAfter : START_FEN;
@@ -670,6 +683,18 @@ const LessonPane: React.FC<{
 
       <Checklist items={myColorChecklist} title={mode === 'test' ? 'Your checklist' : 'Your development'} />
 
+      {guide && (
+        <Card>
+          <div className="text-[10px] font-bold uppercase tracking-wider text-amber-400 mb-1">
+            Opening Plan & Traps
+          </div>
+          <p className="text-zinc-200">{guide.plan}</p>
+          <p className="mt-1 text-zinc-400">
+            <strong className="text-zinc-300">Watch out:</strong> {guide.watchOut}
+          </p>
+        </Card>
+      )}
+
       {done && (
         <Card tone="good">
           <div className="text-sm font-extrabold text-white mb-1">Lesson complete</div>
@@ -743,7 +768,9 @@ const QuizPane: React.FC<{
   const [q, setQ] = useState<Question | null>(null);
   const [answer, setAnswer] = useState<{ uci: string; ok: boolean; text: string } | null>(null);
   const [score, setScore] = useState({ right: 0, total: 0, streak: 0 });
+  const [askConfidence, setAskConfidence] = useState(false);
   const [confidence, setConfidence] = useState<Confidence | null>(null);
+  const [checkingEngine, setCheckingEngine] = useState(false);
   const [confidenceStats, setConfidenceStats] = useState<Record<Confidence, { right: number; total: number }>>({
     guessing: { right: 0, total: 0 },
     likely: { right: 0, total: 0 },
@@ -782,6 +809,7 @@ const QuizPane: React.FC<{
     if (asked >= sessionLength) {
       setQ(null);
       setFinished(true);
+      void logDailyActivity(1);
       return;
     }
     nextQuestion();
@@ -792,14 +820,18 @@ const QuizPane: React.FC<{
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const handleMove = (from: string, to: string, promotion?: string) => {
-    if (!q || answer || !confidence) return;
+  const handleMove = async (from: string, to: string, promotion?: string) => {
+    if (!q || answer || checkingEngine) return;
+    if (askConfidence && !confidence) return;
     const uci = `${from}${to}${promotion ?? ''}`;
-    const m = tryMoveUci(new Chess(q.fen), uci);
+    const ch = new Chess(q.fen);
+    const m = tryMoveUci(ch, uci);
     if (!m) return;
     playMoveSound(m, m.san.includes('+'));
     const hit = q.accepted.find((a) => a.uci === uci);
     const names = q.accepted.map((a) => a.san).join(', ');
+    let passed = Boolean(hit);
+
     if (hit) {
       const own = explainBookMove(q.fen, uci);
       soundFX.playSuccess();
@@ -812,27 +844,61 @@ const QuizPane: React.FC<{
       });
       if (reviewing) setMissed((items) => items.filter((item) => item.fen !== q.fen));
     } else {
-      setAnswer({
-        uci,
-        ok: false,
-        text: `${m.san} is not what the book recommends here. The best answer is ${q.best.san}${
-          q.best.name ? ` (${q.best.name})` : ''
-        }. ${q.why.text}`,
-      });
+      // Fallback: check with Stockfish 19 so sound non-book moves aren't unfairly penalized!
+      setCheckingEngine(true);
+      let engineSound = false;
+      try {
+        const [pre, post] = await Promise.all([
+          stockfishEngine.analyze({ fen: q.fen, depth: 10, multipv: 1 }),
+          stockfishEngine.analyze({ fen: ch.fen(), depth: 10, multipv: 1 }),
+        ]);
+        const s1 = pre.lines[0]?.score;
+        const s2 = post.lines[0]?.score;
+        if (s1 && s2) {
+          const drop = evalToPlayerWinPercent(s1, color) - evalToPlayerWinPercent(s2, color);
+          if (drop <= 3.5) engineSound = true;
+        }
+      } finally {
+        setCheckingEngine(false);
+      }
+
+      if (engineSound) {
+        passed = true;
+        soundFX.playSuccess();
+        setAnswer({
+          uci,
+          ok: true,
+          text: `${m.san} is completely sound according to Stockfish 19! The main book move here is ${q.best.san}${
+            q.best.name ? ` (${q.best.name})` : ''
+          }.`,
+        });
+        if (reviewing) setMissed((items) => items.filter((item) => item.fen !== q.fen));
+      } else {
+        soundFX.playError();
+        setAnswer({
+          uci,
+          ok: false,
+          text: `${m.san} isn’t ideal here. The best book reply is ${q.best.san}${
+            q.best.name ? ` (${q.best.name})` : ''
+          }. ${q.why.text}`,
+        });
+      }
     }
     if (!reviewing) {
-      setConfidenceStats((stats) => ({
-        ...stats,
-        [confidence]: {
-          right: stats[confidence].right + (hit ? 1 : 0),
-          total: stats[confidence].total + 1,
-        },
-      }));
-      if (!hit) setMissed((items) => (items.some((item) => item.fen === q.fen) ? items : [...items, q]));
+      if (askConfidence && confidence) {
+        setConfidenceStats((stats) => ({
+          ...stats,
+          [confidence]: {
+            right: stats[confidence].right + (passed ? 1 : 0),
+            total: stats[confidence].total + 1,
+          },
+        }));
+      }
+      if (!passed) setMissed((items) => (items.some((item) => item.fen === q.fen) ? items : [...items, q]));
       setScore((s) => ({
-        right: s.right + (hit ? 1 : 0),
+        right: s.right + (passed ? 1 : 0),
         total: s.total + 1,
-        streak: hit ? s.streak + 1 : 0,
+        streak: passed ? s.streak + 1 : 0,
       }));
     }
   };
@@ -951,7 +1017,7 @@ const QuizPane: React.FC<{
               lastMove={q.lastMove}
               onMove={handleMove}
               customArrows={arrows}
-              interactive={!answer && confidence !== null}
+              interactive={!answer && !checkingEngine && (!askConfidence || confidence !== null)}
             />
           )}
         </div>
@@ -962,6 +1028,18 @@ const QuizPane: React.FC<{
           {score.right}/{score.total} right
         </span>
         {!reviewing && <span className="font-mono text-amber-300">Streak {score.streak}</span>}
+        <button
+          onClick={() => {
+            setAskConfidence((v) => !v);
+            setConfidence(null);
+          }}
+          className={`ml-auto px-2 py-0.5 rounded-md text-[10px] font-bold cursor-pointer ${
+            askConfidence ? 'bg-sky-500/20 text-sky-300' : 'bg-[#262522] text-zinc-400 hover:text-zinc-200'
+          }`}
+          title="Optionally rate your confidence before each move"
+        >
+          Confidence check: {askConfidence ? 'ON' : 'OFF'}
+        </button>
       </div>
 
       {q && (
@@ -971,16 +1049,18 @@ const QuizPane: React.FC<{
           </div>
           {q.theirName && <div className="text-[11px] text-sky-200/80">{q.theirName}</div>}
           <p className="mt-1">
-            {answer
+            {checkingEngine
+              ? 'Checking move with Stockfish 19…'
+              : answer
               ? ''
-              : confidence
-                ? 'Find a good book reply — drag a piece on the board.'
+              : !askConfidence || confidence
+                ? 'Find a good reply — drag a piece on the board.'
                 : 'Rate your confidence before choosing a move.'}
           </p>
         </Card>
       )}
 
-      {q && !answer && (
+      {q && !answer && askConfidence && (
         <div>
           <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-500 mb-1.5">
             How sure are you?

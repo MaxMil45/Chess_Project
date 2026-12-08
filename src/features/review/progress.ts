@@ -174,6 +174,7 @@ export function collectPuzzleSources(games: ReviewedGame[], tags?: MistakeTag[])
 
 export type PlanAction =
   | { kind: 'puzzles'; label: string; tags?: MistakeTag[]; count: number }
+  | { kind: 'course'; label: string; courseName: string }
   | { kind: 'tab'; label: string; tab: ActiveTab };
 
 export interface PlanItem {
@@ -227,7 +228,7 @@ export function buildPlan(games: ReviewedGame[]): PlanItem[] {
           tags: ['missed-win', 'missed-forcing', 'missed-mate'],
           count: puzzlesFor(['missed-win', 'missed-forcing', 'missed-mate']),
         },
-        { kind: 'tab', label: 'Situations (tactics)', tab: 'situations' },
+        { kind: 'tab', label: 'Tactics Trainer', tab: 'tactics' },
       ],
       weight: tactics * 2.5,
     });
@@ -333,7 +334,7 @@ export function buildPlan(games: ReviewedGame[]): PlanItem[] {
       title: `Study the ${bad[0]}`,
       evidence: `You scored ${Math.round((bad[1].pts / bad[1].games) * 100)}% in ${plural(bad[1].games, 'game')} with it.`,
       advice: 'Open its course, see every variation, and save the lines you want to drill.',
-      actions: [{ kind: 'tab', label: 'Opening courses', tab: 'openings' }],
+      actions: [{ kind: 'course', label: `Open ${bad[0]} course`, courseName: bad[0] }],
       weight: bad[1].games * 2,
     });
   }

@@ -3,12 +3,16 @@ import { CheckCircle2, Download, Loader2, Trash2 } from 'lucide-react';
 import type { Color, ReviewedGame } from '../../types/chess';
 import { db } from '../../db/database';
 import { ChessComError, fetchRecentGames, type ImportedGame, validUsername } from './chesscom';
+import { fetchLichessGames, validLichessUsername } from './lichess';
 import { aggregatePatterns, TAG_LABEL, PHASES } from './gameStats';
 import type { MistakeTag } from '../../types/chess';
 
-type Tab = 'chesscom' | 'pgn' | 'saved';
+type Tab = 'online' | 'pgn' | 'saved';
+type Site = 'chesscom' | 'lichess';
 
 const USER_KEY = 'kf-chesscom-user';
+const LICHESS_KEY = 'kf-lichess-user';
+const SITE_KEY = 'kf-import-site';
 const gameCache = new Map<string, ImportedGame[]>();
 
 const SAMPLE_PGN = `1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. c3 Nf6 5. d4 exd4 6. cxd4 Bb4+ 7. Nc3 Nxe4 8. O-O Nxc3 9. bxc3 Bxc3 10. Qb3 Bxa1 11. Bxf7+ Kf8 12. Bg5 Ne7 13. Ne5 Bxd4 14. Bg6 d5 15. Qf3+ Bf5 16. Bxf5 Bxe5 17. Be6+ Bf6 18. Bxf6`;
@@ -41,11 +45,16 @@ export const ImportPanel: React.FC<Props> = ({
   onOpenPgn,
   onOpenSaved,
 }) => {
-  const [tab, setTab] = useState<Tab>('chesscom');
-  const [username, setUsername] = useState(() => localStorage.getItem(USER_KEY) ?? '');
+  const [tab, setTab] = useState<Tab>('online');
+  const [site, setSite] = useState<Site>(() =>
+    localStorage.getItem(SITE_KEY) === 'lichess' ? 'lichess' : 'chesscom'
+  );
+  const [username, setUsername] = useState(() =>
+    localStorage.getItem(site === 'lichess' ? LICHESS_KEY : USER_KEY) ?? ''
+  );
   const [games, setGames] = useState<ImportedGame[]>(() => {
-    const u = (localStorage.getItem(USER_KEY) ?? '').toLowerCase();
-    return gameCache.get(u) ?? [];
+    const key = `${site}:${(localStorage.getItem(site === 'lichess' ? LICHESS_KEY : USER_KEY) ?? '').toLowerCase()}`;
+    return gameCache.get(key) ?? [];
   });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -53,10 +62,20 @@ export const ImportPanel: React.FC<Props> = ({
   const [color, setColor] = useState<Color>('w');
   const abortRef = useRef<AbortController | null>(null);
 
+  const switchSite = (next: Site) => {
+    setSite(next);
+    localStorage.setItem(SITE_KEY, next);
+    const savedUser = localStorage.getItem(next === 'lichess' ? LICHESS_KEY : USER_KEY) ?? '';
+    setUsername(savedUser);
+    setGames(gameCache.get(`${next}:${savedUser.toLowerCase()}`) ?? []);
+    setError('');
+  };
+
   const load = async () => {
     const name = username.trim();
-    if (!validUsername(name)) {
-      setError('Enter your Chess.com username (letters, numbers, - and _).');
+    const valid = site === 'lichess' ? validLichessUsername(name) : validUsername(name);
+    if (!valid) {
+      setError(`Enter your ${site === 'lichess' ? 'Lichess' : 'Chess.com'} username (letters, numbers, - and _).`);
       return;
     }
     abortRef.current?.abort();
@@ -65,9 +84,12 @@ export const ImportPanel: React.FC<Props> = ({
     setLoading(true);
     setError('');
     try {
-      const list = await fetchRecentGames(name, { signal: ac.signal });
-      localStorage.setItem(USER_KEY, name);
-      gameCache.set(name.toLowerCase(), list);
+      const list =
+        site === 'lichess'
+          ? await fetchLichessGames(name, { signal: ac.signal })
+          : await fetchRecentGames(name, { signal: ac.signal });
+      localStorage.setItem(site === 'lichess' ? LICHESS_KEY : USER_KEY, name);
+      gameCache.set(`${site}:${name.toLowerCase()}`, list);
       setGames(list);
       if (list.length === 0) setError('No recent standard games found for that player.');
     } catch (e) {
@@ -97,13 +119,32 @@ export const ImportPanel: React.FC<Props> = ({
   return (
     <div className="flex flex-col gap-2.5 min-h-0">
       <div className="flex gap-1 p-1 rounded-lg bg-[#161512]">
-        {tabBtn('chesscom', 'Chess.com')}
+        {tabBtn('online', 'Import')}
         {tabBtn('pgn', 'Paste PGN')}
         {tabBtn('saved', `My games${saved.length ? ` (${saved.length})` : ''}`)}
       </div>
 
-      {tab === 'chesscom' && (
+      {tab === 'online' && (
         <div className="space-y-2">
+          <div className="grid grid-cols-2 gap-1 p-0.5 rounded-lg bg-[#161512] border border-white/[0.06]">
+            {(
+              [
+                { id: 'chesscom', label: 'Chess.com' },
+                { id: 'lichess', label: 'Lichess' },
+              ] as const
+            ).map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                onClick={() => switchSite(s.id)}
+                className={`py-1 rounded-md text-[10px] font-bold cursor-pointer transition ${
+                  site === s.id ? 'bg-[#81b64c]/20 text-[#9ad163]' : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                {s.label}
+              </button>
+            ))}
+          </div>
           <form
             className="flex gap-1.5"
             onSubmit={(e) => {
@@ -115,9 +156,9 @@ export const ImportPanel: React.FC<Props> = ({
               value={username}
               onChange={(e) => {
                 setUsername(e.target.value);
-                localStorage.setItem(USER_KEY, e.target.value);
+                localStorage.setItem(site === 'lichess' ? LICHESS_KEY : USER_KEY, e.target.value);
               }}
-              placeholder="Chess.com username"
+              placeholder={site === 'lichess' ? 'Lichess username' : 'Chess.com username'}
               spellCheck={false}
               className="flex-1 min-w-0 rounded-lg bg-[#161512] border border-white/10 px-2.5 py-2 text-xs text-zinc-100 focus:outline-none focus:border-[#81b64c]"
             />
@@ -131,8 +172,8 @@ export const ImportPanel: React.FC<Props> = ({
             </button>
           </form>
           <p className="text-[10px] text-zinc-500 leading-snug">
-            Uses Chess.com’s free public game data. Only the username is sent. Analysis runs on your own
-            Stockfish, so you don’t need Premium.
+            Uses {site === 'lichess' ? 'Lichess’s' : 'Chess.com’s'} free public game feed. Only your username is
+            sent; Stockfish runs locally on your computer.
           </p>
           {error && <p className="text-[11px] text-rose-400">{error}</p>}
 

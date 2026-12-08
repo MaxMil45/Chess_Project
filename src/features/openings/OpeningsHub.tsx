@@ -1,5 +1,5 @@
-import React, { Suspense, lazy, useState } from 'react';
-import { BookOpen, GraduationCap, Library, Lightbulb, Swords } from 'lucide-react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
+import { ArrowLeft, BookOpen, GraduationCap, Lightbulb, Swords } from 'lucide-react';
 import { OpeningsView } from './OpeningsView';
 import { LearnView, type LearnRequest } from './LearnView';
 import { CoursesView } from './CoursesView';
@@ -18,15 +18,20 @@ type Section = 'learn' | 'courses' | 'play' | 'study' | 'drills';
 interface Props {
   onNemesisUpdated: () => void;
   initialLine: { repId: string; lineId: string } | null;
+  initialCourse?: { name: string; nonce: number } | null;
   onTrainLine: (repId: string, lineId: string) => void;
 }
 
 /**
- * Openings: Learn (guided lessons and quizzes), Courses (pick an opening, see every variation, save your favourites), Play (full games vs a
- * varied opponent), Study (walk the move tree) and Drills (exact-line repertoire trainer).
- * Sections stay mounted once opened so a game in progress survives a peek at another tab.
+ * Streamlined 4-tab Openings Hub (Learn · Courses · Play · Drills) with the Move Tree explorer
+ * accessible directly from any course so the top bar stays clean and uncluttered.
  */
-export const OpeningsHub: React.FC<Props> = ({ onNemesisUpdated, initialLine, onTrainLine }) => {
+export const OpeningsHub: React.FC<Props> = ({
+  onNemesisUpdated,
+  initialLine,
+  initialCourse,
+  onTrainLine,
+}) => {
   const [section, setSection] = useState<Section>('learn');
   const [opened, setOpened] = useState<Set<Section>>(new Set<Section>(['learn']));
   const [playRequest, setPlayRequest] = useState<PlayRequest | null>(null);
@@ -38,11 +43,19 @@ export const OpeningsHub: React.FC<Props> = ({ onNemesisUpdated, initialLine, on
     setOpened((prev) => (prev.has(s) ? prev : new Set(prev).add(s)));
   };
 
+  useEffect(() => {
+    if (initialCourse) {
+      go('courses');
+    }
+  }, [initialCourse]);
+
   const tab = (id: Section, label: string, Icon: React.FC<{ className?: string }>) => (
     <button
       onClick={() => go(id)}
       className={`px-3.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer transition ${
-        section === id ? 'bg-[#2c2a26] text-white ring-1 ring-white/15' : 'text-zinc-400 hover:text-zinc-200'
+        section === id || (id === 'courses' && section === 'study')
+          ? 'bg-[#2c2a26] text-white ring-1 ring-white/15'
+          : 'text-zinc-400 hover:text-zinc-200'
       }`}
     >
       <Icon className="w-4 h-4 text-[#81b64c]" /> {label}
@@ -58,8 +71,15 @@ export const OpeningsHub: React.FC<Props> = ({ onNemesisUpdated, initialLine, on
         {tab('learn', 'Learn', Lightbulb)}
         {tab('courses', 'Courses', GraduationCap)}
         {tab('play', 'Play', Swords)}
-        {tab('study', 'Study', Library)}
         {tab('drills', 'Drills', BookOpen)}
+        {section === 'study' && (
+          <button
+            onClick={() => go('courses')}
+            className="ml-auto px-2.5 py-1 rounded-lg bg-[#262522] hover:bg-[#33312d] text-zinc-200 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" /> Back to Courses
+          </button>
+        )}
       </div>
       <div className="flex-1 min-h-0">
         {pane(
@@ -76,6 +96,7 @@ export const OpeningsHub: React.FC<Props> = ({ onNemesisUpdated, initialLine, on
           'courses',
           <CoursesView
             active={section === 'courses'}
+            initialCourse={initialCourse}
             onLearn={(launch) => {
               setLearnRequest({ ...launch, nonce: Date.now() });
               go('learn');

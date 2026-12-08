@@ -123,12 +123,28 @@ export async function computeCurrentStreak(): Promise<number> {
 
 export const db = new ChessDojoDB();
 
+export async function recordTacticsSurvivalScore(score: number): Promise<void> {
+  const key = getTodayDateKey();
+  const existing = await db.activityLog.get(key);
+  await db.activityLog.put({
+    dateKey: key,
+    drillsCompleted: (existing?.drillsCompleted ?? 0) + 1,
+    visionBestCoord: existing?.visionBestCoord,
+    visionBestSquare: existing?.visionBestSquare,
+    visionBestSniper: existing?.visionBestSniper,
+    tacticsBestSurvival: Math.max(existing?.tacticsBestSurvival ?? 0, score),
+  });
+}
+
 export async function addNemesisMistake(params: {
   fen: string;
   playerColor: 'w' | 'b';
   bestMoveUci: string;
   bestMoveSan: string;
   yourBadMoveSan: string;
+  yourBadMoveUci?: string;
+  bestPv?: string[];
+  replyPv?: string[];
   winProbDrop: number;
   why?: string;
   tags?: MistakeTag[];
@@ -147,6 +163,9 @@ export async function addNemesisMistake(params: {
     const updated: NemesisCard = {
       ...match,
       yourBadMoveSan: params.yourBadMoveSan,
+      yourBadMoveUci: params.yourBadMoveUci ?? match.yourBadMoveUci,
+      bestPv: params.bestPv ?? match.bestPv,
+      replyPv: params.replyPv ?? match.replyPv,
       why: params.why ?? match.why,
       tags: params.tags ?? match.tags,
       winProbDrop: Math.max(match.winProbDrop, Math.round(params.winProbDrop)),
@@ -164,6 +183,9 @@ export async function addNemesisMistake(params: {
     bestMoveUci: params.bestMoveUci,
     bestMoveSan: params.bestMoveSan,
     yourBadMoveSan: params.yourBadMoveSan,
+    yourBadMoveUci: params.yourBadMoveUci,
+    bestPv: params.bestPv,
+    replyPv: params.replyPv,
     winProbDrop: Math.round(params.winProbDrop),
     why: params.why,
     tags: params.tags,
@@ -183,7 +205,7 @@ export async function addNemesisMistake(params: {
 
 export async function recordDrillAttempt(params: {
   drillId: string;
-  module: 'situations' | 'pawn-races' | 'openings';
+  module: 'situations' | 'pawn-races' | 'openings' | 'tactics';
   solved: boolean;
   tier?: 1 | 2 | 3 | 4;
   accuracy?: number;

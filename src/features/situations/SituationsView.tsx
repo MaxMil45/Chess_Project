@@ -40,6 +40,7 @@ import { computeMaterialDiff, formatClock, playMoveSound, uciToSan, tryMove } fr
 import { soundFX } from '../../utils/sound';
 import { addNemesisMistake, db, recordDrillAttempt } from '../../db/database';
 import { analyzeBoardVision } from '../../analysis/boardVision';
+import { detectImmediateThreats } from '../../analysis/tacticalMotifs';
 
 interface SituationsViewProps {
   initialDrillId?: string | null;
@@ -90,6 +91,16 @@ export const SituationsView: React.FC<SituationsViewProps> = ({
   const [hintArrow, setHintArrow] = useState<BoardArrow | null>(null);
   const [gameOver, setGameOver] = useState(false);
 
+  // Live Anti-Blunder Coach Mode (threat arrows + second-chance blunder pause)
+  const [coachMode, setCoachMode] = useState(false);
+  const [pendingBlunder, setPendingBlunder] = useState<{
+    fenBefore: string;
+    san: string;
+    drop: number;
+    threatHint: string;
+    proceed: () => void;
+  } | null>(null);
+
   // Clock for Tier 4 Clutch
   const [playerClock, setPlayerClock] = useState<number>(30);
   const [clockRunning, setClockRunning] = useState<boolean>(false);
@@ -131,6 +142,7 @@ export const SituationsView: React.FC<SituationsViewProps> = ({
       setMoves([]);
       setViewPly(0);
       setHintArrow(null);
+      setPendingBlunder(null);
       setGameOver(false);
       setBotThinking(false);
       setStatusBanner({
@@ -426,11 +438,41 @@ export const SituationsView: React.FC<SituationsViewProps> = ({
           bestMoveUci: bestUci,
           bestMoveSan: bestSan,
           yourBadMoveSan: mv.san,
+          yourBadMoveUci: uci,
+          bestPv: preAnalysis.lines[0].pv.slice(0, 6),
+          replyPv: postAnalysis.lines[0].pv.slice(0, 6),
           winProbDrop: drop,
           sourceModule: 'situations',
           sourceTitle: drill.title,
         });
         onNemesisUpdated();
+
+        // Coach Mode Second-Chance Blunder Shield!
+        if (coachMode && drop >= 15) {
+          soundFX.playError();
+          const oppCol = drill.playerColor === 'w' ? 'b' : 'w';
+          const threats = detectImmediateThreats(fenAfter, oppCol);
+          const threatHint =
+            threats[0]?.text ??
+            `opponent can punish with ${uciToSan(fenAfter, postAnalysis.lines[0].uciMove)}`;
+          setBotThinking(false);
+          setPendingBlunder({
+            fenBefore,
+            san: mv.san,
+            drop: Math.round(drop),
+            threatHint,
+            proceed: () => {
+              setPendingBlunder(null);
+              void continueAfterPlayerMove(chess, latestScore, nextMoves, fenAfter, newPly, token);
+            },
+          });
+          setStatusBanner({
+            type: 'warning',
+            text: `Coach Shield: ${mv.san} drops ${Math.round(drop)}% win chance (${threatHint}). Take it back and look again!`,
+          });
+          return;
+        }
+
         setStatusBanner({
           type: 'warning',
           text: `${mv.san} dropped ${Math.round(drop)}% win chance (Best: ${bestSan}) — Auto-saved to your Nemesis Deck!`,
@@ -443,6 +485,18 @@ export const SituationsView: React.FC<SituationsViewProps> = ({
       }
     }
 
+    await continueAfterPlayerMove(chess, latestScore, nextMoves, fenAfter, newPly, token);
+  };
+
+  const continueAfterPlayerMove = async (
+    chess: Chess,
+    latestScore: EvalScore | null,
+    nextMoves: AnalyzedMove[],
+    fenAfter: string,
+    newPly: number,
+    token: number
+  ) => {
+    setBotThinking(true);
     const playerMoveCount = nextMoves.filter((m) => m.color === drill.playerColor).length;
     const ended = await checkGoalResolution(chess, latestScore, playerMoveCount, drill, tier);
     if (ended) {
@@ -586,9 +640,19 @@ export const SituationsView: React.FC<SituationsViewProps> = ({
       : null;
 
   const inspectedMove = viewPly > 0 ? moves[viewPly - 1] : null;
+  const liveThreats = useMemo(() => {
+    if (!coachMode || gameOver || viewPly !== moves.length) return [];
+    const oppCol = drill.playerColor === 'w' ? 'b' : 'w';
+    if (displayedFen.split(' ')[1] !== drill.playerColor) return [];
+    return detectImmediateThreats(displayedFen, oppCol).filter((t) => t.severity !== 'pawn').slice(0, 2);
+  }, [coachMode, gameOver, viewPly, moves.length, displayedFen, drill.playerColor]);
+
   const activeArrows: BoardArrow[] = useMemo(() => {
     const out: BoardArrow[] = [];
     if (hintArrow) out.push(hintArrow);
+    for (const t of liveThreats) {
+      out.push({ from: t.attackerSq, to: t.targetSq, color: '#ef4444', label: '!' });
+    }
     if (
       inspectedMove &&
       inspectedMove.color === drill.playerColor &&
@@ -612,7 +676,7 @@ export const SituationsView: React.FC<SituationsViewProps> = ({
       );
     }
     return out;
-  }, [hintArrow, inspectedMove, drill.playerColor]);
+  }, [hintArrow, liveThreats, inspectedMove, drill.playerColor]);
 
   const sessionAccuracy = useMemo(() => {
     const drops = moves
@@ -769,7 +833,7 @@ export const SituationsView: React.FC<SituationsViewProps> = ({
                 fen={displayedFen}
                 orientation={orientation}
                 theme={boardTheme}
-                interactive={!botThinking && !gameOver && viewPly === moves.length}
+                interactive={!botThinking && !gameOver && !pendingBlunder && viewPly === moves.length}
                 allowedColor={drill.playerColor}
                 lastMove={lastMovePair}
                 onMove={handlePlayerMove}
@@ -838,6 +902,17 @@ export const SituationsView: React.FC<SituationsViewProps> = ({
                   }`}
                 >
                   Eval Bar
+                </button>
+                <button
+                  onClick={() => setCoachMode((v) => !v)}
+                  className={`flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold border transition cursor-pointer ${
+                    coachMode
+                      ? 'bg-amber-500/20 border-amber-500/50 text-amber-200'
+                      : 'bg-[#262522] border-white/10 text-zinc-400 hover:text-zinc-200'
+                  }`}
+                  title="Anti-Blunder Coach Shield: highlights opponent threats and warns before you drop a piece"
+                >
+                  <Shield className="w-3.5 h-3.5" /> Coach
                 </button>
                 <button
                   onClick={() => setShowBoardVision(!showBoardVision)}
@@ -932,6 +1007,42 @@ export const SituationsView: React.FC<SituationsViewProps> = ({
         </div>
 
         {/* Status Feedback Banner */}
+        {pendingBlunder && (
+          <div className="px-3.5 py-2.5 bg-amber-500/15 border-b border-amber-500/35 space-y-2">
+            <div className="text-xs font-bold text-amber-200 flex items-center gap-1.5">
+              <Shield className="w-4 h-4 shrink-0" />
+              Coach Shield: {pendingBlunder.san} drops {pendingBlunder.drop}%!
+            </div>
+            <p className="text-[11px] text-amber-100/90">{pendingBlunder.threatHint}.</p>
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                onClick={() => {
+                  const prevFen = pendingBlunder.fenBefore;
+                  setPendingBlunder(null);
+                  setFen(prevFen);
+                  setMoves((prev) => prev.slice(0, -1));
+                  setViewPly((p) => Math.max(0, p - 1));
+                  setStatusBanner({ type: 'info', text: 'Move taken back — find a safer move!' });
+                }}
+                className="py-1.5 rounded-lg bg-[#81b64c] hover:bg-[#95c961] text-[#161512] text-[11px] font-extrabold cursor-pointer"
+              >
+                Take Back & Rethink
+              </button>
+              <button
+                onClick={pendingBlunder.proceed}
+                className="py-1.5 rounded-lg bg-[#2c2a26] hover:bg-[#383631] text-zinc-200 text-[11px] font-bold cursor-pointer"
+              >
+                Play Anyway
+              </button>
+            </div>
+          </div>
+        )}
+        {liveThreats.length > 0 && !pendingBlunder && (
+          <div className="px-3.5 py-2 bg-rose-500/10 border-b border-rose-500/25 text-[11px] text-rose-200 flex items-center gap-2">
+            <Shield className="w-3.5 h-3.5 shrink-0 text-rose-400" />
+            <span>Coach: {liveThreats[0].text}!</span>
+          </div>
+        )}
         {statusBanner && (
           <div
             className={`px-3.5 py-2.5 text-xs font-medium border-b border-white/[0.06] flex items-start gap-2 ${

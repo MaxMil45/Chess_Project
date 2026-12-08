@@ -5,11 +5,13 @@ import { useAppStore } from './store/useAppStore';
 import { stockfishEngine } from './engine/stockfishController';
 import { db } from './db/database';
 import { DashboardView } from './features/dashboard/DashboardView';
+import type { MistakeTag } from './types/chess';
 
-// Feature views are code-split so the app shell and dashboard paint immediately;
-// each trainer's code loads the first time its tab is opened.
 const SituationsView = lazy(() =>
   import('./features/situations/SituationsView').then((m) => ({ default: m.SituationsView }))
+);
+const TacticsView = lazy(() =>
+  import('./features/tactics/TacticsView').then((m) => ({ default: m.TacticsView }))
 );
 const PawnRacesView = lazy(() =>
   import('./features/pawn-races/PawnRacesView').then((m) => ({ default: m.PawnRacesView }))
@@ -44,6 +46,9 @@ export const App: React.FC = () => {
   const [jumpSituationId, setJumpSituationId] = useState<string | null>(null);
   const [jumpPawnRaceId, setJumpPawnRaceId] = useState<string | null>(null);
   const [jumpOpening, setJumpOpening] = useState<{ repId: string; lineId: string } | null>(null);
+  const [jumpCourse, setJumpCourse] = useState<{ name: string; nonce: number } | null>(null);
+  const [jumpNemesis, setJumpNemesis] = useState<{ tag: MistakeTag | null; nonce: number } | null>(null);
+  const [jumpReviewPane, setJumpReviewPane] = useState<{ pane: 'game' | 'progress'; nonce: number } | null>(null);
 
   const refreshNemesisCount = useCallback(async () => {
     const now = Date.now();
@@ -60,9 +65,9 @@ export const App: React.FC = () => {
       });
     refreshNemesisCount();
 
-    // Warm the remaining view chunks once the UI is idle so tab switches are instant.
     const prefetch = () => {
       void import('./features/situations/SituationsView');
+      void import('./features/tactics/TacticsView');
       void import('./features/pawn-races/PawnRacesView');
       void import('./features/openings/OpeningsHub');
       void import('./features/vision/VisionGymView');
@@ -91,52 +96,79 @@ export const App: React.FC = () => {
     setActiveTab('pawn-races');
   };
 
+  const handleJumpToNemesis = (tag?: MistakeTag) => {
+    setJumpNemesis({ tag: tag ?? null, nonce: Date.now() });
+    setActiveTab('nemesis');
+  };
+
+  const handleJumpToCourse = (courseName: string) => {
+    setJumpCourse({ name: courseName, nonce: Date.now() });
+    setActiveTab('openings');
+  };
+
+  const handleJumpToProgress = () => {
+    setJumpReviewPane({ pane: 'progress', nonce: Date.now() });
+    setActiveTab('review');
+  };
+
   return (
     <div className="h-screen w-screen overflow-hidden flex bg-[#161512] text-[#e8e6e1]">
       <SidebarNav />
       <main className="flex-1 min-w-0 h-full overflow-hidden">
         <ErrorBoundary key={activeTab} label={activeTab}>
-        <Suspense fallback={<ViewFallback />}>
-        {activeTab === 'dashboard' && (
-          <DashboardView
-            onJumpToSituation={handleJumpToSituation}
-            onJumpToPawnRace={handleJumpToPawnRace}
-          />
-        )}
-        {activeTab === 'situations' && (
-          <SituationsView
-            initialDrillId={jumpSituationId}
-            onNemesisUpdated={refreshNemesisCount}
-          />
-        )}
-        {activeTab === 'pawn-races' && (
-          <PawnRacesView
-            initialPuzzleId={jumpPawnRaceId}
-            onNemesisUpdated={refreshNemesisCount}
-          />
-        )}
-        {activeTab === 'openings' && (
-          <OpeningsHub
-            onNemesisUpdated={refreshNemesisCount}
-            initialLine={jumpOpening}
-            onTrainLine={(repId, lineId) => setJumpOpening({ repId, lineId })}
-          />
-        )}
-        {activeTab === 'vision' && <VisionGymView />}
-        {activeTab === 'review' && (
-          <GameReviewView
-            onNemesisUpdated={refreshNemesisCount}
-            onJumpToSituation={handleJumpToSituation}
-          />
-        )}
-        {activeTab === 'stats' && <StatsView />}
-        {activeTab === 'nemesis' && (
-          <NemesisView onNemesisUpdated={refreshNemesisCount} />
-        )}
-        {activeTab === 'settings' && (
-          <SettingsView onDataChanged={refreshNemesisCount} />
-        )}
-        </Suspense>
+          <Suspense fallback={<ViewFallback />}>
+            {activeTab === 'dashboard' && (
+              <DashboardView
+                onJumpToSituation={handleJumpToSituation}
+                onJumpToPawnRace={handleJumpToPawnRace}
+                onJumpToProgress={handleJumpToProgress}
+                onJumpToNemesis={handleJumpToNemesis}
+                onJumpToCourse={handleJumpToCourse}
+              />
+            )}
+            {activeTab === 'tactics' && <TacticsView onNemesisUpdated={refreshNemesisCount} />}
+            {activeTab === 'situations' && (
+              <SituationsView
+                initialDrillId={jumpSituationId}
+                onNemesisUpdated={refreshNemesisCount}
+              />
+            )}
+            {activeTab === 'pawn-races' && (
+              <PawnRacesView
+                initialPuzzleId={jumpPawnRaceId}
+                onNemesisUpdated={refreshNemesisCount}
+              />
+            )}
+            {activeTab === 'openings' && (
+              <OpeningsHub
+                onNemesisUpdated={refreshNemesisCount}
+                initialLine={jumpOpening}
+                initialCourse={jumpCourse}
+                onTrainLine={(repId, lineId) => setJumpOpening({ repId, lineId })}
+              />
+            )}
+            {activeTab === 'vision' && <VisionGymView />}
+            {activeTab === 'review' && (
+              <GameReviewView
+                onNemesisUpdated={refreshNemesisCount}
+                onJumpToSituation={handleJumpToSituation}
+                initialPane={jumpReviewPane}
+                onJumpToNemesis={handleJumpToNemesis}
+                onJumpToCourse={handleJumpToCourse}
+              />
+            )}
+            {activeTab === 'stats' && <StatsView />}
+            {activeTab === 'nemesis' && (
+              <NemesisView
+                onNemesisUpdated={refreshNemesisCount}
+                initialFilter={jumpNemesis}
+                onJumpToSituation={handleJumpToSituation}
+              />
+            )}
+            {activeTab === 'settings' && (
+              <SettingsView onDataChanged={refreshNemesisCount} />
+            )}
+          </Suspense>
         </ErrorBoundary>
       </main>
     </div>

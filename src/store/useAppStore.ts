@@ -27,7 +27,7 @@ const savedSound = localStorage.getItem('kf-sound') !== 'false';
 soundFX.enabled = savedSound;
 
 export const useAppStore = create<AppState>((set) => ({
-  activeTab: 'openings',
+  activeTab: 'dashboard',
   boardTheme: savedTheme,
   soundEnabled: savedSound,
   showEvalBar: true,

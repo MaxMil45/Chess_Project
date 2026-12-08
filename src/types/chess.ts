@@ -36,6 +36,29 @@ export type MistakeTag =
   | 'time-trouble'
   | 'positional';
 
+export type TacticMotif =
+  | 'Fork'
+  | 'Pin'
+  | 'Skewer'
+  | 'Discovered Attack'
+  | 'Back-Rank Mate'
+  | 'Removing the Defender'
+  | 'Checkmate'
+  | 'Mate in 1'
+  | 'Mate in 2+';
+
+export interface TacticPuzzle {
+  id: string;
+  title: string;
+  motif: TacticMotif;
+  difficulty: 1 | 2 | 3;
+  fen: string;
+  playerColor: Color;
+  solutionUci: string[]; // First critical move(s); verified with Stockfish 19
+  hint: string;
+  explanation: string;
+}
+
 export interface AnalyzedMove {
   ply: number;
   san: string;
@@ -53,6 +76,12 @@ export interface AnalyzedMove {
   cpLoss?: number;
   bestMoveUci?: string;
   bestMoveSan?: string;
+  /** Short UCI line for the best move from fenBefore (for animated playback). */
+  bestPv?: string[];
+  /** Short UCI line showing opponent's punishment after the played move. */
+  replyPv?: string[];
+  /** Tactical motif identified by deterministic geometry (fork, pin, skewer, etc.). */
+  tacticalMotif?: TacticMotif;
   sharpness?: number; // Win% gap between PV1 and PV2
   evalAfter?: EvalScore;
   phase?: GamePhase;
@@ -63,12 +92,12 @@ export interface AnalyzedMove {
   clockSec?: number;
 }
 
-export type NemesisSource = 'situations' | 'pawn-races' | 'openings' | 'review';
+export type NemesisSource = 'situations' | 'pawn-races' | 'openings' | 'review' | 'tactics';
 
 /** A game that has been analysed and kept in the library. */
 export interface ReviewedGame {
   id: string;
-  source: 'chesscom' | 'pgn';
+  source: 'chesscom' | 'lichess' | 'pgn';
   url?: string;
   pgn: string;
   userColor: Color;
@@ -234,6 +263,9 @@ export interface NemesisCard {
   bestMoveUci: string;
   bestMoveSan: string;
   yourBadMoveSan: string;
+  yourBadMoveUci?: string;
+  bestPv?: string[];
+  replyPv?: string[];
   winProbDrop: number;
   /** Plain-language explanation of what went wrong (from game review). */
   why?: string;
@@ -250,7 +282,7 @@ export interface NemesisCard {
 
 export interface DrillProgress {
   drillId: string;
-  module: 'situations' | 'pawn-races' | 'openings';
+  module: 'situations' | 'pawn-races' | 'openings' | 'tactics';
   completedTiers: MasteryTier[];
   attempts: number;
   solves: number;
@@ -269,11 +301,13 @@ export interface ActivityDay {
   visionBestCoord?: number;
   visionBestSquare?: number;
   visionBestSniper?: number;
+  tacticsBestSurvival?: number;
 }
 
 export type ActiveTab =
   | 'dashboard'
   | 'situations'
+  | 'tactics'
   | 'pawn-races'
   | 'openings'
   | 'vision'

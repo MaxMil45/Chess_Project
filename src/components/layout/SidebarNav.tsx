@@ -2,6 +2,7 @@ import React from 'react';
 import {
   LayoutDashboard,
   Swords,
+  Zap,
   Flag,
   BookOpen,
   Crosshair,
@@ -21,6 +22,7 @@ const NAV_ITEMS: {
 }[] = [
   { id: 'dashboard', label: 'Home', icon: LayoutDashboard },
   { id: 'openings', label: 'Openings', icon: BookOpen },
+  { id: 'tactics', label: 'Tactics', icon: Zap },
   { id: 'situations', label: 'Situations', icon: Swords },
   { id: 'pawn-races', label: 'Pawn Races', icon: Flag },
   { id: 'vision', label: 'Vision', icon: Crosshair },

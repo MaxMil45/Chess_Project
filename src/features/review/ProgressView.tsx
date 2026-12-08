@@ -15,6 +15,8 @@ interface Props {
   saved: ReviewedGame[];
   onBusyChange: (busy: boolean) => void;
   onNemesisUpdated: () => void;
+  onOpenNemesis?: (tag?: MistakeTag) => void;
+  onOpenCourse?: (courseName: string) => void;
 }
 
 const USER_KEY = 'kf-chesscom-user';
@@ -30,7 +32,13 @@ const Card: React.FC<{ title?: string; children: React.ReactNode; className?: st
   </div>
 );
 
-export const ProgressView: React.FC<Props> = ({ saved, onBusyChange, onNemesisUpdated }) => {
+export const ProgressView: React.FC<Props> = ({
+  saved,
+  onBusyChange,
+  onNemesisUpdated,
+  onOpenNemesis,
+  onOpenCourse,
+}) => {
   const { setActiveTab } = useAppStore();
   const [windowSize, setWindowSize] = useState(10);
   const [username, setUsername] = useState(() => localStorage.getItem(USER_KEY) ?? '');
@@ -109,7 +117,7 @@ export const ProgressView: React.FC<Props> = ({ saved, onBusyChange, onNemesisUp
     }
   };
 
-  const makePuzzles = async (tags?: MistakeTag[]) => {
+  const makePuzzles = async (tags?: MistakeTag[], openAfter = false) => {
     const sources = collectPuzzleSources(games, tags);
     for (const { game, move } of sources) {
       const opp = game.userColor === 'w' ? game.black : game.white;
@@ -119,6 +127,9 @@ export const ProgressView: React.FC<Props> = ({ saved, onBusyChange, onNemesisUp
         bestMoveUci: move.bestMoveUci!,
         bestMoveSan: move.bestMoveSan ?? move.bestMoveUci!,
         yourBadMoveSan: move.san,
+        yourBadMoveUci: move.uci,
+        bestPv: move.bestPv,
+        replyPv: move.replyPv,
         winProbDrop: move.winProbDrop ?? 15,
         why: move.reason,
         tags: move.tags,
@@ -129,11 +140,17 @@ export const ProgressView: React.FC<Props> = ({ saved, onBusyChange, onNemesisUp
     onNemesisUpdated();
     soundFX.playSuccess();
     setNotice(`Added ${sources.length} puzzle${sources.length === 1 ? '' : 's'} to your Nemesis Deck.`);
+    if (openAfter && sources.length > 0 && onOpenNemesis) {
+      onOpenNemesis(tags?.length === 1 ? tags[0] : undefined);
+    }
   };
 
   const runAction = (a: PlanAction) => {
     if (a.kind === 'tab') setActiveTab(a.tab);
-    else void makePuzzles(a.tags);
+    else if (a.kind === 'course') {
+      if (onOpenCourse) onOpenCourse(a.courseName);
+      else setActiveTab('openings');
+    } else void makePuzzles(a.tags, true);
   };
 
   const known = accuracies.filter((a): a is number => a !== null);
