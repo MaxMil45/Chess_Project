@@ -1,6 +1,6 @@
 @import "tailwindcss";
-@import "chessground/assets/chessground.base.css";
-@import "chessground/assets/chessground.cburnett.css";
+@import "@lichess-org/chessground/assets/chessground.base.css";
+@import "@lichess-org/chessground/assets/chessground.cburnett.css";
 
 /* Bundled locally (latin subset only) so the desktop app works fully offline. */
 @font-face {

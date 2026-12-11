@@ -8,7 +8,10 @@ import { DashboardView } from './features/dashboard/DashboardView';
 import type { ImportedGame } from './features/review/chesscom';
 import type { MistakeTag } from './types/chess';
 
-const ENGINE_TABS = new Set(['situations', 'pawn-races', 'openings', 'review', 'nemesis']);
+const ENGINE_TABS = new Set(['situations', 'pawn-races', 'openings', 'review', 'nemesis', 'playground']);
+
+/** Room code from an invite link (?room=CODE), read once at startup. */
+const INITIAL_ROOM = new URLSearchParams(window.location.search).get('room');
 
 const SituationsView = lazy(() =>
   import('./features/situations/SituationsView').then((m) => ({ default: m.SituationsView }))
@@ -33,6 +36,9 @@ const StatsView = lazy(() =>
 );
 const NemesisView = lazy(() =>
   import('./features/nemesis/NemesisView').then((m) => ({ default: m.NemesisView }))
+);
+const PlaygroundView = lazy(() =>
+  import('./features/playground/PlaygroundView').then((m) => ({ default: m.PlaygroundView }))
 );
 const SettingsView = lazy(() =>
   import('./features/settings/SettingsView').then((m) => ({ default: m.SettingsView }))
@@ -63,6 +69,11 @@ export const App: React.FC = () => {
   useEffect(() => {
     refreshNemesisCount();
   }, [refreshNemesisCount]);
+
+  // An invite link opens straight into the Playground room.
+  useEffect(() => {
+    if (INITIAL_ROOM) setActiveTab('playground');
+  }, [setActiveTab]);
 
   useEffect(() => {
     if (engineReady || !ENGINE_TABS.has(activeTab)) return;
@@ -147,6 +158,7 @@ export const App: React.FC = () => {
               />
             )}
             {activeTab === 'vision' && <VisionGymView />}
+            {activeTab === 'playground' && <PlaygroundView initialRoom={INITIAL_ROOM} />}
             {activeTab === 'review' && (
               <GameReviewView
                 onNemesisUpdated={refreshNemesisCount}

@@ -8,7 +8,7 @@ It bundles or uses the following third-party work:
 | Component | Licence | Source |
 |---|---|---|
 | Stockfish 19 (WASM build, npm `stockfish`) | GPL-3.0 | https://github.com/official-stockfish/Stockfish, https://github.com/nmrugg/stockfish.js |
-| chessground | GPL-3.0-or-later | https://github.com/lichess-org/chessground |
+| chessground (`@lichess-org/chessground`) | GPL-3.0-or-later | https://github.com/lichess-org/chessground |
 | chess.js | BSD-2-Clause | https://github.com/jhlywa/chess.js |
 | React, React DOM | MIT | https://github.com/facebook/react |
 | Zustand | MIT | https://github.com/pmndrs/zustand |

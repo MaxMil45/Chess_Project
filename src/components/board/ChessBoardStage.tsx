@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Chessground } from 'chessground';
-import type { Api } from 'chessground/api';
-import type { Key } from 'chessground/types';
+import { Chessground } from '@lichess-org/chessground';
+import type { Api } from '@lichess-org/chessground/api';
+import type { Key } from '@lichess-org/chessground/types';
 import { Chess } from 'chess.js';
 import type { BoardTheme, Color } from '../../types/chess';
 import { analyzePawnGeometry, sqToCoords } from '../../analysis/pawnGeometry';

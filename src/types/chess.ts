@@ -314,7 +314,8 @@ export type ActiveTab =
   | 'review'
   | 'stats'
   | 'nemesis'
-  | 'settings';
+  | 'settings'
+  | 'playground';
 
 export type BoardTheme = 'green' | 'walnut' | 'slate' | 'midnight';
 

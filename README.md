@@ -27,6 +27,7 @@ No account, no API keys, no server.
 | Module | What it does |
 |---|---|
 | **Today** | A daily plan, streak and consistency heatmap. Links to your Chess.com or Lichess account to show rating changes and new games since your last visit. |
+| **Playground** | A free board: move either side, take back, step through moves, see the best move and engine lines, play Stockfish at any strength, or load a FEN/PGN. Create a room and send the link to study the same board live with a friend. |
 | **Tactics** | About 4,800 rated Lichess puzzles across 21 themes, a personal puzzle rating, Puzzle Rush, a theme radar, and motif lessons. |
 | **Situations** | Stockfish-verified endgame, defence and attacking drills (Lucena, Philidor, Greek Gift and more) across four difficulty tiers, plus a custom FEN creator. |
 | **Pawn Races** | Classic pawn-race studies and an endless generator, with a rule-of-the-square overlay and a "predict before you move" mode. |
@@ -70,6 +71,20 @@ The web app is live at **https://knight-ochre.vercel.app**. It is a static site 
 [Vercel](https://vercel.com), and every push to `main` redeploys it automatically. `vercel.json` sets the
 build, security headers (strict Content-Security-Policy) and caching. There is no backend.
 See [`docs/plans/vercel-deploy.md`](docs/plans/vercel-deploy.md) for the deployment checklist.
+
+### Playground rooms (optional)
+
+Rooms use [Supabase Realtime](https://supabase.com/docs/guides/realtime) on the free plan; there is
+no database and no server code. To switch them on:
+
+1. Create a free project at [supabase.com](https://supabase.com).
+2. In **Project Settings → API**, copy the **Project URL** and the **publishable (anon) key**.
+3. In Vercel → **Settings → Environment Variables**, add `VITE_SUPABASE_URL` and
+   `VITE_SUPABASE_PUBLISHABLE_KEY`, then redeploy. For local development, put them in `.env.local`
+   (see `.env.example`).
+
+Without these variables the Playground works normally and the rooms card says rooms are off.
+Free Supabase projects pause after a week without use; restore it from the Supabase dashboard.
 
 ## Desktop app
 

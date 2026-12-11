@@ -17,3 +17,8 @@ public/stockfish/
 .DS_Store
 Thumbs.db
 *.log
+
+# Local environment
+.env
+.env.local
+.env.*.local

@@ -11,6 +11,7 @@ import {
   Flame,
   Settings,
   Cpu,
+  Gamepad2,
 } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import type { ActiveTab } from '../../types/chess';
@@ -22,6 +23,7 @@ const NAV_ITEMS: {
 }[] = [
   { id: 'dashboard', label: 'Home', icon: LayoutDashboard },
   { id: 'openings', label: 'Openings', icon: BookOpen },
+  { id: 'playground', label: 'Playground', icon: Gamepad2 },
   { id: 'tactics', label: 'Tactics', icon: Zap },
   { id: 'situations', label: 'Situations', icon: Swords },
   { id: 'pawn-races', label: 'Pawn Races', icon: Flag },
@@ -43,12 +45,13 @@ function preloadTab(tab: ActiveTab): void {
     case 'stats': void import('../../features/stats/StatsView'); break;
     case 'nemesis': void import('../../features/nemesis/NemesisView'); break;
     case 'settings': void import('../../features/settings/SettingsView'); break;
+    case 'playground': void import('../../features/playground/PlaygroundView'); break;
   }
 }
 
 export const SidebarNav: React.FC = () => {
   const { activeTab, setActiveTab, engineReady, nemesisDueCount } = useAppStore();
-  const engineNeeded = ['situations', 'pawn-races', 'openings', 'review', 'nemesis'].includes(activeTab);
+  const engineNeeded = ['situations', 'pawn-races', 'openings', 'review', 'nemesis', 'playground'].includes(activeTab);
 
   return (
     <aside className="w-full h-[calc(4rem+env(safe-area-inset-bottom))] md:h-full md:w-[82px] shrink-0 bg-[#1e1d1a] border-t md:border-t-0 md:border-r border-white/[0.07] flex flex-row md:flex-col items-center px-2 md:px-0 py-1 md:py-3 pb-[env(safe-area-inset-bottom)] md:pb-3 select-none">

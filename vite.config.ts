@@ -27,11 +27,19 @@ export default defineConfig(({ mode }) => {
       target: 'es2022',
       cssCodeSplit: true,
       reportCompressedSize: false,
-      rollupOptions: {
+      rolldownOptions: {
         output: {
-          manualChunks: {
-            chess: ['chess.js', 'chessground'],
-            vendor: ['react', 'react-dom', 'zustand', 'dexie', 'lucide-react'],
+          // Long-lived library chunks that change rarely, so browsers keep them cached across deploys.
+          // Anything not listed (e.g. Supabase) stays in the lazy chunk that imports it.
+          codeSplitting: {
+            groups: [
+              { name: 'chess', test: /node_modules[\/](chess\.js|@lichess-org[\/]chessground)[\/]/, priority: 2 },
+              {
+                name: 'vendor',
+                test: /node_modules[\/](react|react-dom|scheduler|zustand|dexie|lucide-react)[\/]/,
+                priority: 1,
+              },
+            ],
           },
         },
       },
