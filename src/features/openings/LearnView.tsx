@@ -11,9 +11,11 @@ import {
   RotateCcw,
   Swords,
   Target,
+  Users,
   X,
 } from 'lucide-react';
 import type { Color } from '../../types/chess';
+import { getOpeningInfo } from '../../data/openingEncyclopedia';
 import { useAppStore } from '../../store/useAppStore';
 import { ChessBoardStage, type BoardArrow } from '../../components/board/ChessBoardStage';
 import { loadOpeningTree, type OpeningTree } from '../../data/openingTree';
@@ -35,6 +37,14 @@ import { logDailyActivity } from '../../db/database';
 import { stockfishEngine } from '../../engine/stockfishController';
 import { evalToPlayerWinPercent } from '../../engine/moveClassifier';
 import type { PlayLaunch } from './courses';
+import {
+  BRACKETS,
+  fetchHuman,
+  getBracketId,
+  setBracketId,
+  type ExplorerResult,
+  type HumanMove,
+} from './humanExplorer';
 
 export interface LearnRequest extends PlayLaunch {
   nonce: number;
@@ -265,6 +275,30 @@ const Btn: React.FC<{
 
 // ─────────────────────────────── picker ───────────────────────────────
 
+const HumanBar: React.FC<{ m: HumanMove; color: Color }> = ({ m, color }) => {
+  const t = Math.max(1, m.white + m.draws + m.black);
+  const mine = color === 'w' ? m.white : m.black;
+  const theirs = color === 'w' ? m.black : m.white;
+  return (
+    <div className="mt-2" title="Real players at this rating">
+      <div className="flex items-center justify-between text-[10px] text-zinc-400 mb-1">
+        <span>
+          <b className="text-sky-300">{m.pct.toFixed(m.pct < 10 ? 1 : 0)}%</b> of players choose this
+        </span>
+        <span>
+          you win {Math.round((mine / t) * 100)}% · draw {Math.round((m.draws / t) * 100)}% · lose{' '}
+          {Math.round((theirs / t) * 100)}%
+        </span>
+      </div>
+      <div className="flex h-1.5 rounded-full overflow-hidden bg-[#2b2a26]">
+        <div className="bg-[#81b64c]" style={{ width: `${(mine / t) * 100}%` }} />
+        <div className="bg-zinc-500" style={{ width: `${(m.draws / t) * 100}%` }} />
+        <div className="bg-rose-500/80" style={{ width: `${(theirs / t) * 100}%` }} />
+      </div>
+    </div>
+  );
+};
+
 const PickPane: React.FC<{
   tree: OpeningTree;
   color: Color;
@@ -286,6 +320,22 @@ const PickPane: React.FC<{
   }, [kids, myTurn]);
   const maxSize = Math.max(1, ...shown.map((k) => k.size));
 
+  const [bracket, setBracket] = useState(getBracketId);
+  const [human, setHuman] = useState<ExplorerResult | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    setHuman(null);
+    fetchHuman(fen, bracket).then((r) => !cancelled && setHuman(r));
+    return () => {
+      cancelled = true;
+    };
+  }, [fen, bracket]);
+  const humanBy = useMemo(() => {
+    const map = new Map<string, HumanMove>();
+    if (human?.ok) for (const m of human.data.moves) map.set(m.uci, m);
+    return map;
+  }, [human]);
+
   const cards = useMemo(
     () =>
       shown.map((k) => {
@@ -303,6 +353,9 @@ const PickPane: React.FC<{
       }),
     [shown, fen, myTurn, tree, path, color]
   );
+  if (!myTurn && humanBy.size > 0) {
+    cards.sort((a, b) => (humanBy.get(b.k.uci)?.pct ?? -1) - (humanBy.get(a.k.uci)?.pct ?? -1));
+  }
 
   const heading =
     path.length === 0 && color === 'b'
@@ -369,6 +422,37 @@ const PickPane: React.FC<{
 
       {myTurn && path.length > 0 && <Checklist items={developmentChecklist(fen, color)} />}
 
+      <div className="rounded-xl bg-[#1a1917] border border-white/[0.06] px-3 py-2 flex flex-wrap items-center gap-2 text-[11px]">
+        <span className="font-bold text-zinc-300 flex items-center gap-1.5">
+          <Users className="w-3.5 h-3.5 text-sky-400" /> Real players rated
+        </span>
+        <select
+          value={bracket}
+          onChange={(e) => {
+            setBracket(e.target.value);
+            setBracketId(e.target.value);
+          }}
+          className="bg-[#262522] border border-white/[0.08] rounded-md px-2 py-1 text-[11px] outline-none cursor-pointer"
+        >
+          {BRACKETS.map((b) => (
+            <option key={b.id} value={b.id}>
+              {b.label}
+            </option>
+          ))}
+        </select>
+        <span className="text-zinc-500">
+          {human === null
+            ? 'loading…'
+            : human.ok
+            ? `${human.data.total.toLocaleString()} games here`
+            : human.reason === 'no-token'
+            ? 'Add a free Lichess token in Settings to see what real players choose.'
+            : human.reason === 'rate-limited'
+            ? 'Lichess is busy — try again in a minute.'
+            : 'Could not reach Lichess (offline?).'}
+        </span>
+      </div>
+
       {node === null ? (
         <Card>This position is outside the opening book.</Card>
       ) : shown.length === 0 ? (
@@ -382,6 +466,7 @@ const PickPane: React.FC<{
             const v = verdict(k.eval, color);
             const dubious = k.delta < -SOUND_TOLERANCE_CP;
             const best = myTurn && i === 0 && !dubious;
+            const info = k.name ? getOpeningInfo(k.name.n, { evalCp: k.eval }) : null;
             return (
               <div
                 key={k.uci}
@@ -418,6 +503,23 @@ const PickPane: React.FC<{
                   <ChevronRight className="w-4 h-4 text-zinc-500 shrink-0" />
                 </div>
                 {ex.text && <p className="mt-1.5 text-[11px] text-zinc-400 leading-relaxed">{ex.text}</p>}
+                {humanBy.get(k.uci) && (
+                  <HumanBar m={humanBy.get(k.uci)!} color={color} />
+                )}
+                {info && (
+                  <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-zinc-400 bg-[#161512]/80 rounded-lg px-2.5 py-1.5 border border-white/[0.04]">
+                    <span className="font-mono text-zinc-300">
+                      W {info.wdl[0]}% · D {info.wdl[1]}% · B {info.wdl[2]}%
+                    </span>
+                    <span className="text-zinc-500">·</span>
+                    <span className="font-semibold text-[#9ad163]">{info.style}</span>
+                    <span className="text-zinc-500">·</span>
+                    <span className="flex items-center gap-1 truncate">
+                      <Users className="w-3 h-3 text-zinc-500 shrink-0" />
+                      {info.famousPlayers.slice(0, 2).join(', ')}
+                    </span>
+                  </div>
+                )}
                 {!myTurn && (
                   <div className="mt-2 h-1 rounded-full bg-[#2b2a26] overflow-hidden" title="How much theory follows">
                     <div className="h-full bg-sky-400/60" style={{ width: `${Math.max(6, (k.size / maxSize) * 100)}%` }} />

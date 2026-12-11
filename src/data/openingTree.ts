@@ -4,6 +4,7 @@
  * Stockfish 19 evaluation at every position. Loaded lazily - nothing is fetched at runtime.
  */
 import type { Color } from '../types/chess';
+import openingTreeUrl from './openingTree.json?url';
 
 export interface NameEntry {
   e: string; // ECO
@@ -50,7 +51,12 @@ let cache: Promise<OpeningTree> | null = null;
 
 export function loadOpeningTree(): Promise<OpeningTree> {
   if (!cache) {
-    cache = import('./openingTree.json').then((mod) => buildTree((mod.default ?? mod) as unknown as RawTree));
+    cache = fetch(openingTreeUrl)
+      .then((response) => {
+        if (!response.ok) throw new Error(`Opening tree request failed (${response.status}).`);
+        return response.json() as Promise<RawTree>;
+      })
+      .then(buildTree);
     cache.catch(() => {
       cache = null; // allow a retry
     });

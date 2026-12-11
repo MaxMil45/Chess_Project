@@ -1,9 +1,13 @@
 import React, { useState } from 'react';
-import { Volume2, VolumeX, Download, Upload, Trash2, Check } from 'lucide-react';
-import { useAppStore } from '../../store/useAppStore';
+import { Volume2, VolumeX, Download, Upload, Trash2, Check, UserCheck } from 'lucide-react';
+import { useAppStore, type AccountSite } from '../../store/useAppStore';
+import { isValidAccount, resetAccountBaseline } from '../dashboard/accountProgress';
 import type { BoardTheme } from '../../types/chess';
 import { UpdaterCard } from './UpdaterCard';
+import { LichessTokenCard } from './LichessTokenCard';
 import { db, exportAllData, importAllData } from '../../db/database';
+import { StorageCard } from './StorageCard';
+import { AboutCard } from './AboutCard';
 
 const THEMES: { id: BoardTheme; label: string; light: string; dark: string }[] = [
   { id: 'green', label: 'Tournament Green', light: '#eeeed2', dark: '#769656' },
@@ -24,9 +28,30 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onDataChanged }) => 
     setSoundEnabled,
     showEvalBar,
     setShowEvalBar,
+    defaultAccount,
+    setDefaultAccount,
   } = useAppStore();
 
   const [statusMsg, setStatusMsg] = useState('');
+  const [acctSite, setAcctSite] = useState<AccountSite>(() => defaultAccount?.site ?? 'chesscom');
+  const [acctUser, setAcctUser] = useState(() => defaultAccount?.username ?? '');
+  const [acctMsg, setAcctMsg] = useState('');
+
+  const handleSaveAccount = (e: React.FormEvent) => {
+    e.preventDefault();
+    const candidate = { site: acctSite, username: acctUser.trim() };
+    if (!candidate.username) {
+      setDefaultAccount(null);
+      setAcctMsg('Default account cleared.');
+      return;
+    }
+    if (!isValidAccount(candidate)) {
+      setAcctMsg(`Enter a valid ${acctSite === 'lichess' ? 'Lichess' : 'Chess.com'} username.`);
+      return;
+    }
+    setDefaultAccount(candidate);
+    setAcctMsg(`Saved @${candidate.username} (${acctSite === 'lichess' ? 'Lichess' : 'Chess.com'}) as your default account.`);
+  };
 
   const handleExport = async () => {
     const json = await exportAllData();
@@ -37,6 +62,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onDataChanged }) => 
     a.download = `knightforge-backup-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
+    try {
+      localStorage.setItem('kf-last-export-at', String(Date.now()));
+    } catch {
+      /* storage blocked */
+    }
     setStatusMsg('Backup JSON downloaded.');
   };
 
@@ -48,8 +78,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onDataChanged }) => 
       await importAllData(text);
       onDataChanged();
       setStatusMsg('Progress & custom drills restored successfully!');
-    } catch {
-      setStatusMsg('Invalid backup JSON file.');
+    } catch (error) {
+      setStatusMsg(error instanceof Error ? error.message : 'Could not restore this backup.');
+    } finally {
+      e.target.value = '';
     }
   };
 
@@ -74,6 +106,62 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onDataChanged }) => 
           <p className="text-xs text-zinc-400 mt-1">
             All preferences and training history stay 100% locally on your device.
           </p>
+        </div>
+
+        {/* Default Chess Account */}
+        <div className="rounded-2xl bg-[#1f1e1a] border border-white/[0.07] p-5 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-bold text-white flex items-center gap-2">
+                <UserCheck className="w-4 h-4 text-[#81b64c]" /> Default Chess Account
+              </h2>
+              <p className="text-xs text-zinc-400 mt-0.5">
+                Used automatically on Home for progression updates and in Openings for personal recommendations. Checking other players in Review or Stats won’t change this.
+              </p>
+            </div>
+          </div>
+          <form onSubmit={handleSaveAccount} className="flex flex-wrap items-center gap-2">
+            <div className="flex rounded-lg bg-[#161512] p-0.5 border border-white/[0.08]">
+              {(['chesscom', 'lichess'] as const).map((s) => (
+                <button
+                  key={s}
+                  type="button"
+                  onClick={() => setAcctSite(s)}
+                  className={`px-3 py-1.5 rounded-md text-xs font-bold cursor-pointer transition ${
+                    acctSite === s ? 'bg-[#81b64c] text-[#161512]' : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  {s === 'chesscom' ? 'Chess.com' : 'Lichess'}
+                </button>
+              ))}
+            </div>
+            <input
+              value={acctUser}
+              onChange={(e) => setAcctUser(e.target.value)}
+              placeholder={acctSite === 'lichess' ? 'Lichess username' : 'Chess.com username'}
+              spellCheck={false}
+              className="flex-1 min-w-[180px] rounded-xl bg-[#161512] border border-white/10 px-3 py-2 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-[#81b64c]"
+            />
+            <button
+              type="submit"
+              className="px-4 py-2 rounded-xl bg-[#81b64c] hover:bg-[#95c961] text-[#161512] text-xs font-extrabold cursor-pointer"
+            >
+              Save
+            </button>
+            {defaultAccount && (
+              <button
+                type="button"
+                onClick={() => {
+                  resetAccountBaseline(defaultAccount);
+                  setAcctMsg('Progression baseline reset to today.');
+                }}
+                className="px-3 py-2 rounded-xl bg-[#2c2a26] hover:bg-[#383631] text-zinc-300 text-xs font-semibold cursor-pointer"
+              >
+                Reset baseline
+              </button>
+            )}
+          </form>
+          {acctMsg && <p className="text-xs text-[#9ad163]">{acctMsg}</p>}
         </div>
 
         {/* Board Theme Picker */}
@@ -150,7 +238,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onDataChanged }) => 
           </div>
         </div>
 
+        <LichessTokenCard />
         <UpdaterCard />
+        <StorageCard />
+        <AboutCard />
 
         {/* Data Ownership */}
         <div className="rounded-2xl bg-[#1f1e1a] border border-white/[0.07] p-5 space-y-3">

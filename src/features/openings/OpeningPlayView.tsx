@@ -40,6 +40,7 @@ import {
   saveVisits,
   visitKey,
 } from './openingStats';
+import { fetchHuman, getBracketId } from './humanExplorer';
 import { removeSaved, saveOpening, savedId, useSavedOpenings } from './savedOpenings';
 
 export interface PlayRequest {
@@ -52,13 +53,14 @@ export interface PlayRequest {
 }
 
 interface Props {
+  active: boolean;
   request: PlayRequest | null;
   onNemesisUpdated: () => void;
   /** Go to the Courses tab to choose an opening. */
   onBrowse: () => void;
 }
 
-type Variety = 'fresh' | 'main' | 'random';
+type Variety = 'fresh' | 'main' | 'random' | 'human';
 
 interface Game {
   chess: Chess;
@@ -84,7 +86,7 @@ interface OppOptions {
   }[];
 }
 
-export const OpeningPlayView: React.FC<Props> = ({ request, onNemesisUpdated, onBrowse }) => {
+export const OpeningPlayView: React.FC<Props> = ({ active, request, onNemesisUpdated, onBrowse }) => {
   const { boardTheme, showEvalBar } = useAppStore();
   const savedOpenings = useSavedOpenings();
 
@@ -144,6 +146,21 @@ export const OpeningPlayView: React.FC<Props> = ({ request, onNemesisUpdated, on
     };
   }, []);
 
+  useEffect(() => {
+    if (active) return;
+    tokenRef.current += 1;
+    stockfishEngine.stop();
+    setThinking(false);
+  }, [active]);
+
+  useEffect(() => {
+    if (!active) return;
+    const game = gameRef.current;
+    if (game && phase === 'playing' && !game.over && game.chess.turn() !== game.color) {
+      void opponentTurn(game, tokenRef.current);
+    }
+  }, [active]);
+
   // ───────── helpers over the authoritative game object ─────────
   const sync = useCallback(() => {
     const g = gameRef.current;
@@ -202,7 +219,7 @@ export const OpeningPlayView: React.FC<Props> = ({ request, onNemesisUpdated, on
 
   // ───────── opponent policy: choose a book reply ─────────
   const pickReply = useCallback(
-    (cur: number): { pick: ChildInfo; all: ChildInfo[]; pool: ChildInfo[] } | null => {
+    (cur: number, human?: Map<string, number>): { pick: ChildInfo; all: ChildInfo[]; pool: ChildInfo[] } | null => {
       if (!tree) return null;
       const all = tree.children(cur);
       if (all.length === 0) return null;
@@ -215,6 +232,7 @@ export const OpeningPlayView: React.FC<Props> = ({ request, onNemesisUpdated, on
       const key = (c: ChildInfo) => visitKey(tree, cur, c.uci);
       const weight = (c: ChildInfo) => {
         if (variety === 'random') return 1;
+        if (variety === 'human' && human && human.size > 0) return (human.get(c.uci) ?? 0) + 0.2;
         if (variety === 'main') return c.size + 1;
         return Math.sqrt(c.size + 1) / (1 + 3 * (visits[key(c)] ?? 0)); // fresh
       };
@@ -244,7 +262,17 @@ export const OpeningPlayView: React.FC<Props> = ({ request, onNemesisUpdated, on
       if (token !== tokenRef.current) return;
 
       const cur = g.trail[g.trail.length - 1];
-      const choice = cur !== null ? pickReply(cur) : null;
+      let humanWeights: Map<string, number> | undefined;
+      if (variety === 'human' && cur !== null) {
+        // Real-player frequencies (needs the Lichess token from Settings); falls back to book variety.
+        const r = await Promise.race([
+          fetchHuman(g.chess.fen(), getBracketId()),
+          new Promise<null>((res) => setTimeout(() => res(null), 2500)),
+        ]);
+        if (token !== tokenRef.current) return;
+        if (r && r.ok) humanWeights = new Map(r.data.moves.map((m) => [m.uci, m.pct]));
+      }
+      const choice = cur !== null ? pickReply(cur, humanWeights) : null;
 
       if (choice) {
         const fenBefore = g.chess.fen();
@@ -310,7 +338,7 @@ export const OpeningPlayView: React.FC<Props> = ({ request, onNemesisUpdated, on
       }
       setThinking(false);
     },
-    [tree, pickReply, applyMove, finishIfOver, sync, elo, soundOnly]
+    [tree, pickReply, applyMove, finishIfOver, sync, elo, soundOnly, variety]
   );
 
   // ───────── start a game ─────────
@@ -753,6 +781,7 @@ export const OpeningPlayView: React.FC<Props> = ({ request, onNemesisUpdated, on
                     <option value="fresh">Favour variations I haven't faced</option>
                     <option value="main">Main lines first</option>
                     <option value="random">Totally random</option>
+                    <option value="human">Like real players at my level (needs Lichess token)</option>
                   </select>
                 </div>
                 <label className="flex items-start gap-2 text-[11px] text-zinc-300 cursor-pointer select-none">

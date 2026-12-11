@@ -48,7 +48,11 @@ class StockfishController {
 
     this.readyPromise = new Promise<void>((resolve, reject) => {
       try {
-        const worker = new Worker('/stockfish/stockfish-19-lite-single.js');
+        const workerUrl = new URL(
+          `${import.meta.env.BASE_URL}stockfish/${__STOCKFISH_VERSION__}/stockfish-19-lite-single.js`,
+          window.location.origin
+        );
+        const worker = new Worker(workerUrl);
         this.worker = worker;
 
         let uciOk = false;
@@ -82,6 +86,14 @@ class StockfishController {
       } catch (err) {
         reject(err);
       }
+    });
+
+    // If startup fails, forget the failed attempt so the next call can retry
+    // instead of re-returning the same rejected promise forever.
+    this.readyPromise.catch(() => {
+      this.worker?.terminate();
+      this.worker = null;
+      this.readyPromise = null;
     });
 
     return this.readyPromise;

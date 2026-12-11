@@ -340,3 +340,26 @@ export interface ArchiveMonth {
   user: string;
   fetchedAt: number;
 }
+
+/** One attempt at a puzzle from the Lichess puzzle bank (drives your puzzle rating and theme radar). */
+export interface PuzzleAttempt {
+  id?: number;
+  puzzleId: string;
+  /** The puzzle's own difficulty rating. */
+  puzzleRating: number;
+  /** Theme ids (e.g. "fork", "pin") the puzzle belongs to. */
+  themes: string[];
+  solved: boolean;
+  ms: number;
+  mode: 'train' | 'rush';
+  /** Your puzzle rating after this attempt (rush attempts leave it unchanged). */
+  ratingAfter: number;
+  at: number;
+}
+
+/** Cached answer from the Lichess opening explorer (what real players choose in a position). */
+export interface ExplorerCacheEntry {
+  key: string; // `${source}|${ratings}|${positionKey}`
+  fetchedAt: number;
+  data: string; // JSON
+}

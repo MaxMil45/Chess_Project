@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BarChart3, Download, Loader2, Trophy } from 'lucide-react';
+import { AlertTriangle, ArrowRight, BarChart3, CheckCircle2, Compass, Download, Loader2, ShieldAlert, Sparkles, Trophy, UserCheck, Users } from 'lucide-react';
+import { useAppStore } from '../../store/useAppStore';
 import { ChessComError } from '../review/chesscom';
 import {
   checkUsername,
@@ -11,6 +12,8 @@ import {
   type ChessComStats,
 } from './statsApi';
 import { computeAllTime, scoreOf, type AllTime, type Tally } from './allTime';
+import { useReviewedGames } from '../review/useReviewedGames';
+import { buildOpeningAdvisor, type OpeningStatRow } from '../../analysis/openingAdvisor';
 import type { ArchiveGame } from '../../types/chess';
 
 const USER_KEY = 'kf-chesscom-user';
@@ -118,8 +121,85 @@ const Record: React.FC<{ label: string; value: string; sub?: string }> = ({ labe
   </div>
 );
 
-export const StatsView: React.FC = () => {
-  const [username, setUsername] = useState(() => localStorage.getItem(USER_KEY) ?? '');
+interface StatsViewProps {
+  onJumpToCourse?: (courseName: string) => void;
+}
+
+const OpeningColorCard: React.FC<{
+  title: string;
+  sideLabel: 'White' | 'Black';
+  rows: OpeningStatRow[];
+  diagnosis: { isReactionary: boolean; headline: string; detail: string } | null;
+  onJumpToCourse?: (courseName: string) => void;
+}> = ({ title, sideLabel, rows, diagnosis, onJumpToCourse }) => (
+  <Card title={title}>
+    {diagnosis && (
+      <div
+        className={`mb-3 rounded-xl p-2.5 border text-[11px] leading-snug ${
+          diagnosis.isReactionary
+            ? 'bg-amber-500/10 border-amber-500/30 text-amber-200'
+            : 'bg-emerald-500/10 border-emerald-500/25 text-emerald-200'
+        }`}
+      >
+        <div className="font-bold flex items-center gap-1.5">
+          {diagnosis.isReactionary ? (
+            <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+          ) : (
+            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+          )}
+          {diagnosis.headline}
+        </div>
+        <p className="mt-1 text-[11px] opacity-90">{diagnosis.detail}</p>
+      </div>
+    )}
+
+    {rows.length === 0 ? (
+      <p className="text-xs text-zinc-500">Not enough {sideLabel} games with opening data yet.</p>
+    ) : (
+      <div className="space-y-2.5">
+        {rows.slice(0, 6).map((o) => {
+          const scorePct = Math.round(o.score * 100);
+          const scoreColor =
+            scorePct >= 53 ? 'text-emerald-300' : scorePct < 45 ? 'text-rose-300' : 'text-zinc-300';
+          return (
+            <div key={o.name} className="space-y-1">
+              <div className="flex items-center justify-between gap-2 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => onJumpToCourse?.(o.courseName)}
+                  disabled={!onJumpToCourse}
+                  className="font-semibold text-zinc-100 hover:text-[#9ad163] truncate text-left cursor-pointer disabled:cursor-default"
+                  title="Open this opening course"
+                >
+                  {o.name}
+                </button>
+                <div className="flex items-center gap-2 shrink-0 font-mono text-[10px]">
+                  <span className="text-zinc-400">
+                    {o.tally.games}g ({Math.round(o.share * 100)}%)
+                  </span>
+                  <span className={`font-bold w-9 text-right ${scoreColor}`}>{scorePct}%</span>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <div className="flex-1">
+                  <WdlBar t={o.tally} />
+                </div>
+                <span className="text-[10px] font-mono text-zinc-500 w-20 text-right shrink-0">
+                  {o.tally.win}W {o.tally.draw}D {o.tally.loss}L
+                </span>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    )}
+  </Card>
+);
+
+export const StatsView: React.FC<StatsViewProps> = ({ onJumpToCourse }) => {
+  const { defaultAccount, setDefaultAccount } = useAppStore();
+  const defaultChessCom = defaultAccount?.site === 'chesscom' ? defaultAccount.username : '';
+  const [username, setUsername] = useState(() => defaultChessCom || localStorage.getItem(USER_KEY) || '');
   const [profile, setProfile] = useState<ChessComProfile | null>(null);
   const [stats, setStats] = useState<ChessComStats | null>(null);
   const [archive, setArchive] = useState<ArchiveGame[]>([]);
@@ -128,8 +208,10 @@ export const StatsView: React.FC = () => {
   const [error, setError] = useState('');
   const [chartClass, setChartClass] = useState('rapid');
   const abortRef = useRef<AbortController | null>(null);
+  const reviewedGames = useReviewedGames();
 
   const allTime: AllTime | null = useMemo(() => computeAllTime(archive), [archive]);
+  const advisor = useMemo(() => buildOpeningAdvisor(archive, reviewedGames), [archive, reviewedGames]);
 
   const load = useCallback(async (name: string) => {
     abortRef.current?.abort();
@@ -140,7 +222,6 @@ export const StatsView: React.FC = () => {
     try {
       const user = checkUsername(name);
       const [p, s] = await Promise.all([fetchProfile(user, ac.signal), fetchStats(user, ac.signal)]);
-      localStorage.setItem(USER_KEY, name.trim());
       setProfile(p);
       setStats(s);
       setArchive(await loadArchive(user));
@@ -155,10 +236,15 @@ export const StatsView: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    const saved = localStorage.getItem(USER_KEY);
-    if (saved) void load(saved);
+    const initial = defaultChessCom || localStorage.getItem(USER_KEY) || '';
+    if (initial) void load(initial);
     return () => abortRef.current?.abort();
-  }, [load]);
+  }, [load, defaultChessCom]);
+
+  const isViewingOther =
+    !!defaultChessCom &&
+    profile !== null &&
+    profile.username.toLowerCase() !== defaultChessCom.toLowerCase();
 
   const runSync = async () => {
     abortRef.current?.abort();
@@ -180,9 +266,6 @@ export const StatsView: React.FC = () => {
   const classes = allTime ? Object.keys(allTime.ratings).sort((a, b) => allTime.ratings[b].length - allTime.ratings[a].length) : [];
   const activeClass = classes.includes(chartClass) ? chartClass : classes[0];
 
-  const openings = allTime?.openings.filter((o) => o.tally.games >= 5) ?? [];
-  const bestOpening = [...openings].sort((a, b) => scoreOf(b.tally) - scoreOf(a.tally))[0];
-  const worstOpening = [...openings].sort((a, b) => scoreOf(a.tally) - scoreOf(b.tally))[0];
   const tallyText = (t: Tally) => `${t.win}W ${t.draw}D ${t.loss}L`;
 
   return (
@@ -216,8 +299,36 @@ export const StatsView: React.FC = () => {
             >
               {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />} Load
             </button>
+            {isViewingOther && (
+              <button
+                type="button"
+                onClick={() => {
+                  setUsername(defaultChessCom);
+                  void load(defaultChessCom);
+                }}
+                className="px-3 py-2 rounded-lg bg-[#262522] hover:bg-[#33312d] text-[#9ad163] text-xs font-bold flex items-center gap-1 cursor-pointer"
+                title="Switch back to your default account"
+              >
+                <UserCheck className="w-3.5 h-3.5" /> My account
+              </button>
+            )}
           </form>
         </div>
+
+        {profile && (!defaultAccount || profile.username.toLowerCase() !== defaultAccount.username.toLowerCase() || defaultAccount.site !== 'chesscom') && (
+          <div className="flex items-center justify-between gap-2 rounded-xl bg-[#1e1d1a] border border-white/[0.06] px-3.5 py-2 text-[11px] text-zinc-400">
+            <span>
+              Viewing <b className="text-zinc-200">@{profile.username}</b> — checking another player won’t change your default Home account.
+            </span>
+            <button
+              type="button"
+              onClick={() => setDefaultAccount({ site: 'chesscom', username: profile.username })}
+              className="shrink-0 text-[#9ad163] hover:underline font-bold cursor-pointer"
+            >
+              Set as my default account
+            </button>
+          </div>
+        )}
 
         {error && <p className="text-xs text-rose-400">{error}</p>}
 
@@ -332,7 +443,7 @@ export const StatsView: React.FC = () => {
                       ? `Month ${Math.min(sync.done + 1, sync.total)} of ${sync.total}…`
                       : 'Finding your archive…'
                     : archive.length
-                    ? `${archive.length.toLocaleString()} games stored on this computer.`
+                    ? `${archive.length.toLocaleString()} games stored on this device.`
                     : 'Unlocks streaks, openings, rating history and more. Saved locally, so later updates are quick.'}
                 </span>
               </div>
@@ -435,21 +546,196 @@ export const StatsView: React.FC = () => {
               </Card>
             </div>
 
-            {openings.length > 0 && (
-              <Card title="Your openings (5+ games)">
-                <Bars
-                  rows={openings.slice(0, 8).map((o) => ({
-                    label: o.name,
-                    value: o.tally.games,
-                    note: `${o.tally.games} • ${pct(scoreOf(o.tally))}`,
-                  }))}
-                />
-                {bestOpening && worstOpening && bestOpening.name !== worstOpening.name && (
-                  <p className="mt-3 text-[11px] text-zinc-400 leading-snug">
-                    Best results: <strong className="text-emerald-300">{bestOpening.name}</strong> ({pct(scoreOf(bestOpening.tally))}). Toughest:{' '}
-                    <strong className="text-rose-300">{worstOpening.name}</strong> ({pct(scoreOf(worstOpening.tally))}). Study it in Openings.
-                  </p>
-                )}
+            {/* Personalized Strengths & Weaknesses */}
+            {(advisor.strengths.length > 0 || advisor.weaknesses.length > 0) && (
+              <Card>
+                <div className="flex items-center justify-between gap-2 mb-3 flex-wrap">
+                  <div className="flex items-center gap-2">
+                    <Sparkles className="w-4 h-4 text-[#81b64c]" />
+                    <span className="text-xs font-extrabold uppercase tracking-wider text-white">
+                      Your Strengths &amp; Weaknesses
+                    </span>
+                  </div>
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#262522] border border-white/10 text-zinc-300">
+                    Style profile: {advisor.playerStyle} · {advisor.sourceLabel}
+                  </span>
+                </div>
+                <div className="grid md:grid-cols-2 gap-3">
+                  <div className="rounded-xl bg-[#161512] border border-emerald-500/20 p-3 space-y-2">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-400 flex items-center gap-1.5">
+                      <CheckCircle2 className="w-3.5 h-3.5" /> Where you’re strong
+                    </div>
+                    {advisor.strengths.length === 0 ? (
+                      <p className="text-[11px] text-zinc-500">Play or review a few more games to highlight clear strengths.</p>
+                    ) : (
+                      advisor.strengths.map((s) => (
+                        <div key={s.title} className="text-[11px] leading-snug">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-bold text-zinc-100">{s.title}</span>
+                            {s.metric && <span className="font-mono text-[10px] text-emerald-300 shrink-0">{s.metric}</span>}
+                          </div>
+                          <p className="text-zinc-400 mt-0.5">{s.detail}</p>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                  <div className="rounded-xl bg-[#161512] border border-rose-500/20 p-3 space-y-2">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-rose-400 flex items-center gap-1.5">
+                      <ShieldAlert className="w-3.5 h-3.5" /> Where you lose points
+                    </div>
+                    {advisor.weaknesses.length === 0 ? (
+                      <p className="text-[11px] text-zinc-500">No major recurring leaks detected yet.</p>
+                    ) : (
+                      advisor.weaknesses.map((w) => (
+                        <div key={w.title} className="text-[11px] leading-snug">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-bold text-zinc-100">{w.title}</span>
+                            {w.metric && <span className="font-mono text-[10px] text-rose-300 shrink-0">{w.metric}</span>}
+                          </div>
+                          <p className="text-zinc-400 mt-0.5">{w.detail}</p>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              </Card>
+            )}
+
+            {/* White vs Black Normal Openings + Reactionary Check */}
+            <div className="grid md:grid-cols-2 gap-4">
+              <OpeningColorCard
+                title="Your normal openings — White"
+                sideLabel="White"
+                rows={advisor.whiteOpenings}
+                diagnosis={advisor.whiteDiagnosis}
+                onJumpToCourse={onJumpToCourse}
+              />
+              <OpeningColorCard
+                title="Your normal openings — Black"
+                sideLabel="Black"
+                rows={advisor.blackOpenings}
+                diagnosis={advisor.blackDiagnosis}
+                onJumpToCourse={onJumpToCourse}
+              />
+            </div>
+
+            {/* Losing Matchups + Counter-Opening Fixes */}
+            {advisor.losingMatchups.length > 0 && (
+              <Card>
+                <div className="flex items-center gap-2 mb-3">
+                  <ShieldAlert className="w-4 h-4 text-rose-400" />
+                  <span className="text-xs font-extrabold uppercase tracking-wider text-white">
+                    Openings you commonly lose to &amp; how to fix them
+                  </span>
+                </div>
+                <div className="space-y-2.5">
+                  {advisor.losingMatchups.map((m) => (
+                    <div
+                      key={`${m.color}-${m.openingName}`}
+                      className="rounded-xl bg-[#161512] border border-white/[0.06] p-3 flex flex-col md:flex-row md:items-center gap-3"
+                    >
+                      <div className="md:w-52 shrink-0">
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className={`text-[9px] font-black uppercase px-1.5 py-0.5 rounded ${
+                              m.color === 'w' ? 'bg-zinc-200 text-zinc-900' : 'bg-zinc-800 text-zinc-200 border border-white/15'
+                            }`}
+                          >
+                            As {m.color === 'w' ? 'White' : 'Black'}
+                          </span>
+                          <span className="text-xs font-bold text-rose-300 font-mono">
+                            {Math.round(m.score * 100)}%
+                          </span>
+                        </div>
+                        <div className="text-xs font-bold text-white mt-1">{m.openingName}</div>
+                        <div className="text-[10px] text-zinc-500 font-mono">
+                          {m.tally.loss}L / {m.tally.games}g ({m.tally.win}W {m.tally.draw}D {m.tally.loss}L)
+                        </div>
+                      </div>
+
+                      <ArrowRight className="hidden md:block w-4 h-4 text-zinc-600 shrink-0" />
+
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-[#9ad163]">
+                            Try instead:
+                          </span>
+                          <span className="text-xs font-extrabold text-white">{m.suggestedCourse}</span>
+                          <span className="text-[10px] font-mono text-zinc-500">
+                            W {m.info.wdl[0]}% · D {m.info.wdl[1]}% · B {m.info.wdl[2]}%
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-zinc-400 mt-0.5 leading-snug">{m.reason}</p>
+                      </div>
+
+                      {onJumpToCourse && (
+                        <button
+                          onClick={() => onJumpToCourse(m.suggestedCourse)}
+                          className="shrink-0 px-3 py-1.5 rounded-lg bg-[#81b64c] hover:bg-[#95c961] text-[#161512] text-[11px] font-extrabold cursor-pointer self-start md:self-center"
+                        >
+                          Learn fix
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </Card>
+            )}
+
+            {/* Personalized Opening Recommendations */}
+            {advisor.recommendations.length > 0 && (
+              <Card>
+                <div className="flex items-center gap-2 mb-3">
+                  <Compass className="w-4 h-4 text-[#81b64c]" />
+                  <span className="text-xs font-extrabold uppercase tracking-wider text-white">
+                    Recommended openings for your repertoire
+                  </span>
+                </div>
+                <div className="grid md:grid-cols-2 gap-3">
+                  {advisor.recommendations.map((rec) => (
+                    <div
+                      key={`${rec.color}-${rec.courseName}`}
+                      className="rounded-xl bg-[#161512] border border-white/[0.07] p-3.5 flex flex-col gap-2"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#81b64c]/15 text-[#9ad163]">
+                          {rec.badge}
+                        </span>
+                        <span className="text-[10px] font-bold text-zinc-400">
+                          {rec.info.style} · {rec.info.difficulty}
+                        </span>
+                      </div>
+                      <div className="text-sm font-extrabold text-white">{rec.courseName}</div>
+                      <p className="text-[11px] text-zinc-400 leading-snug">{rec.reason}</p>
+                      <div className="space-y-1">
+                        <div className="flex h-1.5 rounded-full overflow-hidden bg-[#262522]">
+                          <div className="bg-zinc-200" style={{ width: `${rec.info.wdl[0]}%` }} />
+                          <div className="bg-zinc-500" style={{ width: `${rec.info.wdl[1]}%` }} />
+                          <div className="bg-zinc-800" style={{ width: `${rec.info.wdl[2]}%` }} />
+                        </div>
+                        <div className="flex justify-between text-[10px] font-mono text-zinc-500">
+                          <span>White {rec.info.wdl[0]}%</span>
+                          <span>Draw {rec.info.wdl[1]}%</span>
+                          <span>Black {rec.info.wdl[2]}%</span>
+                        </div>
+                      </div>
+                      <div className="flex items-center justify-between gap-2 pt-1 mt-auto">
+                        <span className="text-[10px] text-zinc-500 flex items-center gap-1 truncate">
+                          <Users className="w-3 h-3 shrink-0" />
+                          {rec.info.famousPlayers.slice(0, 2).join(', ')}
+                        </span>
+                        {onJumpToCourse && (
+                          <button
+                            onClick={() => onJumpToCourse(rec.courseName)}
+                            className="shrink-0 px-3 py-1.5 rounded-lg bg-[#2c2a26] hover:bg-[#81b64c] hover:text-[#161512] text-zinc-100 text-[11px] font-bold transition cursor-pointer"
+                          >
+                            Open course
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
               </Card>
             )}
 
@@ -487,6 +773,72 @@ export const StatsView: React.FC = () => {
               </Card>
             </div>
           </>
+        )}
+        {!allTime && advisor.hasData && (
+          <div className="space-y-4">
+            <Card>
+              <div className="flex items-center justify-between gap-2 mb-3 flex-wrap">
+                <div className="flex items-center gap-2">
+                  <Sparkles className="w-4 h-4 text-[#81b64c]" />
+                  <span className="text-xs font-extrabold uppercase tracking-wider text-white">
+                    From your Stockfish-reviewed games
+                  </span>
+                </div>
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#262522] border border-white/10 text-zinc-300">
+                  {advisor.sourceLabel}
+                </span>
+              </div>
+              <div className="grid md:grid-cols-2 gap-3">
+                <div className="rounded-xl bg-[#161512] border border-emerald-500/20 p-3 space-y-2">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-400">Where you’re strong</div>
+                  {advisor.strengths.length === 0 ? (
+                    <p className="text-[11px] text-zinc-500">Download your full history above for deeper opening &amp; color trends.</p>
+                  ) : (
+                    advisor.strengths.map((s) => (
+                      <div key={s.title} className="text-[11px]">
+                        <div className="font-bold text-zinc-100">{s.title} {s.metric ? <span className="font-mono text-emerald-300 ml-1">{s.metric}</span> : null}</div>
+                        <p className="text-zinc-400">{s.detail}</p>
+                      </div>
+                    ))
+                  )}
+                </div>
+                <div className="rounded-xl bg-[#161512] border border-rose-500/20 p-3 space-y-2">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-rose-400">Where you lose points</div>
+                  {advisor.weaknesses.length === 0 ? (
+                    <p className="text-[11px] text-zinc-500">No recurring patterns flagged yet.</p>
+                  ) : (
+                    advisor.weaknesses.map((w) => (
+                      <div key={w.title} className="text-[11px]">
+                        <div className="font-bold text-zinc-100">{w.title} {w.metric ? <span className="font-mono text-rose-300 ml-1">{w.metric}</span> : null}</div>
+                        <p className="text-zinc-400">{w.detail}</p>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            </Card>
+            {advisor.recommendations.length > 0 && (
+              <Card title="Recommended openings to try">
+                <div className="grid md:grid-cols-2 gap-3">
+                  {advisor.recommendations.map((rec) => (
+                    <div key={`${rec.color}-${rec.courseName}`} className="rounded-xl bg-[#161512] border border-white/[0.07] p-3 flex flex-col gap-1.5">
+                      <span className="text-[10px] font-bold text-[#9ad163]">{rec.badge}</span>
+                      <div className="text-sm font-extrabold text-white">{rec.courseName}</div>
+                      <p className="text-[11px] text-zinc-400">{rec.reason}</p>
+                      {onJumpToCourse && (
+                        <button
+                          onClick={() => onJumpToCourse(rec.courseName)}
+                          className="mt-1 self-start px-3 py-1.5 rounded-lg bg-[#81b64c] hover:bg-[#95c961] text-[#161512] text-[11px] font-extrabold cursor-pointer"
+                        >
+                          Open course
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </Card>
+            )}
+          </div>
         )}
       </div>
     </div>

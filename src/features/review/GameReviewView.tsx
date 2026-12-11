@@ -4,24 +4,17 @@ import {
   FileSearch,
   Square,
   Swords,
-  ChevronLeft,
-  ChevronRight,
   FlipVertical2,
   Eye,
   Compass,
-  Sparkles,
   GitBranch,
   RotateCcw,
-  Flame,
   RefreshCw,
-  Target,
-  Play,
 } from 'lucide-react';
 import type { AnalyzedMove, EngineLine, EvalScore, MistakeTag } from '../../types/chess';
 import { useAppStore } from '../../store/useAppStore';
 import { stockfishEngine } from '../../engine/stockfishController';
 import {
-  evalToWhiteWinPercent,
   formatEvalScore,
   getClassificationMeta,
 } from '../../engine/moveClassifier';
@@ -43,14 +36,23 @@ import type { Color, ReviewedGame } from '../../types/chess';
 import { ImportPanel } from './ImportPanel';
 import { CoachPanel } from './CoachPanel';
 import { ProgressView } from './ProgressView';
+import { RetryMistakes } from './RetryMistakes';
 import { isError, isSerious, summarize } from './gameStats';
 import { useReviewedGames } from './useReviewedGames';
 import { metaFromImported, metaFromSaved, saveAnalysis } from './library';
+import {
+  AdvantageGraph,
+  PlayerBar,
+  ReviewCoachCard,
+  TransportBar,
+  type BestPreviewState,
+} from './ReviewCoachCard';
 
 interface GameReviewViewProps {
   onNemesisUpdated: () => void;
   onJumpToSituation: (drillId: string) => void;
   initialPane?: { pane: 'game' | 'progress'; nonce: number } | null;
+  initialGame?: { game: ImportedGame; nonce: number } | null;
   onJumpToNemesis?: (tag?: MistakeTag) => void;
   onJumpToCourse?: (courseName: string) => void;
 }
@@ -60,6 +62,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
   onNemesisUpdated,
   onJumpToSituation,
   initialPane,
+  initialGame,
   onJumpToNemesis,
   onJumpToCourse,
 }) => {
@@ -76,7 +79,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
   const analysedIds = useMemo(() => new Set(saved.map((g) => g.id)), [saved]);
 
   const [game, setGame] = useState<GameMeta | null>(null);
-  const [depth, setDepth] = useState(10);
+  const [depth, setDepth] = useState(8);
   const [orientation, setOrientation] = useState<'white' | 'black'>('white');
   const [moves, setMoves] = useState<AnalyzedMove[]>([]);
   const [viewPly, setViewPly] = useState(0);
@@ -88,6 +91,10 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
   const [pane, setPane] = useState<'game' | 'progress'>('game');
   const [batchBusy, setBatchBusy] = useState(false);
   const [opening, setOpening] = useState<{ name: string | null; leftBookPly: number | null } | null>(null);
+  const [showingBest, setShowingBest] = useState(false);
+  const [showExplain, setShowExplain] = useState(false);
+  const [retrying, setRetrying] = useState(false);
+  const [autoPlaying, setAutoPlaying] = useState(false);
 
   // Interactive "What-If" MultiPV Sandbox state
   const [sandboxFen, setSandboxFen] = useState<string | null>(null);
@@ -174,17 +181,71 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
 
   const userColor: Color = game?.userColor ?? 'w';
 
-  // Keyboard scrub
+  // Auto-play timer for the bottom Play/Pause transport button
+  useEffect(() => {
+    if (!autoPlaying) return;
+    if (viewPly >= moves.length) {
+      setAutoPlaying(false);
+      return;
+    }
+    const id = window.setTimeout(() => {
+      setShowingBest(false);
+      setSandboxFen(null);
+      setViewPly((p) => {
+        const next = Math.min(moves.length, p + 1);
+        const mv = moves[next - 1];
+        if (mv) {
+          const ch = new Chess(mv.fenBefore);
+          const applied = tryMoveUci(ch, mv.uci);
+          if (applied) playMoveSound(applied, ch.inCheck());
+        }
+        return next;
+      });
+    }, 900);
+    return () => window.clearTimeout(id);
+  }, [autoPlaying, viewPly, moves]);
+
+  // Keyboard scrub & quick shortcuts (←/→/Home/End/Space/B/E/F)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       if (e.key === 'ArrowLeft') {
+        setAutoPlaying(false);
+        setShowingBest(false);
         setSandboxFen(null);
         setViewPly((p) => Math.max(0, p - 1));
       }
       if (e.key === 'ArrowRight') {
+        setAutoPlaying(false);
+        setShowingBest(false);
         setSandboxFen(null);
         setViewPly((p) => Math.min(moves.length, p + 1));
+      }
+      if (e.key === 'Home') {
+        setAutoPlaying(false);
+        setShowingBest(false);
+        setSandboxFen(null);
+        setViewPly(0);
+      }
+      if (e.key === 'End') {
+        setAutoPlaying(false);
+        setShowingBest(false);
+        setSandboxFen(null);
+        setViewPly(moves.length);
+      }
+      if (e.key === ' ') {
+        e.preventDefault();
+        setShowingBest(false);
+        setSandboxFen(null);
+        setAutoPlaying((a) => !a);
+      }
+      if (e.key.toLowerCase() === 'b') {
+        setAutoPlaying(false);
+        setSandboxFen(null);
+        setShowingBest((s) => !s);
+      }
+      if (e.key.toLowerCase() === 'e') {
+        setShowExplain((s) => !s);
       }
       if (e.key.toLowerCase() === 'f') setOrientation((o) => (o === 'white' ? 'black' : 'white'));
     };
@@ -207,7 +268,10 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
   };
 
   /** Opens a game: reuses a saved analysis if there is one, otherwise scans it with Stockfish. */
-  const openGame = async (meta: GameMeta, opts: { force?: boolean; savedMoves?: AnalyzedMove[] } = {}) => {
+  const openGame = async (
+    meta: GameMeta,
+    opts: { force?: boolean; savedMoves?: AnalyzedMove[]; savedDepth?: number } = {}
+  ) => {
     scanTokenRef.current += 1;
     const token = scanTokenRef.current;
     stockfishEngine.stop();
@@ -215,17 +279,24 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
     setErrorMsg('');
     setNotice('');
     setSandboxFen(null);
+    setShowingBest(false);
+    setAutoPlaying(false);
     setGame(meta);
     setViewPly(0);
     setOrientation(meta.userColor === 'w' ? 'white' : 'black');
     setOpening(null);
 
-    const cached = opts.force ? undefined : opts.savedMoves ? { moves: opts.savedMoves } : await db.reviewedGames.get(meta.id);
+    const stored = opts.force
+      ? undefined
+      : opts.savedMoves
+        ? { moves: opts.savedMoves, depth: opts.savedDepth ?? 0 }
+        : await db.reviewedGames.get(meta.id);
     if (token !== scanTokenRef.current) return;
+    const cached = stored && stored.depth >= depth ? stored : undefined;
     if (cached) {
       setMoves(cached.moves);
       setScanning(false);
-      setRightTab('report');
+      setRightTab('moves');
       void describeOpening(cached.moves).then((o) => token === scanTokenRef.current && setOpening(o));
       return;
     }
@@ -265,7 +336,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
 
     setMoves(result);
     setScanning(false);
-    setRightTab('report');
+    setRightTab('moves');
     soundFX.playSuccess();
     const info = await describeOpening(result);
     if (token !== scanTokenRef.current) return;
@@ -284,7 +355,22 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
     void openGame(metaFromPgn(pgn, parsed.headers, color));
   };
 
-  const openSaved = (g: ReviewedGame) => void openGame(metaFromSaved(g), { savedMoves: g.moves });
+  const openSaved = (g: ReviewedGame) =>
+    void openGame(metaFromSaved(g), { savedMoves: g.moves, savedDepth: g.depth });
+
+  const appliedGameNonce = useRef<number | null>(null);
+  useEffect(() => {
+    if (!initialGame || appliedGameNonce.current === initialGame.nonce) return;
+    appliedGameNonce.current = initialGame.nonce;
+    setPane('game');
+    const existing = saved.find((s) => s.id === initialGame.game.id);
+    if (existing) {
+      void openGame(metaFromSaved(existing), { savedMoves: existing.moves, savedDepth: existing.depth });
+    } else {
+      void openGame(metaFromImported(initialGame.game));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialGame]);
 
   const puzzleMoves = useMemo(
     () => moves.filter((m) => m.color === userColor && isSerious(m) && m.bestMoveUci && m.bestMoveUci !== m.uci),
@@ -320,14 +406,113 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
     );
   };
 
+  // Compute candidate Best Move preview for the current ply (used by the ★ Best button).
+  const availableBestPreview: BestPreviewState | null = useMemo(() => {
+    if (moves.length === 0) return null;
+    if (viewPly > 0) {
+      const m = moves[viewPly - 1];
+      if (!m) return null;
+      // Case 1: A stronger alternative existed for the move just played.
+      if (m.bestMoveUci && m.bestMoveUci !== m.uci) {
+        try {
+          const ch = new Chess(m.fenBefore);
+          const applied = tryMoveUci(ch, m.bestMoveUci);
+          if (applied) {
+            return {
+              mode: 'replace',
+              san: m.bestMoveSan ?? applied.san,
+              uci: m.bestMoveUci,
+              fenAfter: ch.fen(),
+              lastMove: [applied.from, applied.to],
+              pv: m.bestPv?.length ? m.bestPv : [m.bestMoveUci],
+              baseFen: m.fenBefore,
+            };
+          }
+        } catch {
+          /* ignore */
+        }
+      }
+      // Case 2: Played move was already best — preview the best *next* move from here.
+      const nextMove = moves[viewPly];
+      const nextUci = nextMove?.bestMoveUci ?? m.replyPv?.[0];
+      if (nextUci) {
+        try {
+          const ch = new Chess(m.fenAfter);
+          const applied = tryMoveUci(ch, nextUci);
+          if (applied) {
+            return {
+              mode: 'next',
+              san: nextMove?.bestMoveSan ?? applied.san,
+              uci: nextUci,
+              fenAfter: ch.fen(),
+              lastMove: [applied.from, applied.to],
+              pv: nextMove?.bestPv?.length
+                ? nextMove.bestPv
+                : m.replyPv?.length
+                ? m.replyPv
+                : [nextUci],
+              baseFen: m.fenAfter,
+            };
+          }
+        } catch {
+          /* ignore */
+        }
+      }
+      return null;
+    }
+
+    // At starting position (ply 0): preview move 1 best
+    const firstUci = moves[0]?.bestMoveUci ?? moves[0]?.uci;
+    if (!firstUci) return null;
+    try {
+      const ch = new Chess(moves[0].fenBefore);
+      const applied = tryMoveUci(ch, firstUci);
+      if (applied) {
+        return {
+          mode: 'next',
+          san: moves[0].bestMoveSan ?? applied.san,
+          uci: firstUci,
+          fenAfter: ch.fen(),
+          lastMove: [applied.from, applied.to],
+          pv: moves[0].bestPv?.length ? moves[0].bestPv : [firstUci],
+          baseFen: moves[0].fenBefore,
+        };
+      }
+    } catch {
+      /* ignore */
+    }
+    return null;
+  }, [moves, viewPly]);
+
+  const activeBestPreview = showingBest && !sandboxFen && !playback ? availableBestPreview : null;
+
   const displayedFen =
     playback?.fen ??
     sandboxFen ??
+    activeBestPreview?.fenAfter ??
     (viewPly === 0 ? new Chess().fen() : moves[viewPly - 1]?.fenAfter ?? new Chess().fen());
   const activeMove = !sandboxFen && !playback && viewPly > 0 ? moves[viewPly - 1] : null;
   const activeEval: EvalScore | null = sandboxFen
     ? sandboxLines[0]?.score ?? null
+    : activeBestPreview && activeBestPreview.mode === 'replace' && viewPly >= 2
+    ? moves[viewPly - 2]?.evalAfter ?? activeMove?.evalAfter ?? null
     : activeMove?.evalAfter ?? null;
+
+  // Latest White & Black clocks up to current ply
+  const clocks = useMemo(() => {
+    let w: number | undefined;
+    let b: number | undefined;
+    for (let i = Math.min(viewPly, moves.length) - 1; i >= 0; i--) {
+      const m = moves[i];
+      if (m.clockSec === undefined) continue;
+      if (m.color === 'w' && w === undefined) w = m.clockSec;
+      if (m.color === 'b' && b === undefined) b = m.clockSec;
+      if (w !== undefined && b !== undefined) break;
+    }
+    return { w, b };
+  }, [moves, viewPly]);
+
+  const boardTurn: Color = displayedFen.split(' ')[1] === 'b' ? 'b' : 'w';
 
   const handleSparCurrentPosition = async () => {
     const targetFen = displayedFen;
@@ -400,12 +585,22 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
     }
   };
 
-  // Side-by-side mistake comparison arrows OR live sandbox best-move arrow!
+  // Side-by-side mistake comparison arrows, Best Move preview arrow, or live sandbox arrow
   const reviewArrows: BoardArrow[] = useMemo(() => {
     if (sandboxFen) {
       const best = sandboxLines[0]?.uciMove;
       if (!best) return [];
       return [{ from: best.slice(0, 2), to: best.slice(2, 4), color: '#81b64c', label: '★' }];
+    }
+    if (activeBestPreview) {
+      return [
+        {
+          from: activeBestPreview.lastMove[0],
+          to: activeBestPreview.lastMove[1],
+          color: '#81b64c',
+          label: '★',
+        },
+      ];
     }
     if (!activeMove) return [];
     if (!isError(activeMove) || !activeMove.bestMoveUci || activeMove.bestMoveUci === activeMove.uci) return [];
@@ -413,54 +608,73 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
       { from: activeMove.uci.slice(0, 2), to: activeMove.uci.slice(2, 4), color: '#ef4444', label: '?' },
       { from: activeMove.bestMoveUci.slice(0, 2), to: activeMove.bestMoveUci.slice(2, 4), color: '#81b64c', label: '★' },
     ];
-  }, [activeMove, sandboxFen, sandboxLines]);
+  }, [activeMove, activeBestPreview, sandboxFen, sandboxLines]);
 
   const summary = useMemo(() => summarize(moves, userColor), [moves, userColor]);
   const analysed = moves.some((m) => m.classification);
   const myAcc = userColor === 'w' ? summary.accuracy.w : summary.accuracy.b;
   const oppAcc = userColor === 'w' ? summary.accuracy.b : summary.accuracy.w;
 
-  // SVG Eval Chart points
-  const chartPoints = useMemo(() => {
-    if (moves.length === 0) return '';
-    return moves
-      .map((m, idx) => {
-        const x = (idx / Math.max(1, moves.length - 1)) * 300;
-        const wPct = m.evalAfter ? evalToWhiteWinPercent(m.evalAfter) : 50;
-        const y = 64 - (wPct / 100) * 64;
-        return `${x.toFixed(1)},${y.toFixed(1)}`;
-      })
-      .join(' ');
-  }, [moves]);
-
   const jumpTo = (ply: number) => {
     stopPlayback();
+    setAutoPlaying(false);
+    setShowingBest(false);
     setSandboxFen(null);
     setViewPly(ply);
   };
 
+  const handleToggleBest = () => {
+    if (!availableBestPreview) return;
+    stopPlayback();
+    setAutoPlaying(false);
+    setSandboxFen(null);
+    setShowingBest((prev) => {
+      const next = !prev;
+      if (next) {
+        try {
+          const ch = new Chess(availableBestPreview.baseFen);
+          const applied = tryMoveUci(ch, availableBestPreview.uci);
+          if (applied) playMoveSound(applied, ch.inCheck());
+        } catch {
+          /* ignore */
+        }
+      }
+      return next;
+    });
+  };
+
   const tryFromHere = (m: AnalyzedMove) => {
     stopPlayback();
+    setAutoPlaying(false);
+    setShowingBest(false);
     setSandboxFen(m.fenBefore);
     setSandboxLastMove(null);
     setOrientation(m.color === 'w' ? 'white' : 'black');
   };
 
-  const moveBadge =
-    activeMove && activeMove.classification && !sandboxFen
-      ? (() => {
-          const meta = getClassificationMeta(activeMove.classification);
-          return meta.symbol
-            ? { square: activeMove.uci.slice(2, 4), symbol: meta.symbol, color: meta.color }
-            : null;
-        })()
-      : null;
-
-  const showCoachNote = activeMove?.reason && !sandboxFen;
-  const coachMeta = getClassificationMeta(activeMove?.classification);
+  const moveBadge = activeBestPreview
+    ? { square: activeBestPreview.lastMove[1], symbol: '★', color: '#81b64c' }
+    : activeMove && activeMove.classification && !sandboxFen
+    ? (() => {
+        const meta = getClassificationMeta(activeMove.classification);
+        return meta.symbol
+          ? { square: activeMove.uci.slice(2, 4), symbol: meta.symbol, color: meta.color }
+          : null;
+      })()
+    : null;
 
   return (
-    <div className="h-full flex overflow-hidden">
+    <div className="h-full flex overflow-hidden relative">
+      {retrying && puzzleMoves.length > 0 && (
+        <RetryMistakes
+          mistakes={puzzleMoves}
+          onClose={() => setRetrying(false)}
+          onMissed={async (m) => {
+            await savePuzzle(m);
+            onNemesisUpdated();
+          }}
+        />
+      )}
       {/* Left: choose a game */}
       <div className="w-[300px] xl:w-[330px] shrink-0 bg-[#1d1c19] border-r border-white/[0.07] flex flex-col p-3.5 gap-3 overflow-y-auto">
         <div>
@@ -504,8 +718,8 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
             <span>Analysis depth</span>
             <div className="flex gap-1">
               {[
-                { d: 10, label: 'Quick' },
-                { d: 14, label: 'Deep' },
+                { d: 8, label: 'Quick' },
+                { d: 14, label: 'Thorough' },
               ].map((o) => (
                 <button
                   key={o.d}
@@ -545,7 +759,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
               onClick={() => void openGame(game, { force: true })}
               className="w-full py-2 rounded-xl bg-[#252420] hover:bg-[#2e2c28] text-zinc-300 text-[11px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
             >
-              <RefreshCw className="w-3.5 h-3.5" /> Re-analyse at {depth === 10 ? 'quick' : 'deep'} depth
+              <RefreshCw className="w-3.5 h-3.5" /> Re-analyse at {depth <= 8 ? 'quick' : 'thorough'} depth
             </button>
           )}
         </div>
@@ -595,78 +809,61 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
         />
       ) : (
         <>
-      {/* Center Board Stage */}
+      {/* Center Board Stage (Chess.com style: top player bar · board+eval · bottom player bar) */}
       <div className="flex-1 flex flex-col items-center justify-center p-4 min-w-0 bg-[#161512]">
-        <div className="w-full max-w-[min(70vh,620px)] flex flex-col gap-2.5">
-          {/* Active Move / Sandbox Commentary Strip */}
-          <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-[#21201d] border border-white/[0.07]">
-            {playback ? (
-              <div className="flex items-center gap-2 text-xs min-w-0">
-                <span
-                  className={`px-2 py-0.5 rounded font-bold shrink-0 ${
-                    playback.kind === 'refutation'
-                      ? 'bg-rose-500/20 text-rose-300'
-                      : 'bg-emerald-500/20 text-emerald-300'
-                  }`}
-                >
-                  {playback.kind === 'refutation' ? 'Refutation' : 'Best line'}
-                </span>
-                <span className="font-mono text-zinc-200 truncate">{playback.sans.join(' ')}</span>
-                <button
-                  onClick={stopPlayback}
-                  className="ml-auto px-2 py-0.5 rounded bg-[#2e2c28] hover:bg-[#3c3934] text-white text-[10px] font-bold flex items-center gap-1 cursor-pointer shrink-0"
-                >
-                  <RotateCcw className="w-3 h-3" /> Back
-                </button>
-              </div>
-            ) : sandboxFen ? (
-              <div className="flex items-center gap-2 text-xs">
-                <span className="px-2 py-0.5 rounded bg-sky-500/20 text-sky-300 font-bold flex items-center gap-1">
-                  <GitBranch className="w-3.5 h-3.5" /> Try it yourself
-                </span>
-                <span className="text-zinc-300 text-[11px]">Drag a piece, the engine shows what it thinks</span>
-                <button
-                  onClick={() => {
-                    setSandboxFen(null);
-                    setSandboxLastMove(null);
-                  }}
-                  className="ml-1 px-2 py-0.5 rounded bg-[#2e2c28] hover:bg-[#3c3934] text-white text-[10px] font-bold flex items-center gap-1 cursor-pointer"
-                >
-                  <RotateCcw className="w-3 h-3" /> Back to game
-                </button>
-              </div>
-            ) : activeMove ? (
-              <div className="flex items-center gap-2 text-xs">
-                <span className="font-mono font-bold text-white">
-                  {Math.ceil(activeMove.ply / 2)}
-                  {activeMove.color === 'w' ? '.' : '...'} {activeMove.san}
-                </span>
-                {activeMove.classification && (
+        <div className="w-full max-w-[min(76vh,650px)] flex flex-col gap-2">
+          {/* Active playback or sandbox banner (only shown when animating or exploring What-If) */}
+          {(playback || sandboxFen) && (
+            <div className="flex items-center justify-between px-3 py-1.5 rounded-xl bg-[#21201d] border border-white/[0.07]">
+              {playback ? (
+                <div className="flex items-center gap-2 text-xs min-w-0 flex-1">
                   <span
-                    className="px-1.5 py-0.5 rounded text-[10px] font-bold"
-                    style={{ color: coachMeta.color, backgroundColor: coachMeta.bg }}
+                    className={`px-2 py-0.5 rounded font-bold shrink-0 ${
+                      playback.kind === 'refutation'
+                        ? 'bg-rose-500/20 text-rose-300'
+                        : 'bg-emerald-500/20 text-emerald-300'
+                    }`}
                   >
-                    {coachMeta.label}
+                    {playback.kind === 'refutation' ? 'Refutation' : 'Best line'}
                   </span>
-                )}
-                {activeMove.bestMoveSan &&
-                  activeMove.bestMoveUci !== activeMove.uci &&
-                  (activeMove.winProbDrop ?? 0) >= 6 && (
-                    <span className="text-[11px] text-zinc-300">
-                      • Best was <strong className="text-[#9ad163]">{activeMove.bestMoveSan}</strong> (-
-                      {Math.round(activeMove.winProbDrop ?? 0)}%)
-                    </span>
-                  )}
-              </div>
-            ) : (
-              <span className="text-xs text-zinc-400 flex items-center gap-1.5">
-                <Sparkles className="w-3.5 h-3.5 text-[#81b64c]" />
-                {game ? 'Step through the game with the arrow keys' : 'Pick a game on the left to begin'}
-              </span>
-            )}
-            <span className="font-mono text-xs text-zinc-400">
-              {activeEval ? formatEvalScore(activeEval) : ''}
-            </span>
+                  <span className="font-mono text-zinc-200 truncate">{playback.sans.join(' ')}</span>
+                  <button
+                    onClick={stopPlayback}
+                    className="ml-auto px-2 py-0.5 rounded bg-[#2e2c28] hover:bg-[#3c3934] text-white text-[10px] font-bold flex items-center gap-1 cursor-pointer shrink-0"
+                  >
+                    <RotateCcw className="w-3 h-3" /> Back
+                  </button>
+                </div>
+              ) : (
+                <div className="flex items-center gap-2 text-xs flex-1">
+                  <span className="px-2 py-0.5 rounded bg-sky-500/20 text-sky-300 font-bold flex items-center gap-1">
+                    <GitBranch className="w-3.5 h-3.5" /> Try it yourself
+                  </span>
+                  <span className="text-zinc-300 text-[11px]">Drag pieces to test lines with Stockfish 19</span>
+                  <button
+                    onClick={() => {
+                      setSandboxFen(null);
+                      setSandboxLastMove(null);
+                    }}
+                    className="ml-auto px-2 py-0.5 rounded bg-[#2e2c28] hover:bg-[#3c3934] text-white text-[10px] font-bold flex items-center gap-1 cursor-pointer"
+                  >
+                    <RotateCcw className="w-3 h-3" /> Back to game
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Top Player Bar */}
+          <div className="pl-7">
+            <PlayerBar
+              side={orientation === 'white' ? 'b' : 'w'}
+              name={orientation === 'white' ? game?.black ?? 'Black' : game?.white ?? 'White'}
+              elo={orientation === 'white' ? game?.blackElo : game?.whiteElo}
+              fen={displayedFen}
+              clockSec={orientation === 'white' ? clocks.b : clocks.w}
+              isTurn={boardTurn === (orientation === 'white' ? 'b' : 'w')}
+            />
           </div>
 
           <div className="flex gap-2.5 items-stretch">
@@ -686,6 +883,8 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
                     ? playback.last
                     : sandboxFen
                     ? sandboxLastMove
+                    : activeBestPreview
+                    ? activeBestPreview.lastMove
                     : activeMove
                     ? [activeMove.uci.slice(0, 2), activeMove.uci.slice(2, 4)]
                     : null
@@ -698,37 +897,34 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
             </div>
           </div>
 
-          {/* Scrub & Overlay Controls */}
-          <div className="flex items-center justify-between px-1">
+          {/* Bottom Player Bar */}
+          <div className="pl-7">
+            <PlayerBar
+              side={orientation === 'white' ? 'w' : 'b'}
+              name={orientation === 'white' ? game?.white ?? 'White' : game?.black ?? 'Black'}
+              elo={orientation === 'white' ? game?.whiteElo : game?.blackElo}
+              fen={displayedFen}
+              clockSec={orientation === 'white' ? clocks.w : clocks.b}
+              isTurn={boardTurn === (orientation === 'white' ? 'w' : 'b')}
+            />
+          </div>
+
+          {/* Subtle Board Overlay & Utility Strip */}
+          <div className="flex items-center justify-between pl-7 pt-0.5">
             <div className="flex items-center gap-1.5">
-              <button
-                onClick={() => jumpTo(Math.max(0, viewPly - 1))}
-                className="p-1.5 rounded-lg bg-[#262522] hover:bg-[#32302c] text-zinc-200 cursor-pointer"
-              >
-                <ChevronLeft className="w-4 h-4" />
-              </button>
-              <button
-                onClick={() => jumpTo(Math.min(moves.length, viewPly + 1))}
-                className="p-1.5 rounded-lg bg-[#262522] hover:bg-[#32302c] text-zinc-200 cursor-pointer"
-              >
-                <ChevronRight className="w-4 h-4" />
-              </button>
               <button
                 onClick={() => setOrientation((o) => (o === 'white' ? 'black' : 'white'))}
-                className="p-1.5 rounded-lg bg-[#262522] hover:bg-[#32302c] text-zinc-200 cursor-pointer"
+                className="flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold bg-[#22211d] hover:bg-[#2d2b27] border border-white/[0.08] text-zinc-300 cursor-pointer"
                 title="Flip board (F)"
               >
-                <FlipVertical2 className="w-4 h-4" />
+                <FlipVertical2 className="w-3.5 h-3.5" /> Flip
               </button>
-            </div>
-
-            <div className="flex items-center gap-1.5">
               <button
                 onClick={() => setShowBoardVision(!showBoardVision)}
                 className={`flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold border cursor-pointer ${
                   showBoardVision
                     ? 'bg-rose-500/20 border-rose-500/50 text-rose-300'
-                    : 'bg-[#262522] border-white/10 text-zinc-400'
+                    : 'bg-[#22211d] border-white/[0.08] text-zinc-400 hover:text-zinc-200'
                 }`}
               >
                 <Eye className="w-3.5 h-3.5" /> X-Ray
@@ -738,116 +934,40 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
                 className={`flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold border cursor-pointer ${
                   showPawnGeometry
                     ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300'
-                    : 'bg-[#262522] border-white/10 text-zinc-400'
+                    : 'bg-[#22211d] border-white/[0.08] text-zinc-400 hover:text-zinc-200'
                 }`}
               >
                 <Compass className="w-3.5 h-3.5" /> Geometry
               </button>
             </div>
+            {notice && <span className="text-[11px] text-[#9ad163] font-semibold truncate">{notice}</span>}
           </div>
-
-          {/* Coach note for the move on the board */}
-          {showCoachNote && activeMove && (
-            <div
-              className="rounded-xl border p-3 space-y-2"
-              style={{ borderColor: `${coachMeta.color}55`, backgroundColor: coachMeta.bg }}
-            >
-              <div className="flex items-start justify-between gap-2">
-                <p className="text-xs text-zinc-100 leading-relaxed">{activeMove.reason}</p>
-                {activeMove.tacticalMotif && (
-                  <span className="shrink-0 px-2 py-0.5 rounded-md bg-black/30 text-[10px] font-bold text-amber-300 border border-amber-400/30">
-                    {activeMove.tacticalMotif}
-                  </span>
-                )}
-              </div>
-              {isError(activeMove) && (
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    onClick={() =>
-                      void playLineAnimation('refutation', activeMove.fenBefore, activeMove.replyPv ?? [], activeMove.uci)
-                    }
-                    className="px-2.5 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-200 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
-                  >
-                    <Play className="w-3 h-3 fill-current" /> Watch refutation
-                  </button>
-                  {activeMove.bestMoveUci && (
-                    <button
-                      onClick={() =>
-                        void playLineAnimation(
-                          'best',
-                          activeMove.fenBefore,
-                          activeMove.bestPv?.length ? activeMove.bestPv : [activeMove.bestMoveUci!]
-                        )
-                      }
-                      className="px-2.5 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-200 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
-                    >
-                      <Play className="w-3 h-3 fill-current" /> Watch best line
-                    </button>
-                  )}
-                  {activeMove.color === userColor && (
-                    <>
-                      <button
-                        onClick={() => tryFromHere(activeMove)}
-                        className="px-2.5 py-1.5 rounded-lg bg-[#2c2a26] hover:bg-[#383631] text-zinc-100 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
-                      >
-                        <Target className="w-3.5 h-3.5 text-[#81b64c]" /> Try it yourself
-                      </button>
-                      <button
-                        onClick={async () => {
-                          await savePuzzle(activeMove);
-                          onNemesisUpdated();
-                          setNotice('Saved this position as a puzzle.');
-                        }}
-                        className="px-2.5 py-1.5 rounded-lg bg-[#2c2a26] hover:bg-[#383631] text-zinc-100 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
-                      >
-                        <Flame className="w-3.5 h-3.5 text-rose-400" /> Save as puzzle
-                      </button>
-                    </>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
         </div>
       </div>
 
-      {/* Right: advantage graph + report / moves */}
-      <div className="w-[330px] xl:w-[360px] shrink-0 bg-[#1e1d1a] border-l border-white/[0.07] flex flex-col min-h-0">
-        <div className="p-3 border-b border-white/[0.07] bg-[#22211d]">
-          {game && (
-            <div className="mb-2 text-[11px] text-zinc-300 truncate">
-              <strong className="text-white">{game.white}</strong>
-              {game.whiteElo ? ` (${game.whiteElo})` : ''} vs <strong className="text-white">{game.black}</strong>
-              {game.blackElo ? ` (${game.blackElo})` : ''}
-            </div>
-          )}
-          <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-zinc-400 mb-2">
-            <span>Advantage graph (click to jump)</span>
-            <span>White ▲ / Black ▼</span>
+      {/* Right: Chess.com-Style Game Review Panel */}
+      <div className="w-[345px] xl:w-[375px] shrink-0 bg-[#1e1d1a] border-l border-white/[0.07] flex flex-col min-h-0">
+        {/* Panel Header: Review · Summary toggle */}
+        <div className="px-3 py-2 bg-[#1b1a17] border-b border-white/[0.07] flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 text-xs font-extrabold text-white">
+            <span className="w-5 h-5 rounded-full bg-[#81b64c]/20 text-[#9ad163] inline-flex items-center justify-center text-[11px]">
+              ★
+            </span>
+            Game Review
           </div>
-          <div
-            className="relative h-16 w-full rounded-lg bg-[#161512] border border-white/[0.06] overflow-hidden cursor-pointer"
-            onClick={(e) => {
-              if (moves.length === 0) return;
-              const rect = e.currentTarget.getBoundingClientRect();
-              const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-              jumpTo(Math.max(1, Math.round(ratio * moves.length)));
-            }}
-          >
-            <svg viewBox="0 0 300 64" preserveAspectRatio="none" className="w-full h-full">
-              <line x1="0" y1="32" x2="300" y2="32" stroke="#3f3f46" strokeDasharray="4 4" strokeWidth="1" />
-              {chartPoints && <polyline fill="none" stroke="#81b64c" strokeWidth="2" points={chartPoints} />}
-              {moves.length > 0 && viewPly > 0 && (
-                <line
-                  x1={((viewPly - 1) / Math.max(1, moves.length - 1)) * 300}
-                  y1="0"
-                  x2={((viewPly - 1) / Math.max(1, moves.length - 1)) * 300}
-                  y2="64"
-                  stroke="#38bdf8"
-                  strokeWidth="1.5"
-                />
-              )}
-            </svg>
+          <div className="flex gap-1 p-0.5 rounded-lg bg-[#161512]">
+            {(['moves', 'report'] as const).map((t) => (
+              <button
+                key={t}
+                onClick={() => setRightTab(t)}
+                disabled={t === 'report' && !analysed}
+                className={`px-2.5 py-1 rounded-md text-[10px] font-bold cursor-pointer transition disabled:opacity-35 ${
+                  rightTab === t ? 'bg-[#2c2a26] text-white ring-1 ring-white/15' : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                {t === 'moves' ? 'Moves' : 'Summary'}
+              </button>
+            ))}
           </div>
         </div>
 
@@ -873,21 +993,35 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
           </div>
         )}
 
-        <div className="flex gap-1 p-1.5 bg-[#1b1a17] border-b border-white/[0.07]">
-          {(['report', 'moves'] as const).map((t) => (
-            <button
-              key={t}
-              onClick={() => setRightTab(t)}
-              disabled={t === 'report' && !analysed}
-              className={`flex-1 py-1.5 rounded-md text-[11px] font-bold cursor-pointer capitalize transition disabled:opacity-40 ${
-                rightTab === t ? 'bg-[#2c2a26] text-white ring-1 ring-white/15' : 'text-zinc-400 hover:text-zinc-200'
-              }`}
-            >
-              {t === 'report' ? 'Coach report' : 'Moves'}
-            </button>
-          ))}
-        </div>
+        {/* Chess.com Coach Speech Bubble + Explain · Best · Next */}
+        <ReviewCoachCard
+          activeMove={activeMove}
+          activeEval={activeEval}
+          bestPreview={activeBestPreview}
+          canShowBest={!!availableBestPreview && !scanning}
+          showExplain={showExplain}
+          onToggleExplain={() => setShowExplain((s) => !s)}
+          onToggleBest={handleToggleBest}
+          onNext={() => jumpTo(Math.min(moves.length, viewPly + 1))}
+          canNext={viewPly < moves.length}
+          userColor={userColor}
+          onWatchRefutation={(m) =>
+            void playLineAnimation('refutation', m.fenBefore, m.replyPv ?? [], m.uci)
+          }
+          onWatchBestLine={(baseFen, pv) => void playLineAnimation('best', baseFen, pv)}
+          onTryIt={tryFromHere}
+          onSavePuzzle={async (m) => {
+            await savePuzzle(m);
+            onNemesisUpdated();
+            setNotice('Saved this position to Nemesis Deck.');
+          }}
+          scanning={scanning}
+          hasGame={!!game}
+          isAtStart={viewPly === 0}
+          openingName={opening?.name}
+        />
 
+        {/* Scrollable Move List OR Full Coach Summary */}
         {rightTab === 'report' && analysed ? (
           <CoachPanel
             moves={moves}
@@ -896,7 +1030,10 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
             opening={opening}
             puzzleCount={puzzleMoves.length}
             notice={notice}
-            onJump={jumpTo}
+            onJump={(ply) => {
+              setRightTab('moves');
+              jumpTo(ply);
+            }}
             onMakePuzzles={() => void handleMakePuzzles()}
             onPractice={() => setActiveTab('nemesis')}
           />
@@ -904,7 +1041,46 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
           <MoveListPanel moves={moves} activePly={viewPly} onSelectPly={jumpTo} />
         )}
 
-        <div className="p-3 border-t border-white/[0.07] bg-[#22211d]">
+        {/* Bottom Dock: Advantage Graph + 5-Button Transport Bar + Spar */}
+        <div className="p-3 border-t border-white/[0.07] bg-[#22211d] space-y-2.5">
+          {opening?.name && (
+            <div className="text-[10px] text-zinc-400 truncate flex items-center gap-1.5">
+              <span className="text-[#c4a46c] font-bold">Opening:</span>
+              <span className="text-zinc-200 truncate">{opening.name}</span>
+            </div>
+          )}
+
+          <AdvantageGraph moves={moves} viewPly={viewPly} onJump={jumpTo} />
+
+          <TransportBar
+            canPrev={viewPly > 0}
+            canNext={viewPly < moves.length}
+            autoPlaying={autoPlaying}
+            onFirst={() => jumpTo(0)}
+            onPrev={() => jumpTo(Math.max(0, viewPly - 1))}
+            onTogglePlay={() => {
+              stopPlayback();
+              setShowingBest(false);
+              setSandboxFen(null);
+              setAutoPlaying((a) => !a);
+            }}
+            onNext={() => jumpTo(Math.min(moves.length, viewPly + 1))}
+            onLast={() => jumpTo(moves.length)}
+          />
+
+          {puzzleMoves.length > 0 && !scanning && (
+            <button
+              onClick={() => {
+                stopPlayback();
+                setAutoPlaying(false);
+                setRetrying(true);
+              }}
+              className="w-full py-2.5 rounded-xl bg-[#81b64c] hover:bg-[#8fc455] text-[#161512] text-xs font-extrabold flex items-center justify-center gap-1.5 transition cursor-pointer"
+            >
+              <RotateCcw className="w-4 h-4" /> Retry your {puzzleMoves.length} mistake{puzzleMoves.length === 1 ? '' : 's'}
+            </button>
+          )}
+
           <button
             onClick={handleSparCurrentPosition}
             disabled={moves.length === 0}

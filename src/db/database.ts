@@ -10,6 +10,8 @@ import type {
   OpeningRepertoire,
   ReviewedGame,
   SituationDrill,
+  PuzzleAttempt,
+  ExplorerCacheEntry,
 } from '../types/chess';
 
 class ChessDojoDB extends Dexie {
@@ -21,6 +23,8 @@ class ChessDojoDB extends Dexie {
   reviewedGames!: EntityTable<ReviewedGame, 'id'>;
   archiveGames!: EntityTable<ArchiveGame, 'id'>;
   archiveMonths!: EntityTable<ArchiveMonth, 'key'>;
+  puzzleAttempts!: EntityTable<PuzzleAttempt, 'id'>;
+  explorerCache!: EntityTable<ExplorerCacheEntry, 'key'>;
 
   constructor() {
     super('KnightForgeChessDB');
@@ -55,6 +59,19 @@ class ChessDojoDB extends Dexie {
       reviewedGames: 'id, playedAt, analyzedAt',
       archiveGames: 'id, user, month, endTime',
       archiveMonths: 'key, user',
+    });
+    // Puzzle bank history (rating + theme radar) and cached Lichess explorer answers.
+    this.version(5).stores({
+      nemesisCards: 'id, dueAt, sourceModule, createdAt',
+      drillProgress: 'drillId, module, lastPlayedAt, dueAt',
+      customSituations: 'id, category',
+      customRepertoires: 'id, color',
+      activityLog: 'dateKey',
+      reviewedGames: 'id, playedAt, analyzedAt',
+      archiveGames: 'id, user, month, endTime',
+      archiveMonths: 'key, user',
+      puzzleAttempts: '++id, at, mode, puzzleId',
+      explorerCache: 'key, fetchedAt',
     });
   }
 }
@@ -103,10 +120,10 @@ export async function recordVisionScore(
   await db.activityLog.put(next);
 }
 
-export async function computeCurrentStreak(): Promise<number> {
-  const rows = await db.activityLog.toArray();
+export async function computeCurrentStreak(rows?: ActivityDay[]): Promise<number> {
+  const activityRows = rows ?? (await db.activityLog.toArray());
   const activeDates = new Set(
-    rows.filter((r) => r.drillsCompleted > 0).map((r) => r.dateKey)
+    activityRows.filter((r) => r.drillsCompleted > 0).map((r) => r.dateKey)
   );
   let streak = 0;
   const cursor = new Date();
@@ -241,18 +258,26 @@ export async function recordDrillAttempt(params: {
 }
 
 export async function exportAllData(): Promise<string> {
-  const [nemesisCards, drillProgress, customSituations, customRepertoires, activityLog, reviewedGames] =
-    await Promise.all([
-      db.nemesisCards.toArray(),
-      db.drillProgress.toArray(),
-      db.customSituations.toArray(),
-      db.customRepertoires.toArray(),
-      db.activityLog.toArray(),
-      db.reviewedGames.toArray(),
-    ]);
+  const [
+    nemesisCards,
+    drillProgress,
+    customSituations,
+    customRepertoires,
+    activityLog,
+    reviewedGames,
+    puzzleAttempts,
+  ] = await Promise.all([
+    db.nemesisCards.toArray(),
+    db.drillProgress.toArray(),
+    db.customSituations.toArray(),
+    db.customRepertoires.toArray(),
+    db.activityLog.toArray(),
+    db.reviewedGames.toArray(),
+    db.puzzleAttempts.toArray(),
+  ]);
   return JSON.stringify(
     {
-      version: 3,
+      version: 4,
       exportedAt: new Date().toISOString(),
       nemesisCards,
       drillProgress,
@@ -260,6 +285,7 @@ export async function exportAllData(): Promise<string> {
       customRepertoires,
       activityLog,
       reviewedGames,
+      puzzleAttempts,
     },
     null,
     2
@@ -267,23 +293,130 @@ export async function exportAllData(): Promise<string> {
 }
 
 export async function importAllData(jsonText: string): Promise<void> {
-  const parsed = JSON.parse(jsonText);
-  if (Array.isArray(parsed.nemesisCards)) {
-    await db.nemesisCards.bulkPut(parsed.nemesisCards);
+  const parsed: unknown = JSON.parse(jsonText);
+  if (!isRecord(parsed)) throw new Error('Backup must be a JSON object.');
+  if (
+    'version' in parsed &&
+    (typeof parsed.version !== 'number' ||
+      !Number.isInteger(parsed.version) ||
+      parsed.version < 1 ||
+      parsed.version > 4)
+  ) {
+    throw new Error('This backup version is not supported.');
   }
-  if (Array.isArray(parsed.drillProgress)) {
-    await db.drillProgress.bulkPut(parsed.drillProgress);
+
+  const keys = [
+    'nemesisCards',
+    'drillProgress',
+    'customSituations',
+    'customRepertoires',
+    'activityLog',
+    'reviewedGames',
+    'puzzleAttempts',
+  ] as const;
+  const rows: Partial<Record<(typeof keys)[number], Record<string, unknown>[]>> = {};
+  let foundTable = false;
+
+  for (const key of keys) {
+    if (!(key in parsed)) continue;
+    foundTable = true;
+    const value = parsed[key];
+    if (!Array.isArray(value) || !value.every((item) => isValidBackupRow(key, item))) {
+      throw new Error(`Backup contains invalid ${key} data.`);
+    }
+    rows[key] = value;
   }
-  if (Array.isArray(parsed.customSituations)) {
-    await db.customSituations.bulkPut(parsed.customSituations);
+
+  if (!foundTable) throw new Error('Backup contains no restorable data.');
+
+  // Validate everything before opening the transaction so a bad row cannot leave a partial restore.
+  await db.transaction(
+    'rw',
+    [
+      db.nemesisCards,
+      db.drillProgress,
+      db.customSituations,
+      db.customRepertoires,
+      db.activityLog,
+      db.reviewedGames,
+      db.puzzleAttempts,
+    ],
+    async () => {
+      if (rows.nemesisCards) await db.nemesisCards.bulkPut(rows.nemesisCards as never[]);
+      if (rows.drillProgress) await db.drillProgress.bulkPut(rows.drillProgress as never[]);
+      if (rows.customSituations) await db.customSituations.bulkPut(rows.customSituations as never[]);
+      if (rows.customRepertoires) await db.customRepertoires.bulkPut(rows.customRepertoires as never[]);
+      if (rows.activityLog) await db.activityLog.bulkPut(rows.activityLog as never[]);
+      if (rows.reviewedGames) await db.reviewedGames.bulkPut(rows.reviewedGames as never[]);
+      if (rows.puzzleAttempts) await db.puzzleAttempts.bulkPut(rows.puzzleAttempts as never[]);
+    }
+  );
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+function isValidBackupRow(
+  table: 'nemesisCards' | 'drillProgress' | 'customSituations' | 'customRepertoires' | 'activityLog' | 'reviewedGames' | 'puzzleAttempts',
+  value: unknown
+): value is Record<string, unknown> {
+  if (!isRecord(value)) return false;
+
+  switch (table) {
+    case 'nemesisCards':
+      return typeof value.id === 'string' && typeof value.fen === 'string' && isFiniteNumber(value.dueAt);
+    case 'drillProgress':
+      return typeof value.drillId === 'string' && Array.isArray(value.completedTiers) && isFiniteNumber(value.attempts);
+    case 'customSituations':
+      return typeof value.id === 'string' && typeof value.fen === 'string' && typeof value.title === 'string';
+    case 'customRepertoires':
+      return typeof value.id === 'string' && Array.isArray(value.lines);
+    case 'activityLog':
+      return typeof value.dateKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value.dateKey) && isFiniteNumber(value.drillsCompleted);
+    case 'reviewedGames':
+      return typeof value.id === 'string' && typeof value.pgn === 'string' && Array.isArray(value.moves);
+    case 'puzzleAttempts':
+      return typeof value.puzzleId === 'string' &&
+        isFiniteNumber(value.puzzleRating) &&
+        Array.isArray(value.themes) &&
+        value.themes.every((theme) => typeof theme === 'string') &&
+        typeof value.solved === 'boolean' &&
+        isFiniteNumber(value.ms) &&
+        (value.mode === 'train' || value.mode === 'rush') &&
+        isFiniteNumber(value.ratingAfter) &&
+        isFiniteNumber(value.at) &&
+        (value.id === undefined || isFiniteNumber(value.id));
   }
-  if (Array.isArray(parsed.customRepertoires)) {
-    await db.customRepertoires.bulkPut(parsed.customRepertoires);
+}
+
+const isDesktopApp = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+
+/** Asks the browser not to evict this site's data (Safari/Chrome may clear it when storage is tight). */
+export async function requestPersistentStorage(): Promise<boolean> {
+  try {
+    if (isDesktopApp() || !navigator.storage?.persist) return false;
+    if (await navigator.storage.persisted()) return true;
+    return await navigator.storage.persist();
+  } catch {
+    return false;
   }
-  if (Array.isArray(parsed.activityLog)) {
-    await db.activityLog.bulkPut(parsed.activityLog);
+}
+
+/**
+ * Requests persistence once, the first time something is saved (a user action), so a browser
+ * permission prompt never appears on page load.
+ */
+export function requestPersistenceOnce(): void {
+  try {
+    if (isDesktopApp() || localStorage.getItem('kf-persist-asked')) return;
+    localStorage.setItem('kf-persist-asked', '1');
+  } catch {
+    return;
   }
-  if (Array.isArray(parsed.reviewedGames)) {
-    await db.reviewedGames.bulkPut(parsed.reviewedGames);
-  }
+  void requestPersistentStorage();
 }

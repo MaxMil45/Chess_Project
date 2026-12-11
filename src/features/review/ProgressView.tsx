@@ -39,9 +39,11 @@ export const ProgressView: React.FC<Props> = ({
   onOpenNemesis,
   onOpenCourse,
 }) => {
-  const { setActiveTab } = useAppStore();
+  const { setActiveTab, defaultAccount } = useAppStore();
   const [windowSize, setWindowSize] = useState(10);
-  const [username, setUsername] = useState(() => localStorage.getItem(USER_KEY) ?? '');
+  const [username, setUsername] = useState(
+    () => (defaultAccount?.site === 'chesscom' ? defaultAccount.username : '') || localStorage.getItem(USER_KEY) || ''
+  );
   const [batch, setBatch] = useState<{ done: number; total: number } | null>(null);
   const [message, setMessage] = useState('');
   const [notice, setNotice] = useState('');

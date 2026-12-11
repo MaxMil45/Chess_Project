@@ -146,7 +146,7 @@ export async function analyzeGame(
     if (opts.isCancelled()) return null;
 
     let g = grade(prev, next.lines, mv);
-    if (g && g.drop >= 6 && g.classification !== 'book') {
+    if (g && opts.depth >= 10 && g.drop >= 6 && g.classification !== 'book') {
       const deepBefore = (await run(mv.fenBefore, verifyDepth)).lines;
       if (opts.isCancelled()) return null;
       const deepAfter = terminal(mv.fenAfter, mv.color) ?? (await run(mv.fenAfter, verifyDepth));
@@ -230,7 +230,9 @@ export async function analyzeGame(
     }
 
     prev = next.lines;
-    opts.onProgress([...moves], i + 1);
+    if ((i + 1) % 3 === 0 || i === moves.length - 1) {
+      opts.onProgress(moves.slice(), i + 1);
+    }
   }
   return moves;
 }

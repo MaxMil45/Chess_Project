@@ -1,16 +1,17 @@
 {
-  "name": "KnightForge — Local Zero-AI Chess Lab",
+  "id": "/",
+  "name": "KnightForge — Chess Training",
   "short_name": "KnightForge",
-  "description": "Free local chess training suite powered by Stockfish 19 WASM: Situations, Pawn Races, Openings, Vision Gym, and Unlimited Game Review.",
-  "start_url": "/",
+  "description": "Chess training with a built-in Stockfish 19 engine: tactics, openings, game review, pawn races and vision drills.",
+  "start_url": "./",
+  "scope": "./",
   "display": "standalone",
   "background_color": "#161512",
   "theme_color": "#81b64c",
   "icons": [
-    {
-      "src": "/favicon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml"
-    }
+    { "src": "./favicon.svg", "sizes": "any", "type": "image/svg+xml" },
+    { "src": "./icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "./icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "./icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ]
 }

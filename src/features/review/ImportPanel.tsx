@@ -1,7 +1,8 @@
 import React, { useRef, useState } from 'react';
-import { CheckCircle2, Download, Loader2, Trash2 } from 'lucide-react';
+import { CheckCircle2, Download, Loader2, Trash2, UserCheck } from 'lucide-react';
 import type { Color, ReviewedGame } from '../../types/chess';
 import { db } from '../../db/database';
+import { useAppStore } from '../../store/useAppStore';
 import { ChessComError, fetchRecentGames, type ImportedGame, validUsername } from './chesscom';
 import { fetchLichessGames, validLichessUsername } from './lichess';
 import { aggregatePatterns, TAG_LABEL, PHASES } from './gameStats';
@@ -45,15 +46,22 @@ export const ImportPanel: React.FC<Props> = ({
   onOpenPgn,
   onOpenSaved,
 }) => {
+  const { defaultAccount } = useAppStore();
   const [tab, setTab] = useState<Tab>('online');
   const [site, setSite] = useState<Site>(() =>
-    localStorage.getItem(SITE_KEY) === 'lichess' ? 'lichess' : 'chesscom'
+    defaultAccount?.site ?? (localStorage.getItem(SITE_KEY) === 'lichess' ? 'lichess' : 'chesscom')
   );
   const [username, setUsername] = useState(() =>
-    localStorage.getItem(site === 'lichess' ? LICHESS_KEY : USER_KEY) ?? ''
+    defaultAccount?.username ??
+    localStorage.getItem(site === 'lichess' ? LICHESS_KEY : USER_KEY) ??
+    ''
   );
   const [games, setGames] = useState<ImportedGame[]>(() => {
-    const key = `${site}:${(localStorage.getItem(site === 'lichess' ? LICHESS_KEY : USER_KEY) ?? '').toLowerCase()}`;
+    const initialUser =
+      defaultAccount?.username ??
+      localStorage.getItem((defaultAccount?.site ?? site) === 'lichess' ? LICHESS_KEY : USER_KEY) ??
+      '';
+    const key = `${defaultAccount?.site ?? site}:${initialUser.toLowerCase()}`;
     return gameCache.get(key) ?? [];
   });
   const [loading, setLoading] = useState(false);
@@ -65,17 +73,20 @@ export const ImportPanel: React.FC<Props> = ({
   const switchSite = (next: Site) => {
     setSite(next);
     localStorage.setItem(SITE_KEY, next);
-    const savedUser = localStorage.getItem(next === 'lichess' ? LICHESS_KEY : USER_KEY) ?? '';
+    const savedUser =
+      (defaultAccount?.site === next ? defaultAccount.username : '') ||
+      localStorage.getItem(next === 'lichess' ? LICHESS_KEY : USER_KEY) ||
+      '';
     setUsername(savedUser);
     setGames(gameCache.get(`${next}:${savedUser.toLowerCase()}`) ?? []);
     setError('');
   };
 
-  const load = async () => {
-    const name = username.trim();
-    const valid = site === 'lichess' ? validLichessUsername(name) : validUsername(name);
+  const loadFor = async (targetSite: Site, targetUser: string) => {
+    const name = targetUser.trim();
+    const valid = targetSite === 'lichess' ? validLichessUsername(name) : validUsername(name);
     if (!valid) {
-      setError(`Enter your ${site === 'lichess' ? 'Lichess' : 'Chess.com'} username (letters, numbers, - and _).`);
+      setError(`Enter a ${targetSite === 'lichess' ? 'Lichess' : 'Chess.com'} username (letters, numbers, - and _).`);
       return;
     }
     abortRef.current?.abort();
@@ -85,11 +96,10 @@ export const ImportPanel: React.FC<Props> = ({
     setError('');
     try {
       const list =
-        site === 'lichess'
+        targetSite === 'lichess'
           ? await fetchLichessGames(name, { signal: ac.signal })
           : await fetchRecentGames(name, { signal: ac.signal });
-      localStorage.setItem(site === 'lichess' ? LICHESS_KEY : USER_KEY, name);
-      gameCache.set(`${site}:${name.toLowerCase()}`, list);
+      gameCache.set(`${targetSite}:${name.toLowerCase()}`, list);
       setGames(list);
       if (list.length === 0) setError('No recent standard games found for that player.');
     } catch (e) {
@@ -99,6 +109,13 @@ export const ImportPanel: React.FC<Props> = ({
       setLoading(false);
     }
   };
+
+  const load = () => loadFor(site, username);
+
+  const isScoutingOther =
+    !!defaultAccount &&
+    (site !== defaultAccount.site ||
+      username.trim().toLowerCase() !== defaultAccount.username.toLowerCase());
 
   const patterns = aggregatePatterns(saved);
   const worstTags = (Object.entries(patterns.tags) as [MistakeTag, number][])
@@ -154,11 +171,8 @@ export const ImportPanel: React.FC<Props> = ({
           >
             <input
               value={username}
-              onChange={(e) => {
-                setUsername(e.target.value);
-                localStorage.setItem(site === 'lichess' ? LICHESS_KEY : USER_KEY, e.target.value);
-              }}
-              placeholder={site === 'lichess' ? 'Lichess username' : 'Chess.com username'}
+              onChange={(e) => setUsername(e.target.value)}
+              placeholder={site === 'lichess' ? 'Any Lichess username' : 'Any Chess.com username'}
               spellCheck={false}
               className="flex-1 min-w-0 rounded-lg bg-[#161512] border border-white/10 px-2.5 py-2 text-xs text-zinc-100 focus:outline-none focus:border-[#81b64c]"
             />
@@ -171,9 +185,25 @@ export const ImportPanel: React.FC<Props> = ({
               Load
             </button>
           </form>
+          {isScoutingOther && defaultAccount && (
+            <div className="flex items-center justify-between gap-2 rounded-lg bg-[#161512] border border-white/[0.06] px-2.5 py-1.5 text-[10px] text-zinc-400">
+              <span>Scouting another player</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setSite(defaultAccount.site);
+                  setUsername(defaultAccount.username);
+                  void loadFor(defaultAccount.site, defaultAccount.username);
+                }}
+                className="text-[#9ad163] hover:underline font-bold flex items-center gap-1 cursor-pointer"
+              >
+                <UserCheck className="w-3 h-3" /> @{defaultAccount.username}
+              </button>
+            </div>
+          )}
           <p className="text-[10px] text-zinc-500 leading-snug">
-            Uses {site === 'lichess' ? 'Lichess’s' : 'Chess.com’s'} free public game feed. Only your username is
-            sent; Stockfish runs locally on your computer.
+            Check your own games or scout any player on {site === 'lichess' ? 'Lichess' : 'Chess.com'} — searching
+            someone else won’t change your default account.
           </p>
           {error && <p className="text-[11px] text-rose-400">{error}</p>}
 

@@ -33,12 +33,13 @@ import { addNemesisMistake, db, recordDrillAttempt } from '../../db/database';
 import { formatDueRelative, scheduleNextReview } from '../../analysis/spacedRepetition';
 
 interface OpeningsViewProps {
+  active: boolean;
   onNemesisUpdated: () => void;
   /** Jump straight into a line (used by the Opening Explorer's "Train this" button). */
   initialLine?: { repId: string; lineId: string } | null;
 }
 
-export const OpeningsView: React.FC<OpeningsViewProps> = ({ onNemesisUpdated, initialLine }) => {
+export const OpeningsView: React.FC<OpeningsViewProps> = ({ active, onNemesisUpdated, initialLine }) => {
   const { boardTheme, showEvalBar } = useAppStore();
 
   const [customRepertoires, setCustomRepertoires] = useState<OpeningRepertoire[]>([]);
@@ -89,6 +90,54 @@ export const OpeningsView: React.FC<OpeningsViewProps> = ({ onNemesisUpdated, in
   const [pgnError, setPgnError] = useState('');
 
   const tokenRef = useRef(0);
+
+  const playLiveBotReply = useCallback(async (fenBefore: string, ply: number, token: number) => {
+    const botRes = await stockfishEngine.getBotMove({
+      fen: fenBefore,
+      elo: 1650,
+      style: 'standard',
+      movetimeMs: 400,
+    });
+    if (token !== tokenRef.current) return;
+    if (botRes.move) {
+      const bChess = new Chess(fenBefore);
+      const bMv = tryMoveUci(bChess, botRes.move);
+      if (bMv) {
+        playMoveSound(bMv, bChess.inCheck());
+        setFen(bChess.fen());
+        setMoves((prev) => [
+          ...prev,
+          {
+            ply,
+            san: bMv.san,
+            uci: botRes.move!,
+            fenBefore,
+            fenAfter: bChess.fen(),
+            color: bMv.color,
+          },
+        ]);
+        setViewPly(ply);
+      }
+    }
+    setBotThinking(false);
+  }, []);
+
+  useEffect(() => {
+    if (!active) {
+      tokenRef.current += 1;
+      stockfishEngine.stop();
+      setBotThinking(false);
+      return;
+    }
+    if (phase !== 'prove-vs-stockfish' || new Chess(fen).turn() === line.playerColor) return;
+    const token = tokenRef.current;
+    if (proveMovesLeft <= 0) {
+      void finishOpeningDrill(line, mistakesInAttempt > 0);
+      return;
+    }
+    setBotThinking(true);
+    void playLiveBotReply(fen, moves.length + 1, token);
+  }, [active]);
 
   const refreshDb = useCallback(async () => {
     const [reps, prog] = await Promise.all([
@@ -369,6 +418,8 @@ export const OpeningsView: React.FC<OpeningsViewProps> = ({ onNemesisUpdated, in
         { ply: nextPly, san: mv.san, uci, fenBefore, fenAfter, color: mv.color },
       ]);
       setViewPly(nextPly);
+      const remaining = proveMovesLeft - 1;
+      setProveMovesLeft(remaining);
 
       const myToken = tokenRef.current;
       setBotThinking(true);
@@ -405,43 +456,13 @@ export const OpeningsView: React.FC<OpeningsViewProps> = ({ onNemesisUpdated, in
         }
       }
 
-      const remaining = proveMovesLeft - 1;
-      setProveMovesLeft(remaining);
       if (remaining <= 0) {
         setBotThinking(false);
         await finishOpeningDrill(line, mistakesInAttempt > 0);
         return;
       }
 
-      // Stockfish responds
-      const botRes = await stockfishEngine.getBotMove({
-        fen: fenAfter,
-        elo: 1650,
-        style: 'standard',
-        movetimeMs: 400,
-      });
-      if (myToken !== tokenRef.current) return;
-      if (botRes.move) {
-        const bChess = new Chess(fenAfter);
-        const bMv = tryMoveUci(bChess, botRes.move);
-        if (bMv) {
-          playMoveSound(bMv, bChess.inCheck());
-          setFen(bChess.fen());
-          setMoves((prev) => [
-            ...prev,
-            {
-              ply: nextPly + 1,
-              san: bMv.san,
-              uci: botRes.move!,
-              fenBefore: fenAfter,
-              fenAfter: bChess.fen(),
-              color: bMv.color,
-            },
-          ]);
-          setViewPly(nextPly + 1);
-        }
-      }
-      setBotThinking(false);
+      await playLiveBotReply(fenAfter, nextPly + 1, myToken);
     }
   };
 

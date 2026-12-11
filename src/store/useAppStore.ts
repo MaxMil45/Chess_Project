@@ -2,6 +2,35 @@ import { create } from 'zustand';
 import type { ActiveTab, BoardTheme } from '../types/chess';
 import { soundFX } from '../utils/sound';
 
+export type AccountSite = 'chesscom' | 'lichess';
+
+export interface DefaultAccount {
+  site: AccountSite;
+  username: string;
+}
+
+const DEFAULT_ACCOUNT_KEY = 'kf-default-account';
+
+function loadDefaultAccount(): DefaultAccount | null {
+  try {
+    const raw = localStorage.getItem(DEFAULT_ACCOUNT_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<DefaultAccount>;
+      if ((parsed.site === 'chesscom' || parsed.site === 'lichess') && typeof parsed.username === 'string' && parsed.username.trim()) {
+        return { site: parsed.site, username: parsed.username.trim() };
+      }
+    }
+  } catch {
+    /* ignore malformed storage */
+  }
+  // Seamless migration from earlier single-user key
+  const legacyChessCom = (localStorage.getItem('kf-chesscom-user') ?? '').trim();
+  if (legacyChessCom) return { site: 'chesscom', username: legacyChessCom };
+  const legacyLichess = (localStorage.getItem('kf-lichess-user') ?? '').trim();
+  if (legacyLichess) return { site: 'lichess', username: legacyLichess };
+  return null;
+}
+
 interface AppState {
   activeTab: ActiveTab;
   boardTheme: BoardTheme;
@@ -11,6 +40,7 @@ interface AppState {
   showBoardVision: boolean;
   engineReady: boolean;
   nemesisDueCount: number;
+  defaultAccount: DefaultAccount | null;
 
   setActiveTab: (tab: ActiveTab) => void;
   setBoardTheme: (theme: BoardTheme) => void;
@@ -20,6 +50,7 @@ interface AppState {
   setShowBoardVision: (show: boolean) => void;
   setEngineReady: (ready: boolean) => void;
   setNemesisDueCount: (count: number) => void;
+  setDefaultAccount: (account: DefaultAccount | null) => void;
 }
 
 const savedTheme = (localStorage.getItem('kf-board-theme') as BoardTheme) || 'green';
@@ -35,6 +66,7 @@ export const useAppStore = create<AppState>((set) => ({
   showBoardVision: false,
   engineReady: false,
   nemesisDueCount: 0,
+  defaultAccount: loadDefaultAccount(),
 
   setActiveTab: (activeTab) => set({ activeTab }),
   setBoardTheme: (boardTheme) => {
@@ -51,4 +83,16 @@ export const useAppStore = create<AppState>((set) => ({
   setShowBoardVision: (showBoardVision) => set({ showBoardVision }),
   setEngineReady: (engineReady) => set({ engineReady }),
   setNemesisDueCount: (nemesisDueCount) => set({ nemesisDueCount }),
+  setDefaultAccount: (account) => {
+    const clean =
+      account && account.username.trim()
+        ? { site: account.site, username: account.username.trim() }
+        : null;
+    if (clean) {
+      localStorage.setItem(DEFAULT_ACCOUNT_KEY, JSON.stringify(clean));
+    } else {
+      localStorage.removeItem(DEFAULT_ACCOUNT_KEY);
+    }
+    set({ defaultAccount: clean });
+  },
 }));

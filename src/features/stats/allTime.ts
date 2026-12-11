@@ -36,6 +36,7 @@ export interface AllTime {
   busiestDay: { date: string; games: number } | null;
   bestMonth: { month: string; score: number; games: number } | null;
   openings: { name: string; tally: Tally }[];
+  openingsByColor: Record<Color, { name: string; tally: Tally }[]>;
   weekday: Tally[];
   hour: Tally[];
   /** Rated rating history per time class: [timestamp, rating]. */
@@ -57,6 +58,10 @@ export function computeAllTime(games: ArchiveGame[]): AllTime | null {
   const days = new Map<string, number>();
   const months = new Map<string, Tally>();
   const opens = new Map<string, Tally>();
+  const opensByColor: Record<Color, Map<string, Tally>> = {
+    w: new Map<string, Tally>(),
+    b: new Map<string, Tally>(),
+  };
   const weekday = Array.from({ length: 7 }, empty);
   const hour = Array.from({ length: 24 }, empty);
   const ratings: Record<string, [number, number][]> = {};
@@ -82,7 +87,11 @@ export function computeAllTime(games: ArchiveGame[]): AllTime | null {
     add((months.get(g.month) ?? (months.set(g.month, empty()), months.get(g.month)!)), g.result);
     add(weekday[(d.getDay() + 6) % 7], g.result);
     add(hour[d.getHours()], g.result);
-    if (g.opening) add((opens.get(g.opening) ?? (opens.set(g.opening, empty()), opens.get(g.opening)!)), g.result);
+    if (g.opening) {
+      add((opens.get(g.opening) ?? (opens.set(g.opening, empty()), opens.get(g.opening)!)), g.result);
+      const cm = opensByColor[g.color];
+      add((cm.get(g.opening) ?? (cm.set(g.opening, empty()), cm.get(g.opening)!)), g.result);
+    }
 
     if (g.rated && g.myElo) (ratings[g.timeClass] ??= []).push([g.endTime, g.myElo]);
 
@@ -131,6 +140,14 @@ export function computeAllTime(games: ArchiveGame[]): AllTime | null {
     openings: [...opens.entries()]
       .map(([name, t]) => ({ name, tally: t }))
       .sort((a, b) => b.tally.games - a.tally.games),
+    openingsByColor: {
+      w: [...opensByColor.w.entries()]
+        .map(([name, t]) => ({ name, tally: t }))
+        .sort((a, b) => b.tally.games - a.tally.games),
+      b: [...opensByColor.b.entries()]
+        .map(([name, t]) => ({ name, tally: t }))
+        .sort((a, b) => b.tally.games - a.tally.games),
+    },
     weekday,
     hour,
     ratings,

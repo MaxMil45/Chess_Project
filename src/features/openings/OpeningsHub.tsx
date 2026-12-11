@@ -119,6 +119,7 @@ export const OpeningsHub: React.FC<Props> = ({
           'play',
           <Suspense fallback={null}>
             <OpeningPlayView
+              active={section === 'play'}
               request={playRequest}
               onNemesisUpdated={onNemesisUpdated}
               onBrowse={() => go('courses')}
@@ -137,7 +138,7 @@ export const OpeningsHub: React.FC<Props> = ({
             />
           </Suspense>
         )}
-        {pane('drills', <OpeningsView onNemesisUpdated={onNemesisUpdated} initialLine={initialLine} />)}
+        {pane('drills', <OpeningsView active={section === 'drills'} onNemesisUpdated={onNemesisUpdated} initialLine={initialLine} />)}
       </div>
     </div>
   );

@@ -24,6 +24,10 @@ export class ErrorBoundary extends React.Component<Props, State> {
 
   render() {
     if (!this.state.error) return this.props.children;
+    const isChunkError =
+      /dynamically imported module|Importing a module script failed|error loading dynamically imported module/i.test(
+        this.state.error.message
+      );
     return (
       <div className="h-full w-full flex items-center justify-center p-8">
         <div className="max-w-md rounded-2xl bg-[#1f1e1a] border border-rose-500/30 p-6 text-center space-y-3">
@@ -31,16 +35,18 @@ export class ErrorBoundary extends React.Component<Props, State> {
             {this.props.label ?? 'This section'} hit a problem
           </h2>
           <p className="text-xs text-zinc-400">
-            Your saved progress is safe. You can retry this section, or switch tabs.
+            {isChunkError
+              ? 'KnightForge was updated. Reload to get the latest version. Your saved progress is safe.'
+              : 'Your saved progress is safe. You can retry this section, or switch tabs.'}
           </p>
           <pre className="text-[10px] text-rose-300/80 bg-black/30 rounded-lg p-2 text-left overflow-auto max-h-24 whitespace-pre-wrap">
             {this.state.error.message}
           </pre>
           <button
-            onClick={() => this.setState({ error: null })}
+            onClick={() => (isChunkError ? window.location.reload() : this.setState({ error: null }))}
             className="px-4 py-2 rounded-xl bg-[#81b64c] hover:bg-[#8fc455] text-zinc-950 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
           >
-            <RotateCcw className="w-4 h-4" /> Retry
+            <RotateCcw className="w-4 h-4" /> {isChunkError ? 'Reload app' : 'Retry'}
           </button>
         </div>
       </div>

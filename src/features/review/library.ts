@@ -1,5 +1,5 @@
 import type { AnalyzedMove, Color, ReviewedGame } from '../../types/chess';
-import { db } from '../../db/database';
+import { db, requestPersistenceOnce } from '../../db/database';
 import { analyzeGame, describeOpening, parseGame, type GameMeta } from './analyzeGame';
 import type { ImportedGame } from './chesscom';
 
@@ -64,6 +64,7 @@ export async function saveAnalysis(meta: GameMeta, depth: number, moves: Analyze
     moves,
   };
   await db.reviewedGames.put(row);
+  requestPersistenceOnce();
 }
 
 /** Analyses a game and saves it. Resolves false if it was cancelled or couldn't be read. */

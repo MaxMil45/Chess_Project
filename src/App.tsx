@@ -5,13 +5,16 @@ import { useAppStore } from './store/useAppStore';
 import { stockfishEngine } from './engine/stockfishController';
 import { db } from './db/database';
 import { DashboardView } from './features/dashboard/DashboardView';
+import type { ImportedGame } from './features/review/chesscom';
 import type { MistakeTag } from './types/chess';
+
+const ENGINE_TABS = new Set(['situations', 'pawn-races', 'openings', 'review', 'nemesis']);
 
 const SituationsView = lazy(() =>
   import('./features/situations/SituationsView').then((m) => ({ default: m.SituationsView }))
 );
-const TacticsView = lazy(() =>
-  import('./features/tactics/TacticsView').then((m) => ({ default: m.TacticsView }))
+const TacticsHub = lazy(() =>
+  import('./features/tactics/TacticsHub').then((m) => ({ default: m.TacticsHub }))
 );
 const PawnRacesView = lazy(() =>
   import('./features/pawn-races/PawnRacesView').then((m) => ({ default: m.PawnRacesView }))
@@ -42,13 +45,14 @@ const ViewFallback: React.FC = () => (
 );
 
 export const App: React.FC = () => {
-  const { activeTab, setActiveTab, setEngineReady, setNemesisDueCount } = useAppStore();
+  const { activeTab, setActiveTab, engineReady, setEngineReady, setNemesisDueCount } = useAppStore();
   const [jumpSituationId, setJumpSituationId] = useState<string | null>(null);
   const [jumpPawnRaceId, setJumpPawnRaceId] = useState<string | null>(null);
   const [jumpOpening, setJumpOpening] = useState<{ repId: string; lineId: string } | null>(null);
   const [jumpCourse, setJumpCourse] = useState<{ name: string; nonce: number } | null>(null);
   const [jumpNemesis, setJumpNemesis] = useState<{ tag: MistakeTag | null; nonce: number } | null>(null);
   const [jumpReviewPane, setJumpReviewPane] = useState<{ pane: 'game' | 'progress'; nonce: number } | null>(null);
+  const [jumpReviewGame, setJumpReviewGame] = useState<{ game: ImportedGame; nonce: number } | null>(null);
 
   const refreshNemesisCount = useCallback(async () => {
     const now = Date.now();
@@ -57,34 +61,18 @@ export const App: React.FC = () => {
   }, [setNemesisDueCount]);
 
   useEffect(() => {
+    refreshNemesisCount();
+  }, [refreshNemesisCount]);
+
+  useEffect(() => {
+    if (engineReady || !ENGINE_TABS.has(activeTab)) return;
     stockfishEngine
       .init()
       .then(() => setEngineReady(true))
       .catch((err) => {
         console.error('Failed to boot local Stockfish 19 WASM:', err);
       });
-    refreshNemesisCount();
-
-    const prefetch = () => {
-      void import('./features/situations/SituationsView');
-      void import('./features/tactics/TacticsView');
-      void import('./features/pawn-races/PawnRacesView');
-      void import('./features/openings/OpeningsHub');
-      void import('./features/vision/VisionGymView');
-      void import('./features/review/GameReviewView');
-      void import('./features/stats/StatsView');
-      void import('./features/nemesis/NemesisView');
-      void import('./features/settings/SettingsView');
-    };
-    const hasIdle = typeof window.requestIdleCallback === 'function';
-    const idleId = hasIdle
-      ? window.requestIdleCallback(prefetch, { timeout: 3000 })
-      : window.setTimeout(prefetch, 1500);
-    return () => {
-      if (hasIdle) window.cancelIdleCallback(idleId);
-      else window.clearTimeout(idleId);
-    };
-  }, [setEngineReady, refreshNemesisCount]);
+  }, [activeTab, engineReady, setEngineReady]);
 
   const handleJumpToSituation = (drillId: string) => {
     setJumpSituationId(drillId);
@@ -111,10 +99,15 @@ export const App: React.FC = () => {
     setActiveTab('review');
   };
 
+  const handleReviewGame = (game: ImportedGame) => {
+    setJumpReviewGame({ game, nonce: Date.now() });
+    setActiveTab('review');
+  };
+
   return (
-    <div className="h-screen w-screen overflow-hidden flex bg-[#161512] text-[#e8e6e1]">
+    <div className="h-dvh w-screen overflow-hidden flex flex-col-reverse md:flex-row bg-[#161512] text-[#e8e6e1]">
       <SidebarNav />
-      <main className="flex-1 min-w-0 h-full overflow-hidden">
+      <main className="flex-1 min-w-0 min-h-0 h-full overflow-hidden">
         <ErrorBoundary key={activeTab} label={activeTab}>
           <Suspense fallback={<ViewFallback />}>
             {activeTab === 'dashboard' && (
@@ -124,9 +117,15 @@ export const App: React.FC = () => {
                 onJumpToProgress={handleJumpToProgress}
                 onJumpToNemesis={handleJumpToNemesis}
                 onJumpToCourse={handleJumpToCourse}
+                onReviewGame={handleReviewGame}
               />
             )}
-            {activeTab === 'tactics' && <TacticsView onNemesisUpdated={refreshNemesisCount} />}
+            {activeTab === 'tactics' && (
+              <TacticsHub
+                onNemesisUpdated={refreshNemesisCount}
+                onEngineReady={() => setEngineReady(true)}
+              />
+            )}
             {activeTab === 'situations' && (
               <SituationsView
                 initialDrillId={jumpSituationId}
@@ -153,11 +152,12 @@ export const App: React.FC = () => {
                 onNemesisUpdated={refreshNemesisCount}
                 onJumpToSituation={handleJumpToSituation}
                 initialPane={jumpReviewPane}
+                initialGame={jumpReviewGame}
                 onJumpToNemesis={handleJumpToNemesis}
                 onJumpToCourse={handleJumpToCourse}
               />
             )}
-            {activeTab === 'stats' && <StatsView />}
+            {activeTab === 'stats' && <StatsView onJumpToCourse={handleJumpToCourse} />}
             {activeTab === 'nemesis' && (
               <NemesisView
                 onNemesisUpdated={refreshNemesisCount}
