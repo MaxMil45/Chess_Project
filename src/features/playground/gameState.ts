@@ -80,10 +80,11 @@ export function playMove(
   };
 }
 
-/** Removes the last move on the board (and anything after it). */
-export function takeBack(state: BoardState): BoardState {
+/** Removes the last `count` moves on the board (and anything after the cursor). */
+export function takeBack(state: BoardState, count = 1): BoardState {
   if (state.cursor === 0) return state;
-  return { ...state, moves: state.moves.slice(0, state.cursor - 1), cursor: state.cursor - 1 };
+  const nextCursor = Math.max(0, state.cursor - Math.max(1, count));
+  return { ...state, moves: state.moves.slice(0, nextCursor), cursor: nextCursor };
 }
 
 export function toPgn(state: BoardState, plies: Ply[]): string {

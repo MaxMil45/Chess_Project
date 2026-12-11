@@ -7,6 +7,7 @@ import type { NameEntry, OpeningTree } from '../../data/openingTree';
 import { tryMoveUci } from '../../utils/chessHelpers';
 import { Chess } from 'chess.js';
 import { lineQuality, pct, solidScore } from './openingStats';
+import { findPlaybookByName } from './playbooks';
 
 /** A request to start a full game from an opening position. */
 export interface PlayLaunch {
@@ -35,30 +36,52 @@ export interface Course {
   defaultColor: Color;
 }
 
-/** Openings people usually start with, in the order we show them. */
-export const START_HERE = [
+/** Curated starter repertoire tracks grouped clearly by who plays the opening. */
+export const WHITE_STARTERS = [
   'Italian Game',
+  'Vienna Game',
+  'London System',
+  "Queen's Gambit",
+  'Scotch Game',
   'Ruy Lopez',
   'Four Knights Game',
-  'Scotch Game',
-  'Vienna Game',
+  'English Opening',
+];
+
+export const BLACK_STARTERS = [
+  'Englund Gambit',
+  'Caro-Kann Defense',
   'Sicilian Defense',
   'French Defense',
-  'Caro-Kann Defense',
   'Scandinavian Defense',
-  'Petrov\'s Defense',
   "Queen's Gambit Declined",
   'Slav Defense',
   "King's Indian Defense",
-  'London System',
-  'English Opening',
-  'Réti Opening',
 ];
 
-function defaultColorFor(name: string): Color {
-  if (/Gambit (Accepted|Declined)/.test(name)) return 'w';
-  if (/Defen[cs]e/.test(name)) return 'b';
+/** Openings people usually start with, in the order we show them. */
+export const START_HERE = [...WHITE_STARTERS, ...BLACK_STARTERS];
+
+function defaultColorFor(name: string, definingPlies?: number): Color {
+  const pb = findPlaybookByName(name);
+  if (pb) return pb.color;
+  if (name === "Queen's Gambit Declined") return 'b';
+  if (/Countergambit/i.test(name)) return 'b';
+  if (/Defen[cs]e/i.test(name)) return 'b';
+  if (/Gambit/i.test(name) && definingPlies !== undefined) {
+    return definingPlies % 2 === 0 ? 'b' : 'w';
+  }
   return 'w';
+}
+
+/** Normalizes split ECO family labels so duplicate courses merge cleanly under one parent opening. */
+function canonicalFamily(rawFamily: string): string {
+  // Strip ECO ", with ..." qualifier suffixes (e.g. "London System, with Bd3" -> "London System").
+  const base = rawFamily.replace(/,\s*with\s+.+$/i, '').trim();
+  // Keep Queen's Gambit Declined as its own classic Black defense course, but merge other Accepted/Declined splits.
+  if (base === "Queen's Gambit Declined") return base;
+  const merged = base.replace(/\s+(Accepted|Declined)$/i, '').trim();
+  return merged || base;
 }
 
 const byPlies = (a: NameEntry, b: NameEntry) => a.l - b.l;
@@ -66,7 +89,9 @@ const byPlies = (a: NameEntry, b: NameEntry) => a.l - b.l;
 export function buildCourses(tree: OpeningTree): Course[] {
   const families = new Map<string, NameEntry[]>();
   for (const e of tree.names) {
-    const f = e.n.split(':')[0].trim();
+    const rawFamily = e.n.split(':')[0].trim();
+    if (rawFamily === 'Formation') continue;
+    const f = canonicalFamily(rawFamily);
     const list = families.get(f);
     if (list) list.push(e);
     else families.set(f, [e]);
@@ -81,8 +106,13 @@ export function buildCourses(tree: OpeningTree): Course[] {
     const groups = new Map<string, NameEntry[]>();
     for (const e of sorted) {
       const idx = e.n.indexOf(':');
-      if (idx < 0) continue;
-      const key = e.n.slice(idx + 1).split(',')[0].trim();
+      let key = '';
+      if (idx >= 0) {
+        key = e.n.slice(idx + 1).split(',')[0].trim();
+      } else if (e.n !== name) {
+        // Merged sibling like "Englund Gambit Declined" or "London System, with Bd3" becomes a chapter!
+        key = e.n.replace(name, '').replace(/^[\s,:]+/, '').trim();
+      }
       if (!key) continue;
       const list = groups.get(key);
       if (list) list.push(e);
@@ -111,7 +141,7 @@ export function buildCourses(tree: OpeningTree): Course[] {
       entry: main,
       chapters,
       lineCount: entries.length,
-      defaultColor: defaultColorFor(name),
+      defaultColor: defaultColorFor(name, main.l),
     });
   }
   return courses;

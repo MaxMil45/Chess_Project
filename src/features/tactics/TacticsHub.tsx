@@ -1,6 +1,7 @@
 import React, { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { Crosshair, Flame, Puzzle, Radar, Zap } from 'lucide-react';
 import type { PuzzleAttempt } from '../../types/chess';
+import { useAppStore } from '../../store/useAppStore';
 import { loadPuzzleBank, type PuzzleBank } from '../../data/puzzleBank';
 import { stockfishEngine } from '../../engine/stockfishController';
 import { PuzzleTrainer } from './PuzzleTrainer';
@@ -12,6 +13,10 @@ const TacticsView = lazy(() => import('./TacticsView').then((m) => ({ default: m
 
 type Section = 'puzzles' | 'rush' | 'radar' | 'motifs';
 
+const TACTICS_SECTIONS = new Set<Section>(['puzzles', 'rush', 'radar', 'motifs']);
+const isTacticsSection = (s: string | null): s is Section =>
+  s !== null && TACTICS_SECTIONS.has(s as Section);
+
 interface Props {
   onNemesisUpdated: () => void;
   onEngineReady: () => void;
@@ -19,8 +24,10 @@ interface Props {
 
 /** Tactics hub: rated puzzles, Puzzle Rush, the theme radar, and the hand-made motif lessons. */
 export const TacticsHub: React.FC<Props> = ({ onNemesisUpdated, onEngineReady }) => {
-  const [section, setSection] = useState<Section>('puzzles');
-  const [visited, setVisited] = useState<Set<Section>>(new Set(['puzzles']));
+  const { activeSection, setActiveSection } = useAppStore();
+  const initialSection: Section = isTacticsSection(activeSection) ? activeSection : 'puzzles';
+  const [section, setSection] = useState<Section>(initialSection);
+  const [visited, setVisited] = useState<Set<Section>>(new Set([initialSection]));
   const [bank, setBank] = useState<PuzzleBank | null>(null);
   const [loadError, setLoadError] = useState('');
   const [attempts, setAttempts] = useState<PuzzleAttempt[]>([]);
@@ -47,15 +54,27 @@ export const TacticsHub: React.FC<Props> = ({ onNemesisUpdated, onEngineReady })
     };
   }, []);
 
-  const go = useCallback((s: Section) => {
-    setSection(s);
-    setVisited((v) => (v.has(s) ? v : new Set(v).add(s)));
-    if (s === 'motifs') {
-      void stockfishEngine.init().then(onEngineReady).catch((error) => {
-        console.error('Failed to boot local Stockfish 19 WASM:', error);
-      });
+  const go = useCallback(
+    (s: Section, recordHistory = true) => {
+      setSection(s);
+      setVisited((v) => (v.has(s) ? v : new Set(v).add(s)));
+      if (recordHistory) setActiveSection(s === 'puzzles' ? null : s);
+      if (s === 'motifs') {
+        void stockfishEngine.init().then(onEngineReady).catch((error) => {
+          console.error('Failed to boot local Stockfish 19 WASM:', error);
+        });
+      }
+    },
+    [onEngineReady, setActiveSection]
+  );
+
+  // Sync when Browser Back/Forward changes the sub-section hash.
+  useEffect(() => {
+    const next: Section = isTacticsSection(activeSection) ? activeSection : 'puzzles';
+    if (next !== section) {
+      go(next, false);
     }
-  }, [onEngineReady]);
+  }, [activeSection, section, go]);
 
   const addAttempt = useCallback((row: PuzzleAttempt) => setAttempts((a) => [...a, row]), []);
 

@@ -1,5 +1,6 @@
-import React, { Suspense, lazy, useEffect, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { ArrowLeft, BookOpen, GraduationCap, Lightbulb, Swords } from 'lucide-react';
+import { useAppStore } from '../../store/useAppStore';
 import { OpeningsView } from './OpeningsView';
 import { LearnView, type LearnRequest } from './LearnView';
 import { CoursesView } from './CoursesView';
@@ -14,6 +15,10 @@ const OpeningExplorerView = lazy(() =>
 );
 
 type Section = 'learn' | 'courses' | 'play' | 'study' | 'drills';
+
+const OPENINGS_SECTIONS = new Set<Section>(['learn', 'courses', 'play', 'study', 'drills']);
+const isOpeningsSection = (s: string | null): s is Section =>
+  s !== null && OPENINGS_SECTIONS.has(s as Section);
 
 interface Props {
   onNemesisUpdated: () => void;
@@ -32,22 +37,37 @@ export const OpeningsHub: React.FC<Props> = ({
   initialCourse,
   onTrainLine,
 }) => {
-  const [section, setSection] = useState<Section>('learn');
-  const [opened, setOpened] = useState<Set<Section>>(new Set<Section>(['learn']));
+  const { activeSection, setActiveSection } = useAppStore();
+  const initialSection: Section = isOpeningsSection(activeSection) ? activeSection : 'learn';
+  const [section, setSection] = useState<Section>(initialSection);
+  const [opened, setOpened] = useState<Set<Section>>(new Set<Section>([initialSection]));
   const [playRequest, setPlayRequest] = useState<PlayRequest | null>(null);
   const [learnRequest, setLearnRequest] = useState<LearnRequest | null>(null);
   const [studyRequest, setStudyRequest] = useState<StudyRequest | null>(null);
 
-  const go = (s: Section) => {
-    setSection(s);
-    setOpened((prev) => (prev.has(s) ? prev : new Set(prev).add(s)));
-  };
+  const go = useCallback(
+    (s: Section, recordHistory = true) => {
+      setSection(s);
+      setOpened((prev) => (prev.has(s) ? prev : new Set(prev).add(s)));
+      if (recordHistory) setActiveSection(s === 'learn' ? null : s);
+    },
+    [setActiveSection]
+  );
+
+  // Sync when Browser Back/Forward changes the sub-section hash.
+  useEffect(() => {
+    const next: Section = isOpeningsSection(activeSection) ? activeSection : 'learn';
+    if (next !== section) {
+      setSection(next);
+      setOpened((prev) => (prev.has(next) ? prev : new Set(prev).add(next)));
+    }
+  }, [activeSection, section]);
 
   useEffect(() => {
     if (initialCourse) {
       go('courses');
     }
-  }, [initialCourse]);
+  }, [initialCourse, go]);
 
   const tab = (id: Section, label: string, Icon: React.FC<{ className?: string }>) => (
     <button

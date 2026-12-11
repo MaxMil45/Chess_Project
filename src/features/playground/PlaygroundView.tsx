@@ -107,9 +107,10 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({ initialRoom = nu
   const turn: Color = fen.split(' ')[1] === 'b' ? 'b' : 'w';
   const atEnd = board.cursor >= plies.length;
   const status = useMemo(() => gameStatus(board, plies), [board, plies]);
-  /** The board before a move overwrote later moves, so it can be undone. */
-  const [replaced, setReplaced] = useState<{ board: BoardState; count: number } | null>(null);
+  /** Previous board snapshot so overwritten or taken-back moves can be undone. */
+  const [undoState, setUndoState] = useState<{ board: BoardState; label: string } | null>(null);
   const [orientation, setOrientation] = useState<'white' | 'black'>('white');
+  const activeMoveRef = useRef<HTMLButtonElement | null>(null);
 
   // ── engine ──
   const [showLines, setShowLines] = useState(false);
@@ -146,9 +147,9 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({ initialRoom = nu
   syncRef.current = { ...syncRef.current, ...board };
 
   /** Every local change goes through here so rooms stay in sync. */
-  const commit = useCallback((next: BoardState, undo: { board: BoardState; count: number } | null = null) => {
+  const commit = useCallback((next: BoardState, undo: { board: BoardState; label: string } | null = null) => {
     setBoard(next);
-    setReplaced(undo);
+    setUndoState(undo);
     const synced: SyncedState = { ...next, rev: syncRef.current.rev + 1, by: CLIENT_ID };
     syncRef.current = synced;
     connRef.current?.send(synced);
@@ -162,7 +163,12 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({ initialRoom = nu
       playMoveSound(res.move, res.move.san.includes('+') || res.move.san.includes('#'));
       const dropped = base.moves.length - base.cursor;
       const branched = dropped > 0 && res.state.moves.length === base.cursor + 1;
-      commit(res.state, branched ? { board: base, count: dropped } : null);
+      commit(
+        res.state,
+        branched
+          ? { board: base, label: `Replaced ${dropped} later move${dropped === 1 ? '' : 's'}.` }
+          : null
+      );
       return true;
     },
     [commit]
@@ -198,21 +204,48 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({ initialRoom = nu
     [board, plies.length, commit]
   );
 
-  // Keyboard: ← → to step, Home/End to jump.
+  // When playing vs Stockfish at the end of the line on your turn, take back both Stockfish's
+  // reply and your move so the engine doesn't immediately move again.
+  const handleTakeBack = useCallback(() => {
+    if (board.cursor === 0 || thinking) return;
+    const count = vsEngine && !inRoom && atEnd && turn !== engineColor && board.cursor >= 2 ? 2 : 1;
+    const next = takeBack(board, count);
+    const removed = board.moves.length - next.moves.length;
+    commit(next, {
+      board,
+      label: `Took back ${removed} move${removed === 1 ? '' : 's'}.`,
+    });
+  }, [board, thinking, vsEngine, inRoom, atEnd, turn, engineColor, commit]);
+
+  // Keep the active move visible in the scrollable move list.
+  useEffect(() => {
+    activeMoveRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [board.cursor]);
+
+  // Keyboard: ←/Backspace and → to step, Home/End to jump, Ctrl/Cmd+Z to take back or undo.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
       if (t?.closest('input, textarea, select, [contenteditable="true"]')) return;
-      if (e.key === 'ArrowLeft') goTo(board.cursor - 1);
-      else if (e.key === 'ArrowRight') goTo(board.cursor + 1);
-      else if (e.key === 'Home') goTo(0);
-      else if (e.key === 'End') goTo(plies.length);
-      else return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
+        if (undoState) commit(undoState.board);
+        else handleTakeBack();
+      } else if (e.key === 'ArrowLeft' || e.key === 'Backspace') {
+        goTo(board.cursor - 1);
+      } else if (e.key === 'ArrowRight') {
+        goTo(board.cursor + 1);
+      } else if (e.key === 'Home') {
+        goTo(0);
+      } else if (e.key === 'End') {
+        goTo(plies.length);
+      } else {
+        return;
+      }
       e.preventDefault();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [board.cursor, plies.length, goTo]);
+  }, [board.cursor, plies.length, goTo, undoState, commit, handleTakeBack]);
 
   // Opening names come from the bundled opening tree.
   useEffect(() => {
@@ -340,7 +373,7 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({ initialRoom = nu
     const url = new URL(window.location.href);
     if (code) url.searchParams.set('room', code);
     else url.searchParams.delete('room');
-    window.history.replaceState(null, '', url.toString());
+    window.history.replaceState(window.history.state, '', url.toString());
   };
 
   const leaveRoom = useCallback(async () => {
@@ -365,7 +398,7 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({ initialRoom = nu
       } else {
         const saved = sanitizeBoard(loadRoomBoard(code)) ?? emptyState();
         setBoard(saved);
-        setReplaced(null);
+        setUndoState(null);
         syncRef.current = { ...saved, rev: 0, by: CLIENT_ID };
       }
       setRoomCode(code);
@@ -391,7 +424,7 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({ initialRoom = nu
                 cursor: incoming.cursor,
               };
               setBoard(next);
-              setReplaced(null);
+              setUndoState(null);
               // A single new move from the other player: play its sound.
               if (
                 incoming.cursor === prev.cursor + 1 &&
@@ -505,16 +538,16 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({ initialRoom = nu
             <button className={btn} onClick={() => goTo(0)} disabled={board.cursor === 0} title="Start (Home)" aria-label="Go to start">
               <ChevronsLeft className="w-4 h-4" />
             </button>
-            <button className={btn} onClick={() => goTo(board.cursor - 1)} disabled={board.cursor === 0} title="Back (←)" aria-label="Back one move">
-              <ChevronLeft className="w-4 h-4" />
+            <button className={btn} onClick={() => goTo(board.cursor - 1)} disabled={board.cursor === 0} title="Back one move (← or Backspace)" aria-label="Back one move">
+              <ChevronLeft className="w-4 h-4" /> Back
             </button>
-            <button className={btn} onClick={() => goTo(board.cursor + 1)} disabled={atEnd} title="Forward (→)" aria-label="Forward one move">
+            <button className={btn} onClick={() => goTo(board.cursor + 1)} disabled={atEnd} title="Forward one move (→)" aria-label="Forward one move">
               <ChevronRight className="w-4 h-4" />
             </button>
             <button className={btn} onClick={() => goTo(plies.length)} disabled={atEnd} title="End (End)" aria-label="Go to end">
               <ChevronsRight className="w-4 h-4" />
             </button>
-            <button className={btn} onClick={() => commit(takeBack(board))} disabled={board.cursor === 0 || thinking}>
+            <button className={btn} onClick={handleTakeBack} disabled={board.cursor === 0 || thinking} title="Remove last move (Ctrl+Z)">
               <Undo2 className="w-4 h-4" /> Take back
             </button>
             <button className={btn} onClick={() => void showBestMove()} disabled={!!status || thinking}>
@@ -527,12 +560,10 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({ initialRoom = nu
               <RotateCcw className="w-4 h-4" /> New
             </button>
           </div>
-          {replaced && (
+          {undoState && (
             <div className="flex items-center justify-between gap-2 rounded-xl px-3 py-1.5 bg-[#23221e] border border-white/[0.06] text-xs text-zinc-300">
-              <span>
-                Replaced {replaced.count} later move{replaced.count === 1 ? '' : 's'}.
-              </span>
-              <button className={btn} onClick={() => commit(replaced.board)}>
+              <span>{undoState.label}</span>
+              <button className={btn} onClick={() => commit(undoState.board)}>
                 <Undo2 className="w-3.5 h-3.5" /> Undo
               </button>
             </div>
@@ -646,9 +677,21 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({ initialRoom = nu
 
           {/* Moves */}
           <div className={card}>
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-sm font-bold text-white">Moves</h2>
-              <div className="flex gap-1.5">
+              <div className="flex flex-wrap items-center gap-1">
+                <button className={btn} onClick={() => goTo(0)} disabled={board.cursor === 0} title="Start (Home)" aria-label="Go to start">
+                  <ChevronsLeft className="w-3.5 h-3.5" />
+                </button>
+                <button className={btn} onClick={() => goTo(board.cursor - 1)} disabled={board.cursor === 0} title="Back one move (←)" aria-label="Back one move">
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                </button>
+                <button className={btn} onClick={() => goTo(board.cursor + 1)} disabled={atEnd} title="Forward one move (→)" aria-label="Forward one move">
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+                <button className={btn} onClick={() => goTo(plies.length)} disabled={atEnd} title="End (End)" aria-label="Go to end">
+                  <ChevronsRight className="w-3.5 h-3.5" />
+                </button>
                 <button className={btn} onClick={() => void copy('pgn', toPgn(board, plies))} disabled={plies.length === 0}>
                   <Copy className="w-3.5 h-3.5" /> {copied === 'pgn' ? 'Copied' : 'PGN'}
                 </button>
@@ -666,6 +709,7 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({ initialRoom = nu
                     p ? (
                       <button
                         key={j}
+                        ref={p.ply === board.cursor ? activeMoveRef : null}
                         onClick={() => goTo(p.ply)}
                         className={`text-left px-1.5 py-0.5 rounded cursor-pointer ${
                           p.ply === board.cursor ? 'bg-[#81b64c]/25 text-white' : 'text-zinc-300 hover:bg-white/5'

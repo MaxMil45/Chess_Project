@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import type { ActiveTab, BoardTheme } from '../types/chess';
 import { soundFX } from '../utils/sound';
+import { parseLocation, pushRoute } from '../utils/navigation';
 
 export type AccountSite = 'chesscom' | 'lichess';
 
@@ -33,6 +34,7 @@ function loadDefaultAccount(): DefaultAccount | null {
 
 interface AppState {
   activeTab: ActiveTab;
+  activeSection: string | null;
   boardTheme: BoardTheme;
   soundEnabled: boolean;
   showEvalBar: boolean;
@@ -42,7 +44,9 @@ interface AppState {
   nemesisDueCount: number;
   defaultAccount: DefaultAccount | null;
 
-  setActiveTab: (tab: ActiveTab) => void;
+  setActiveTab: (tab: ActiveTab, section?: string | null) => void;
+  setActiveSection: (section: string | null) => void;
+  syncFromHistory: (tab: ActiveTab, section: string | null) => void;
   setBoardTheme: (theme: BoardTheme) => void;
   setSoundEnabled: (enabled: boolean) => void;
   setShowEvalBar: (show: boolean) => void;
@@ -57,8 +61,11 @@ const savedTheme = (localStorage.getItem('kf-board-theme') as BoardTheme) || 'gr
 const savedSound = localStorage.getItem('kf-sound') !== 'false';
 soundFX.enabled = savedSound;
 
-export const useAppStore = create<AppState>((set) => ({
-  activeTab: 'dashboard',
+const initialRoute = typeof window !== 'undefined' ? parseLocation() : { tab: 'dashboard' as ActiveTab, section: null };
+
+export const useAppStore = create<AppState>((set, get) => ({
+  activeTab: initialRoute.tab,
+  activeSection: initialRoute.section,
   boardTheme: savedTheme,
   soundEnabled: savedSound,
   showEvalBar: true,
@@ -68,7 +75,21 @@ export const useAppStore = create<AppState>((set) => ({
   nemesisDueCount: 0,
   defaultAccount: loadDefaultAccount(),
 
-  setActiveTab: (activeTab) => set({ activeTab }),
+  setActiveTab: (activeTab, section = null) => {
+    const nextSection = section ?? null;
+    const cur = get();
+    if (cur.activeTab === activeTab && cur.activeSection === nextSection) return;
+    pushRoute(activeTab, nextSection);
+    set({ activeTab, activeSection: nextSection });
+  },
+  setActiveSection: (section) => {
+    const cur = get();
+    const nextSection = section ?? null;
+    if (cur.activeSection === nextSection) return;
+    pushRoute(cur.activeTab, nextSection);
+    set({ activeSection: nextSection });
+  },
+  syncFromHistory: (activeTab, activeSection) => set({ activeTab, activeSection }),
   setBoardTheme: (boardTheme) => {
     localStorage.setItem('kf-board-theme', boardTheme);
     set({ boardTheme });

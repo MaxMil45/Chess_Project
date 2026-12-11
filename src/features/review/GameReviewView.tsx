@@ -73,6 +73,8 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
     showPawnGeometry,
     setShowPawnGeometry,
     setActiveTab,
+    activeSection,
+    setActiveSection,
   } = useAppStore();
 
   const saved = useReviewedGames();
@@ -88,7 +90,13 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
   const [errorMsg, setErrorMsg] = useState('');
   const [notice, setNotice] = useState('');
   const [rightTab, setRightTab] = useState<'report' | 'moves'>('moves');
-  const [pane, setPane] = useState<'game' | 'progress'>('game');
+  const [pane, setPaneState] = useState<'game' | 'progress'>(
+    activeSection === 'progress' ? 'progress' : 'game'
+  );
+  const setPane = (next: 'game' | 'progress') => {
+    setPaneState(next);
+    setActiveSection(next === 'progress' ? 'progress' : null);
+  };
   const [batchBusy, setBatchBusy] = useState(false);
   const [opening, setOpening] = useState<{ name: string | null; leftBookPly: number | null } | null>(null);
   const [showingBest, setShowingBest] = useState(false);
@@ -115,8 +123,14 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
   const sandboxTokenRef = useRef(0);
 
   useEffect(() => {
-    if (initialPane) setPane(initialPane.pane);
+    if (initialPane) setPaneState(initialPane.pane);
   }, [initialPane]);
+
+  // Sync when Browser Back/Forward changes the sub-section hash.
+  useEffect(() => {
+    const next = activeSection === 'progress' ? 'progress' : 'game';
+    if (next !== pane) setPaneState(next);
+  }, [activeSection, pane]);
 
   const stopPlayback = () => {
     if (playbackTimerRef.current) {

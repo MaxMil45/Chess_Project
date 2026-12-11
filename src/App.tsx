@@ -7,6 +7,7 @@ import { db } from './db/database';
 import { DashboardView } from './features/dashboard/DashboardView';
 import type { ImportedGame } from './features/review/chesscom';
 import type { MistakeTag } from './types/chess';
+import { isValidTab, parseLocation, replaceRoute, type AppRoute } from './utils/navigation';
 
 const ENGINE_TABS = new Set(['situations', 'pawn-races', 'openings', 'review', 'nemesis', 'playground']);
 
@@ -51,7 +52,8 @@ const ViewFallback: React.FC = () => (
 );
 
 export const App: React.FC = () => {
-  const { activeTab, setActiveTab, engineReady, setEngineReady, setNemesisDueCount } = useAppStore();
+  const { activeTab, activeSection, setActiveTab, syncFromHistory, engineReady, setEngineReady, setNemesisDueCount } =
+    useAppStore();
   const [jumpSituationId, setJumpSituationId] = useState<string | null>(null);
   const [jumpPawnRaceId, setJumpPawnRaceId] = useState<string | null>(null);
   const [jumpOpening, setJumpOpening] = useState<{ repId: string; lineId: string } | null>(null);
@@ -70,10 +72,23 @@ export const App: React.FC = () => {
     refreshNemesisCount();
   }, [refreshNemesisCount]);
 
-  // An invite link opens straight into the Playground room.
+  // Anchor the initial route in browser history and restore sections on Back/Forward.
   useEffect(() => {
-    if (INITIAL_ROOM) setActiveTab('playground');
-  }, [setActiveTab]);
+    replaceRoute(activeTab, activeSection);
+    const onPopState = (e: PopStateEvent) => {
+      const state = e.state as Partial<AppRoute> | null;
+      if (state && isValidTab(state.tab)) {
+        syncFromHistory(state.tab, typeof state.section === 'string' ? state.section : null);
+      } else {
+        const parsed = parseLocation();
+        syncFromHistory(parsed.tab, parsed.section);
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+    // Intentionally run once on mount to anchor the landing history entry.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [syncFromHistory]);
 
   useEffect(() => {
     if (engineReady || !ENGINE_TABS.has(activeTab)) return;
@@ -102,12 +117,12 @@ export const App: React.FC = () => {
 
   const handleJumpToCourse = (courseName: string) => {
     setJumpCourse({ name: courseName, nonce: Date.now() });
-    setActiveTab('openings');
+    setActiveTab('openings', 'courses');
   };
 
   const handleJumpToProgress = () => {
     setJumpReviewPane({ pane: 'progress', nonce: Date.now() });
-    setActiveTab('review');
+    setActiveTab('review', 'progress');
   };
 
   const handleReviewGame = (game: ImportedGame) => {

@@ -9,6 +9,7 @@ import type { ChildInfo, NameEntry, OpeningTree } from '../../data/openingTree';
 import { tryMoveUci, uciToSan } from '../../utils/chessHelpers';
 import { SOUND_TOLERANCE_CP } from './openingStats';
 import { detectImmediateThreats, detectMoveMotif } from '../../analysis/tacticalMotifs';
+import { findPlaybook, OPENING_PLAYBOOKS, type PlaybookVariation } from './playbooks';
 
 export interface OpeningGuide {
   plan: string;
@@ -81,6 +82,26 @@ export const OPENING_GUIDES: Record<string, OpeningGuide> = {
     plan: 'Pin White’s c3 knight with ...Bb4 to control e4 and damage White’s queenside pawn structure.',
     watchOut: 'If you trade your dark-squared bishop for the c3 knight, keep the position closed so White’s bishop pair stays quiet.',
   },
+  'Englund Gambit': {
+    plan: 'Sacrifice the e-pawn on move 1 (1.d4 e5 2.dxe5 Nc6 3.Nf3 Qe7) to pile up on e5 and unleash the ...Qb4+ triple fork the instant White plays Bf4.',
+    watchOut: 'If White knows 5.Bd2 Qxb2 6.Nc3 Bb4 7.Rb1 Qa3, stay sharp — keep your queen safe and watch out for Nd5 forks on c7.',
+  },
+  'Budapest Defense': {
+    plan: 'Meet 1.d4 Nf6 2.c4 with 2...e5! to lure White’s pawn forward, attack it with ...Ng4, and generate fast tactical pressure.',
+    watchOut: 'Don’t neglect kingside castling while hunting the e5 pawn back.',
+  },
+  'Evans Gambit': {
+    plan: 'Sacrifice the b4 pawn in the Italian Game to gain massive central tempo with c3 and d4 and open diagonals at Black’s king.',
+    watchOut: 'Keep the initiative roaring — trading queens lets Black’s extra pawn decide the endgame.',
+  },
+  'Smith-Morra Gambit': {
+    plan: 'Offer the c3 pawn against the Sicilian for blazing rapid development, open c- and d-files, and direct attacks on f7.',
+    watchOut: 'Never let Black comfortably finish development and consolidate their extra pawn.',
+  },
+  'English Opening': {
+    plan: 'Control d5 from the flank with 1.c4, fianchetto on g2, and expand on the queenside.',
+    watchOut: 'Stay alert for central ...d5 or ...e5 breaks that transpose into reversed Sicilian battles.',
+  },
 };
 
 export function findOpeningGuide(name: string | null | undefined): OpeningGuide | null {
@@ -123,14 +144,43 @@ function reach(fen: string, square: string, color: Color): { targets: string[]; 
   }
 }
 
+export interface CoachArrow {
+  from: string;
+  to: string;
+  color: string;
+}
+
 export interface MoveExplanation {
   san: string;
   text: string;
   /** Short label such as "Develops a knight" for chips. */
   headline: string;
+  /** Visual coach arrows illustrating targets, threats, or tactics for this move. */
+  arrows: CoachArrow[];
 }
 
-/** Why a book move is played, in plain words — including opponent threats stopped & tactical motifs! */
+/** Squares of enemy pieces/pawns (and King) directly attacked by the moved piece on `sq`. */
+function attackedTargetSquares(fenAfter: string, sq: string, color: Color): { sq: string; piece: string; undefended: boolean }[] {
+  try {
+    const parts = fenAfter.split(' ');
+    parts[1] = color;
+    parts[3] = '-';
+    const ch = new Chess(parts.join(' '));
+    const enemy: Color = color === 'w' ? 'b' : 'w';
+    const ms = ch.moves({ square: sq as never, verbose: true });
+    const out: { sq: string; piece: string; undefended: boolean }[] = [];
+    for (const m of ms) {
+      if (!m.captured) continue;
+      const defenders = ch.attackers(m.to as never, enemy).length;
+      out.push({ sq: m.to, piece: m.captured, undefended: defenders === 0 });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+/** Why a book move is played, in plain words — including opponent threats stopped, gambits & tactical motifs! */
 export function explainBookMove(fenBefore: string, uci: string): MoveExplanation {
   const chess = new Chess(fenBefore);
   const moverBefore = chess.turn() as Color;
@@ -139,7 +189,7 @@ export function explainBookMove(fenBefore: string, uci: string): MoveExplanation
   const motif = detectMoveMotif(fenBefore, uci);
 
   const mv = tryMoveUci(chess, uci);
-  if (!mv) return { san: uci, text: '', headline: '' };
+  if (!mv) return { san: uci, text: '', headline: '', arrows: [] };
   const color = mv.color as Color;
   const piece = mv.piece;
   const fenAfter = chess.fen();
@@ -148,8 +198,10 @@ export function explainBookMove(fenBefore: string, uci: string): MoveExplanation
   const stoppedThreats = threatsBefore.filter((t) => !afterTargets.has(t.targetSq));
 
   const { targets, centre } = reach(fenAfter, mv.to, color);
+  const directTargets = attackedTargetSquares(fenAfter, mv.to, color);
   const ply = fenBefore.split(' ')[5] ? (Number(fenBefore.split(' ')[5]) - 1) * 2 + (color === 'b' ? 1 : 0) : 0;
   const bits: string[] = [];
+  const arrows: CoachArrow[] = [];
   let headline = '';
   const file = mv.from[0];
   const rankDiff = Math.abs(Number(mv.to[1]) - Number(mv.from[1]));
@@ -158,13 +210,30 @@ export function explainBookMove(fenBefore: string, uci: string): MoveExplanation
   if (stoppedThreats.length > 0 && !mv.captured) {
     const t = stoppedThreats[0];
     bits.push(`Defends your ${PIECE[t.targetPiece]} on ${t.targetSq} from the opponent’s immediate threat.`);
+    arrows.push({ from: mv.to, to: t.targetSq, color: '#38bdf8' });
   }
+
+  // Detect early pawn gambit (offering an undefended pawn in the first 6 plies).
+  const isPawnGambit =
+    piece === 'p' &&
+    !mv.captured &&
+    ply <= 6 &&
+    chess.attackers(mv.to as never, enemyBefore).length > 0 &&
+    chess.attackers(mv.to as never, color).length === 0;
 
   if (mv.flags.includes('k') || mv.flags.includes('q')) {
     headline = 'Castles';
     bits.push(
       `Castles ${mv.flags.includes('k') ? 'short' : 'long'}: the king hides behind its pawns and the rook leaves the corner to join the game.`
     );
+  } else if (isPawnGambit) {
+    headline = 'Gambit pawn offer';
+    bits.push(
+      `Offers the ${mv.to} pawn as a gambit to rip open lines, disrupt the opponent’s plan, and gain fast piece activity.`
+    );
+    for (const t of directTargets.slice(0, 2)) {
+      arrows.push({ from: mv.to, to: t.sq, color: '#81b64c' });
+    }
   } else if (piece === 'p') {
     if (mv.captured) {
       headline = 'Pawn takes';
@@ -191,12 +260,15 @@ export function explainBookMove(fenBefore: string, uci: string): MoveExplanation
       bits.push(`Prepares to place the bishop on the long diagonal (${file === 'g' ? 'then castle short' : 'a queenside fianchetto'}).`);
     } else if (file === 'f') {
       headline = 'Flank pawn';
-      bits.push(`Opens the f-file but loosens the king's cover, so it needs a clear plan behind it.`);
+      bits.push(`Opens the f-file to attack or challenge the centre — play energetically to justify loosening the king's side.`);
     } else {
       headline = 'Gains space';
       bits.push(`Gains space on the wing${file === 'a' || file === 'h' ? ' and can give the rook a file later' : ''}.`);
     }
     if (targets.length) bits.push(`It attacks the ${targets[0]}.`);
+    for (const t of directTargets.slice(0, 2)) {
+      arrows.push({ from: mv.to, to: t.sq, color: '#81b64c' });
+    }
   } else if (piece === 'n' || piece === 'b') {
     const home = (piece === 'n' ? HOME[color].n : HOME[color].b).includes(mv.from);
     if (home) {
@@ -209,10 +281,35 @@ export function explainBookMove(fenBefore: string, uci: string): MoveExplanation
     if (mv.captured) bits.push(`It takes the ${PIECE[mv.captured]} on ${mv.to}.`);
     else if (targets.length) bits.push(`From ${mv.to} it hits the ${targets.slice(0, 2).join(' and the ')}.`);
     if (centre.length) bits.push(`It also eyes the centre (${centre.slice(0, 2).join(', ')}).`);
+    for (const t of directTargets.slice(0, 2)) {
+      arrows.push({ from: mv.to, to: t.sq, color: t.undefended ? '#f59e0b' : '#81b64c' });
+    }
   } else if (piece === 'q') {
-    headline = 'Queen out';
-    bits.push(`Brings the queen into play${mv.captured ? ` and takes the ${PIECE[mv.captured]}` : ''}.`);
-    if (ply <= 8 && !mv.captured) bits.push(`Early queen moves are risky: minor pieces can chase her, so only do this when the book says so.`);
+    const givesCheck = mv.san.includes('+') || mv.san.includes('#');
+    const undefTargets = directTargets.filter((t) => t.undefended);
+    if (givesCheck && undefTargets.length > 0) {
+      headline = 'Queen check & fork!';
+      bits.push(
+        `Checks the king while attacking the undefended ${undefTargets
+          .slice(0, 2)
+          .map((t) => `${PIECE[t.piece]} on ${t.sq}`)
+          .join(' and ')}!`
+      );
+      for (const t of undefTargets.slice(0, 2)) {
+        arrows.push({ from: mv.to, to: t.sq, color: '#f59e0b' });
+      }
+    } else if (targets.length > 0) {
+      headline = 'Active queen threat';
+      bits.push(
+        `Activates the queen${mv.captured ? ` to capture the ${PIECE[mv.captured]}` : ''} and puts direct pressure on the ${targets.slice(0, 2).join(' and the ')}.`
+      );
+      for (const t of directTargets.slice(0, 2)) {
+        arrows.push({ from: mv.to, to: t.sq, color: t.undefended ? '#f59e0b' : '#81b64c' });
+      }
+    } else {
+      headline = 'Queen out';
+      bits.push(`Brings the queen into play${mv.captured ? ` and takes the ${PIECE[mv.captured]}` : ''} to connect your pieces and prepare tactical pressure.`);
+    }
   } else if (piece === 'r') {
     headline = 'Activates the rook';
     bits.push(`Puts the rook on the ${mv.to[0]}-file${mv.captured ? ` and takes the ${PIECE[mv.captured]}` : ''}.`);
@@ -224,8 +321,9 @@ export function explainBookMove(fenBefore: string, uci: string): MoveExplanation
   if (motif && motif.motif !== 'Checkmate') {
     bits.push(`${motif.description}.`);
   }
-  if (mv.san.includes('+')) bits.push(`It gives check.`);
-  return { san: mv.san, text: bits.join(' '), headline };
+  if (mv.san.includes('#')) bits.push(`Checkmate!`);
+  else if (mv.san.includes('+') && !headline.includes('check')) bits.push(`It gives check.`);
+  return { san: mv.san, text: bits.join(' '), headline, arrows };
 }
 
 export interface ChecklistItem {
@@ -272,6 +370,8 @@ export interface LessonStep {
   fenAfter: string;
   headline: string;
   text: string;
+  /** Visual Coach arrows highlighting targets, forks, or threats on this step. */
+  arrows: CoachArrow[];
   /** Other book moves available in the same position (best first). */
   alternatives: Alt[];
   /** Opening name reached by this move, if it is a named position. */
@@ -282,6 +382,49 @@ const soundOf = (kids: ChildInfo[]) => {
   const sound = kids.filter((c) => c.delta >= -SOUND_TOLERANCE_CP);
   return sound.length ? sound : kids.slice(0, 1);
 };
+
+/** Converts a full UCI sequence from Move 1 into rich LessonSteps with optional curated Coach notes. */
+export function buildStepsFromUcis(
+  tree: OpeningTree,
+  ucis: string[],
+  color: Color,
+  curatedNotes?: PlaybookVariation['notes']
+): LessonStep[] {
+  const noteByPly = new Map(curatedNotes?.map((n) => [n.ply, n]) ?? []);
+  const steps: LessonStep[] = [];
+  const chess = new Chess();
+  let cur: number | null = 0;
+  for (const uci of ucis) {
+    const fenBefore = chess.fen();
+    const mover = chess.turn() as Color;
+    const kids: ChildInfo[] = cur !== null ? tree.children(cur) : [];
+    const ex = explainBookMove(fenBefore, uci);
+    const mv = tryMoveUci(chess, uci);
+    if (!mv) break;
+    const hit = kids.find((k) => k.uci === uci);
+    cur = hit ? hit.node : null;
+    const ply = steps.length + 1;
+    const curated = noteByPly.get(ply);
+    steps.push({
+      ply,
+      uci,
+      san: mv.san,
+      color: mover,
+      mine: mover === color,
+      fenBefore,
+      fenAfter: chess.fen(),
+      headline: curated?.headline ?? ex.headline,
+      text: curated?.coach ?? ex.text,
+      arrows: curated?.arrows ?? ex.arrows,
+      alternatives: kids
+        .filter((k) => k.uci !== uci)
+        .slice(0, 5)
+        .map((k) => ({ uci: k.uci, san: uciToSan(fenBefore, k.uci), name: k.name?.n ?? null, delta: k.delta, size: k.size })),
+      name: hit?.name ?? null,
+    });
+  }
+  return steps;
+}
 
 /**
  * A lesson is the whole opening played from move 1: the moves already chosen (`baseUcis`) followed by
@@ -298,37 +441,325 @@ export function buildLesson(tree: OpeningTree, baseUcis: string[], color: Color,
     ucis.push(pick.uci);
     node = pick.node;
   }
+  return buildStepsFromUcis(tree, ucis, color);
+}
 
-  const steps: LessonStep[] = [];
-  const chess = new Chess();
-  let cur: number | null = 0;
-  for (const uci of ucis) {
-    const fenBefore = chess.fen();
-    const mover = chess.turn() as Color;
-    const kids: ChildInfo[] = cur !== null ? tree.children(cur) : [];
-    const ex = explainBookMove(fenBefore, uci);
-    const mv = tryMoveUci(chess, uci);
-    if (!mv) break;
-    const hit = kids.find((k) => k.uci === uci);
-    cur = hit ? hit.node : null;
-    steps.push({
-      ply: steps.length + 1,
-      uci,
-      san: mv.san,
-      color: mover,
-      mine: mover === color,
-      fenBefore,
-      fenAfter: chess.fen(),
-      headline: ex.headline,
-      text: ex.text,
-      alternatives: kids
-        .filter((k) => k.uci !== uci)
-        .slice(0, 5)
-        .map((k) => ({ uci: k.uci, san: uciToSan(fenBefore, k.uci), name: k.name?.n ?? null, delta: k.delta, size: k.size })),
-      name: hit?.name ?? null,
+export interface VariationLine {
+  id: string;
+  title: string;
+  subtitle: string;
+  tag: 'Main Line' | 'Trap' | 'Declined' | 'Sideline' | 'Refutation';
+  ucis: string[];
+  steps: LessonStep[];
+  /** 1-based ply where this variation diverges from the main line (null for the main line). */
+  branchPly: number | null;
+}
+
+export interface VariationDeck {
+  name: string;
+  eco: string;
+  color: Color;
+  baseUcis: string[];
+  summary: string;
+  plan: string;
+  watchOut: string;
+  curated: boolean;
+  variations: VariationLine[];
+}
+
+function firstDivergencePly(a: string[], b: string[]): number | null {
+  const len = Math.min(a.length, b.length);
+  for (let i = 0; i < len; i++) {
+    if (a[i] !== b[i]) return i + 1;
+  }
+  return a.length === b.length ? null : len + 1;
+}
+
+/** Builds a playable multi-variation deck from Move 1 for ANY opening (curated playbook if available, else smart tree extraction). */
+export function buildVariationDeck(
+  tree: OpeningTree,
+  baseUcis: string[],
+  color: Color,
+  openingName?: string,
+  maxVariations = 8
+): VariationDeck {
+  // Resolve canonical opening name & ECO from tree if not provided.
+  let resolvedName = openingName?.trim() ?? '';
+  let resolvedEco = '';
+  if (!resolvedName || !resolvedEco) {
+    for (let i = baseUcis.length; i >= 1; i--) {
+      const n = tree.walk(baseUcis.slice(0, i));
+      const entry = n !== null ? tree.nameAt(n) : null;
+      if (entry) {
+        if (!resolvedName) resolvedName = entry.n;
+        if (!resolvedEco) resolvedEco = entry.e;
+        break;
+      }
+    }
+  }
+
+  // 1. Check for a rich curated Playbook (e.g. Englund Gambit, Italian, Caro-Kann, London, Vienna).
+  const playbook = findPlaybook(resolvedName, baseUcis, color);
+  if (playbook) {
+    const mainUcis = playbook.variations[0]?.ucis ?? [];
+    const variations: VariationLine[] = playbook.variations.map((v, idx) => ({
+      id: v.id,
+      title: v.title,
+      subtitle: v.subtitle,
+      tag: v.tag,
+      ucis: v.ucis,
+      steps: buildStepsFromUcis(tree, v.ucis, color, v.notes),
+      branchPly: idx === 0 ? null : firstDivergencePly(mainUcis, v.ucis),
+    }));
+    return {
+      name: playbook.name,
+      eco: playbook.eco,
+      color: playbook.color,
+      baseUcis: playbook.baseUcis,
+      summary: playbook.summary,
+      plan: playbook.plan,
+      watchOut: playbook.watchOut,
+      curated: true,
+      variations,
+    };
+  }
+
+  // 2. Automatic Variation Deck from the opening tree: branch on opponent replies from `baseUcis`.
+  const maxPlies = Math.max(14, baseUcis.length + 8);
+  const collected: { ucis: string[]; tag: VariationLine['tag']; label?: string }[] = [];
+  const seenKey = new Set<string>();
+
+  const finishLine = (prefix: string[]): string[] => {
+    const ucis = [...prefix];
+    let node = tree.walk(ucis);
+    while (node !== null && ucis.length < maxPlies) {
+      const kids = tree.children(node);
+      if (kids.length === 0) break;
+      const mine = tree.turnAt(node) === color;
+      const pick = mine ? kids[0] : [...soundOf(kids)].sort((a, b) => b.size - a.size)[0];
+      ucis.push(pick.uci);
+      node = pick.node;
+    }
+    return ucis;
+  };
+
+  const addLine = (ucis: string[], tag: VariationLine['tag'], label?: string) => {
+    const key = ucis.join(' ');
+    if (seenKey.has(key) || ucis.length === 0) return;
+    seenKey.add(key);
+    collected.push({ ucis, tag, label });
+  };
+
+  // Main line first.
+  const mainLine = finishLine(baseUcis);
+  addLine(mainLine, 'Main Line');
+
+  // BFS/walk along the main line and baseUcis looking for opponent's alternative replies.
+  // Start branching at `Math.max(baseUcis.length, 1)` so every variation stays inside the chosen opening!
+  const branchStart = Math.max(baseUcis.length, 1);
+  const queue: string[][] = [mainLine];
+  const visitedNodes = new Set<string>();
+
+  while (queue.length > 0 && collected.length < maxVariations) {
+    const line = queue.shift()!;
+    for (let plyIdx = branchStart; plyIdx < line.length && collected.length < maxVariations; plyIdx++) {
+      const prefix = line.slice(0, plyIdx);
+      const prefixKey = prefix.join(' ');
+      if (visitedNodes.has(prefixKey)) continue;
+      const node = tree.walk(prefix);
+      if (node === null) continue;
+      // Only branch on OPPONENT'S moves (so you practice responding to everything they throw at you!)
+      if (tree.turnAt(node) === color) continue;
+      visitedNodes.add(prefixKey);
+
+      const kids = [...tree.children(node)].sort((a, b) => b.size - a.size);
+      const playedUci = line[plyIdx];
+      const fenAtBranch = buildStepsFromUcis(tree, prefix, color).at(-1)?.fenAfter ?? new Chess().fen();
+
+      for (const alt of kids) {
+        if (alt.uci === playedUci) continue;
+        if (collected.length >= maxVariations) break;
+        // Skip bizarre 1-line dead ends if we already have solid branches, unless the opening is small.
+        if (alt.size === 0 && collected.length >= 3) continue;
+        const altLine = finishLine([...prefix, alt.uci]);
+        // Only keep branches where the player actually has at least one move to play after the branch.
+        const hasPlayerMoveAfter = altLine.some((_, idx) => idx >= plyIdx && (idx % 2 === 0 ? 'w' : 'b') === color);
+        if (!hasPlayerMoveAfter && collected.length >= 1) continue;
+        const san = uciToSan(fenAtBranch, alt.uci);
+        const moveNo = Math.floor(plyIdx / 2) + 1;
+        const moveTag = plyIdx % 2 === 0 ? `${moveNo}.${san}` : `${moveNo}...${san}`;
+        const altName = alt.name?.n?.split(':').pop()?.trim();
+        addLine(
+          altLine,
+          alt.delta < -SOUND_TOLERANCE_CP ? 'Refutation' : 'Sideline',
+          altName ? `${altName} (${moveTag})` : `vs ${moveTag}`
+        );
+        queue.push(altLine);
+      }
+    }
+  }
+
+  // If the opening only had 1 opponent branch (e.g. a narrow leaf), try branching 1 move earlier so the player still gets variations.
+  if (collected.length < 3 && baseUcis.length >= 2) {
+    const parentPrefix = baseUcis.slice(0, baseUcis.length - 1);
+    const parentNode = tree.walk(parentPrefix);
+    if (parentNode !== null && tree.turnAt(parentNode) !== color) {
+      const fenAtParent = buildStepsFromUcis(tree, parentPrefix, color).at(-1)?.fenAfter ?? new Chess().fen();
+      for (const alt of [...tree.children(parentNode)].sort((a, b) => b.size - a.size)) {
+        if (alt.uci === baseUcis[baseUcis.length - 1]) continue;
+        if (collected.length >= 5) break;
+        const altLine = finishLine([...parentPrefix, alt.uci]);
+        const san = uciToSan(fenAtParent, alt.uci);
+        const moveNo = Math.floor(parentPrefix.length / 2) + 1;
+        const moveTag = parentPrefix.length % 2 === 0 ? `${moveNo}.${san}` : `${moveNo}...${san}`;
+        addLine(altLine, 'Sideline', alt.name?.n?.split(':').pop()?.trim() ?? `vs ${moveTag}`);
+      }
+    }
+  }
+
+  const guide = findOpeningGuide(resolvedName);
+  const variations: VariationLine[] = collected.map((item, idx) => {
+    const steps = buildStepsFromUcis(tree, item.ucis, color);
+    let deepestName: string | null = null;
+    for (let i = steps.length - 1; i >= 0; i--) {
+      if (steps[i].name) {
+        deepestName = steps[i].name!.n;
+        break;
+      }
+    }
+    const shortName = deepestName?.includes(':') ? deepestName.split(':').slice(1).join(':').trim() : deepestName;
+    const title =
+      idx === 0
+        ? shortName
+          ? `Main Line — ${shortName}`
+          : 'Main Line'
+        : item.label || shortName || `Variation ${idx + 1}`;
+    const lastMine = [...steps].reverse().find((s) => s.mine);
+    const subtitle = lastMine?.text || 'Play the principled book response from Move 1.';
+    return {
+      id: `var:${color}:${item.ucis.join('-')}`,
+      title,
+      subtitle,
+      tag: item.tag,
+      ucis: item.ucis,
+      steps,
+      branchPly: idx === 0 ? null : firstDivergencePly(mainLine, item.ucis),
+    };
+  });
+
+  return {
+    name: resolvedName || 'Opening Lesson',
+    eco: resolvedEco,
+    color,
+    baseUcis,
+    summary: guide?.plan ?? `Practice the core variations of ${resolvedName || 'this opening'} from Move 1.`,
+    plan: guide?.plan ?? 'Develop your minor pieces quickly, contest the centre, and keep your king safe.',
+    watchOut: guide?.watchOut ?? 'Watch for opponent deviations and punish passive moves with active development.',
+    curated: false,
+    variations,
+  };
+}
+
+export interface OpeningSearchHit {
+  name: string;
+  eco: string;
+  ucis: string[];
+  color: Color;
+  hasPlaybook: boolean;
+  lineCount: number;
+}
+
+function pgnToUcis(pgn: string): string[] {
+  const ch = new Chess();
+  const tokens = pgn
+    .replace(/\d+\.(\.\.)?/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  const out: string[] = [];
+  for (const tok of tokens) {
+    try {
+      const m = ch.move(tok);
+      if (!m) break;
+      out.push(`${m.from}${m.to}${m.promotion ?? ''}`);
+    } catch {
+      break;
+    }
+  }
+  return out;
+}
+
+/** Searches openings by name or ECO (handles common spelling aliases like "england" -> "Englund"). */
+export function searchOpenings(tree: OpeningTree, query: string, limit = 10): OpeningSearchHit[] {
+  const raw = query.trim().toLowerCase();
+  if (!raw) return [];
+  const normalized = raw.replace(/\bengland\b/g, 'englund');
+  const terms = normalized.split(/\s+/).filter(Boolean);
+  const matches = (s: string) => {
+    const low = s.toLowerCase();
+    return terms.every((t) => low.includes(t));
+  };
+
+  const results: OpeningSearchHit[] = [];
+  const seen = new Set<string>();
+
+  // 1. Curated playbooks first!
+  for (const pb of OPENING_PLAYBOOKS) {
+    if (matches(`${pb.name} ${pb.eco}`)) {
+      seen.add(pb.name.toLowerCase());
+      results.push({
+        name: pb.name,
+        eco: pb.eco,
+        ucis: pb.baseUcis,
+        color: pb.color,
+        hasPlaybook: true,
+        lineCount: pb.variations.length,
+      });
+    }
+  }
+
+  // 2. Group tree families so results are clean openings rather than 10 duplicate sub-lines.
+  const families = new Map<string, { entry: NameEntry; count: number }>();
+  for (const e of tree.names) {
+    const family = e.n.split(':')[0].trim();
+    const cur = families.get(family);
+    if (!cur) {
+      families.set(family, { entry: e, count: 1 });
+    } else {
+      cur.count += 1;
+      if (e.l < cur.entry.l) cur.entry = e;
+    }
+  }
+
+  const familyMatches: { family: string; entry: NameEntry; count: number }[] = [];
+  for (const [family, info] of families) {
+    if (seen.has(family.toLowerCase())) continue;
+    if (matches(`${family} ${info.entry.e}`)) {
+      familyMatches.push({ family, entry: info.entry, count: info.count });
+    }
+  }
+  familyMatches.sort((a, b) => {
+    const aStarts = a.family.toLowerCase().startsWith(normalized) ? 0 : 1;
+    const bStarts = b.family.toLowerCase().startsWith(normalized) ? 0 : 1;
+    return aStarts - bStarts || b.count - a.count;
+  });
+
+  for (const fm of familyMatches) {
+    if (results.length >= limit) break;
+    const isBlack =
+      /defen[cs]e|countergambit/i.test(fm.family) ||
+      (/gambit/i.test(fm.family) && fm.entry.l % 2 === 0);
+    results.push({
+      name: fm.family,
+      eco: fm.entry.e,
+      ucis: pgnToUcis(fm.entry.p),
+      color: isBlack ? 'b' : 'w',
+      hasPlaybook: false,
+      lineCount: fm.count,
     });
   }
-  return steps;
+
+  return results.slice(0, limit);
 }
 
 export interface Question {

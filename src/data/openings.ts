@@ -66,7 +66,7 @@ export const STARTER_REPERTOIRES: OpeningRepertoire[] = [
       {
         id: 'op-vienna-gambit-accepted',
         repertoireId: 'rep-white-vienna',
-        name: 'Punish the Deviation: Vienna Gambit Accepted (3...exf4?!) ',
+        name: 'Punish the Deviation: Vienna Gambit Accepted (3...exf4?!)',
         eco: 'C29',
         playerColor: 'w',
         isDeviationTrap: true,
@@ -179,7 +179,7 @@ export const STARTER_REPERTOIRES: OpeningRepertoire[] = [
         playerColor: 'b',
         movesUci: ['e2e4', 'c7c6', 'd2d4', 'd7d5', 'e4e5', 'c8f5', 'g1f3', 'e7e6', 'f1e2', 'c6c5', 'e1g1', 'b8c6'],
         movesSan: ['e4', 'c6', 'd4', 'd5', 'e5', 'Bf5', 'Nf3', 'e6', 'Be2', 'c5!', 'O-O', 'Nc6'],
-        keyIdea: 'Get the light-squared bishop OUTSIDE the pawn chain before playing ...e6, then chip at White’s d4 base with ...c5!.',
+        keyIdea: 'Get the light-squared bishop OUTSIDE the pawn chain before playing ...e6, then chip at White’s d4 base with ...c5!',
       },
       {
         id: 'op-ck-exchange',
@@ -233,7 +233,7 @@ export const STARTER_REPERTOIRES: OpeningRepertoire[] = [
         deviationPly: 3,
         movesUci: ['e2e4', 'c7c5', 'f1c4', 'e7e6', 'b1c3', 'a7a6', 'a2a4', 'b8c6', 'g1f3', 'g8f6', 'e1g1', 'd7d5'],
         movesSan: ['e4', 'c5', 'Bc4?!', 'e6!', 'Nc3', 'a6', 'a4', 'Nc6', 'Nf3', 'Nf6', 'O-O', 'd5!'],
-        keyIdea: 'Play ...e6! to blunt the c4 bishop into a tall pawn, then strike in the center with ...d5!.',
+        keyIdea: 'Play ...e6! to blunt the c4 bishop into a tall pawn, then strike in the center with ...d5!',
       },
       {
         id: 'op-sic-alapin',
@@ -263,7 +263,7 @@ export const STARTER_REPERTOIRES: OpeningRepertoire[] = [
         playerColor: 'b',
         movesUci: ['d2d4', 'd7d5', 'c2c4', 'e7e6', 'b1c3', 'g8f6', 'g1f3', 'f8e7', 'c1f4', 'e8g8', 'e2e3', 'c7c5'],
         movesSan: ['d4', 'd5', 'c4', 'e6', 'Nc3', 'Nf6', 'Nf3', 'Be7', 'Bf4', 'O-O', 'e3', 'c5!'],
-        keyIdea: 'Develop solidly with ...Be7 and ...O-O, then immediately challenge White’s center with ...c5!.',
+        keyIdea: 'Develop solidly with ...Be7 and ...O-O, then immediately challenge White’s center with ...c5!',
       },
       {
         id: 'op-qgd-dev-elephant',

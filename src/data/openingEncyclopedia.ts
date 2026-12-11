@@ -102,7 +102,7 @@ const DATA: OpeningInfo[] = [
     famousPlayers: ['Mikhail Botvinnik', 'Garry Kasparov', 'Ding Liren'],
     tagline: 'Fight for the center immediately with 1.d4 d5 2.c4 and dominate the c-file.',
     plan: 'Challenge d5 right away; against QGD, launch the Carlsbad minority attack or central e4 break.',
-    watchOut: 'If Black takes ...dxc4 and tries to hold it with ...b5?, punish it instantly with a4!.',
+    watchOut: 'If Black takes ...dxc4 and tries to hold it with ...b5?, punish it instantly with a4!',
     bestFor: 'Players who love central space, structured plans, and punishing passive Black defenses.',
   },
   {
@@ -369,6 +369,42 @@ const DATA: OpeningInfo[] = [
     watchOut: 'White’s central e4-e5 break can be crushing if you neglect piece coordination.',
     bestFor: 'Dynamic players who love imbalanced, double-edged battles against 1.d4.',
   },
+  {
+    name: 'Englund Gambit',
+    role: 'Black vs 1.d4',
+    style: 'Gambit',
+    difficulty: 'Beginner',
+    wdl: [44, 15, 41],
+    famousPlayers: ['Fritz Englund', 'Eric Rosen', 'Hikaru Nakamura'],
+    tagline: 'Surprise 1...e5 gambit vs 1.d4 packed with deadly Qe7 + Qb4+ forks and quick traps.',
+    plan: 'Sacrifice e5 with 1...e5 2.dxe5 Nc6 3.Nf3 Qe7, then punish natural Bf4 moves with ...Qb4+! forking King, bishop, and b2.',
+    watchOut: 'Against accurate play (5.Bd2 Qxb2 6.Nc3 Bb4 7.Rb1 Qa3), keep your queen safe and watch for Nd5 forks.',
+    bestFor: 'Black players tired of slow London System games who want sharp tactical tricks from move 1.',
+  },
+  {
+    name: 'Evans Gambit',
+    role: 'White 1.e4',
+    style: 'Gambit',
+    difficulty: 'Intermediate',
+    wdl: [45, 20, 35],
+    famousPlayers: ['Garry Kasparov', 'Paul Morphy', 'Viswanathan Anand'],
+    tagline: 'Explosive 4.b4 gambit in the Italian Game trading a wing pawn for lightning-fast attack.',
+    plan: 'Deflect Black’s c5 bishop with 4.b4, slam down c3 + d4 with tempo, castle fast, and blast open the centre.',
+    watchOut: 'Never trade queens early — your lead in development is worth far more than the b4 pawn.',
+    bestFor: 'Attacking 1.e4 players who want thrilling, open tactical battles.',
+  },
+  {
+    name: 'Budapest Defense',
+    role: 'Black vs 1.d4',
+    style: 'Gambit',
+    difficulty: 'Intermediate',
+    wdl: [42, 22, 36],
+    famousPlayers: ['Richard Rapport', 'Baadur Jobava', 'Simon Williams'],
+    tagline: 'Ambitious 1.d4 Nf6 2.c4 e5! countergambit attacking White’s centre with ...Ng4 and ...Bc5.',
+    plan: 'Lure White’s pawn to e5, jump ...Ng4 to win it back with active pieces, and aim smothered-mate traps at d3.',
+    watchOut: 'Don’t over-commit pieces chasing the e5 pawn if White gives it back to castle safely.',
+    bestFor: 'Creative Black players who want dynamic counterplay against 1.d4 without heavy theory.',
+  },
 ];
 
 const BY_NAME = new Map<string, OpeningInfo>(DATA.map((d) => [d.name.toLowerCase(), d]));
@@ -395,13 +431,15 @@ export function getOpeningInfo(
     }
   }
 
-  // Deterministic fallback for the remaining minor/offbeat openings in the 149-opening tree
+  // Deterministic fallback for the remaining minor/offbeat openings in the opening tree.
+  // Always respect `fallback.defaultColor` so Black gambits (like Englund/Benko/Latvian) are never mislabeled White!
   const pgn = fallback?.pgn ?? '';
   const isGambit = /gambit/i.test(family);
   const isDefense = /defen[cs]e|countergambit/i.test(family);
+  const isBlack = fallback?.defaultColor ? fallback.defaultColor === 'b' : isDefense;
   const startsE4 = /^1\.\s*e4\b/.test(pgn);
   const startsD4 = /^1\.\s*d4\b/.test(pgn);
-  const role: OpeningRole = isDefense
+  const role: OpeningRole = isBlack
     ? startsE4
       ? 'Black vs 1.e4'
       : startsD4
