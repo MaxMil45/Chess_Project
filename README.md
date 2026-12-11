@@ -9,6 +9,10 @@
 Tactics, openings, endgames, game review and vision drills, all in one place.
 No account, no API keys, no server.
 
+### ▶ [Try it live: knight-ochre.vercel.app](https://knight-ochre.vercel.app)
+
+[![Live demo](https://img.shields.io/badge/live%20demo-knight--ochre.vercel.app-81b64c?style=for-the-badge&logo=vercel&logoColor=white)](https://knight-ochre.vercel.app)
+
 [![CI](https://github.com/MaxMil45/Chess_Project/actions/workflows/ci.yml/badge.svg)](https://github.com/MaxMil45/Chess_Project/actions/workflows/ci.yml)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 ![Stockfish 19](https://img.shields.io/badge/engine-Stockfish%2019-81b64c)
@@ -62,7 +66,8 @@ npm run dev      # http://localhost:5173
 
 ## Deployment
 
-The web app is a static site deployed on [Vercel](https://vercel.com). `vercel.json` sets the
+The web app is live at **https://knight-ochre.vercel.app**. It is a static site deployed on
+[Vercel](https://vercel.com), and every push to `main` redeploys it automatically. `vercel.json` sets the
 build, security headers (strict Content-Security-Policy) and caching. There is no backend.
 See [`docs/plans/vercel-deploy.md`](docs/plans/vercel-deploy.md) for the deployment checklist.
 
