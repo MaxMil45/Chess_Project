@@ -18,6 +18,7 @@ import {
   Swords,
   Target,
   Users,
+  X,
 } from 'lucide-react';
 import type { Color } from '../../types/chess';
 import { getOpeningInfo } from '../../data/openingEncyclopedia';
@@ -28,10 +29,12 @@ import { playMoveSound, tryMove, tryMoveUci } from '../../utils/chessHelpers';
 import { SOUND_TOLERANCE_CP, verdict } from './openingStats';
 import {
   buildVariationDeck,
+  buildLesson,
   developmentChecklist,
   explainBookMove,
   searchOpenings,
   sideName,
+  orderVariationsForLearning,
   type ChecklistItem,
   type VariationDeck,
   type VariationLine,
@@ -130,7 +133,7 @@ export const LearnView: React.FC<Props> = ({ request, onPlay }) => {
 
   const startQuiz = useCallback(
     (targetDeck: VariationDeck, lines?: VariationLine[]) => {
-      const list = lines && lines.length > 0 ? lines : targetDeck.variations;
+      const list = lines && lines.length > 0 ? lines : orderVariationsForLearning(targetDeck.variations);
       if (list.length === 0) return;
       setDeck(targetDeck);
       setColor(targetDeck.color);
@@ -157,7 +160,7 @@ export const LearnView: React.FC<Props> = ({ request, onPlay }) => {
     if (request.mode === 'quiz') {
       const targetLines = request.variationId
         ? built.variations.filter((v) => v.id === request.variationId)
-        : built.variations;
+        : orderVariationsForLearning(built.variations);
       setQuizVariations(targetLines.length > 0 ? targetLines : built.variations);
       setView('quiz');
     } else if (request.mode === 'lesson') {
@@ -202,8 +205,25 @@ export const LearnView: React.FC<Props> = ({ request, onPlay }) => {
           onBack={() => setView('deck')}
           onSelectVariation={(idx) => setActiveVarIdx(idx)}
           onDrillThis={() => startQuiz(deck, [variation])}
-          onQuizAll={() => startQuiz(deck, deck.variations)}
+          onQuizAll={() => startQuiz(deck)}
           onStudied={() => setMastery(markVariationStudied(variation.id))}
+          onTryAlternative={(uci, ply) => {
+            const prefix = [...variation.ucis.slice(0, ply - 1), uci];
+            const steps = buildLesson(tree, prefix, deck.color, Math.max(16, variation.steps.length));
+            const move = tryMoveUci(new Chess(steps[ply - 1]?.fenBefore ?? START_FEN), uci);
+            const branch: VariationLine = {
+              ...variation,
+              id: `${variation.id}:branch:${uci}`,
+              title: `Explore ${move?.san ?? uci}`,
+              subtitle: `See how the line changes after ${move?.san ?? uci}.`,
+              tag: 'Sideline',
+              ucis: steps.map((step) => step.uci),
+              steps,
+              branchPly: ply,
+            };
+            setDeck((current) => current ? { ...current, variations: [...current.variations, branch] } : current);
+            setActiveVarIdx(deck.variations.length);
+          }}
         />
       );
     }
@@ -220,7 +240,14 @@ export const LearnView: React.FC<Props> = ({ request, onPlay }) => {
           setView('lesson');
         }}
         onDrillOne={(v) => startQuiz(deck, [v])}
-        onQuizAll={() => startQuiz(deck, deck.variations)}
+        onQuizAll={() => startQuiz(deck)}
+        onReviewDue={() => {
+          const due = deck.variations.filter((v) => {
+            const record = mastery[v.id];
+            return !!record && record.status !== 'new' && record.dueAt <= Date.now();
+          });
+          startQuiz(deck, orderVariationsForLearning(due));
+        }}
         onQuizUnmastered={() => {
           const remaining = deck.variations.filter((v) => mastery[v.id]?.status !== 'mastered');
           startQuiz(deck, remaining.length > 0 ? remaining : deck.variations);
@@ -254,9 +281,9 @@ export const LearnView: React.FC<Props> = ({ request, onPlay }) => {
         setCursor(0);
       }}
       onOpenDeck={(baseUcis, c, name) => openDeck(baseUcis, c, name)}
-      onQuickQuiz={(baseUcis, c, name) => {
+        onQuickQuiz={(baseUcis, c, name) => {
         const built = buildVariationDeck(tree, baseUcis, c, name);
-        startQuiz(built, built.variations);
+          startQuiz(built);
       }}
     />
   );
@@ -595,13 +622,22 @@ const PickPane: React.FC<{
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search any opening (e.g. Englund Gambit, Caro-Kann, Italian)…"
-            className="w-full rounded-xl bg-[#161512] border border-white/10 pl-9 pr-3 py-2 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-[#81b64c]"
+            placeholder="Search by name, moves (1.d4 e5), trap (Fried Liver), or nickname…"
+            className="w-full rounded-xl bg-[#161512] border border-white/10 pl-9 pr-8 py-2 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-[#81b64c]"
           />
+          {query && (
+            <button
+              onClick={() => setQuery('')}
+              aria-label="Clear search"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-200 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
 
         {query.trim() ? (
-          <div className="space-y-1 max-h-60 overflow-y-auto">
+          <div className="space-y-1.5 max-h-72 overflow-y-auto">
             {searchHits.length === 0 ? (
               <p className="text-xs text-zinc-500 px-1 py-2">No openings matched “{query}”.</p>
             ) : (
@@ -612,21 +648,29 @@ const PickPane: React.FC<{
                     setQuery('');
                     onOpenDeck(hit.ucis, hit.color, hit.name);
                   }}
-                  className="w-full text-left rounded-xl px-3 py-2 bg-[#161512] hover:bg-[#252420] border border-white/[0.06] flex items-center gap-2.5 cursor-pointer transition"
+                  className="w-full text-left rounded-xl px-3 py-2.5 bg-[#161512] hover:bg-[#252420] border border-white/[0.06] flex items-start gap-2.5 cursor-pointer transition"
                 >
-                  <span className="font-mono text-[10px] font-bold text-zinc-400 w-8 shrink-0">{hit.eco}</span>
-                  <div className="min-w-0 flex-1">
-                    <div className="text-xs font-bold text-white truncate">{hit.name}</div>
-                    <div className="text-[10px] text-zinc-400">
-                      {sideName(hit.color)} · {hit.lineCount} variation{hit.lineCount === 1 ? '' : 's'}
+                  <span
+                    className={`mt-0.5 px-1.5 py-0.5 rounded text-[10px] font-extrabold shrink-0 ${
+                      hit.color === 'w' ? 'bg-zinc-100 text-[#161512]' : 'bg-[#2a2925] text-zinc-100 border border-white/15'
+                    }`}
+                  >
+                    {hit.color === 'w' ? '♔ W' : '♚ B'}
+                  </span>
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="text-xs font-extrabold text-white truncate">{hit.name}</span>
+                      <span className="font-mono text-[10px] text-zinc-500">{hit.eco}</span>
+                      {hit.hasPlaybook && (
+                        <span className="px-1.5 py-0.5 rounded-full bg-[#81b64c]/20 text-[#9ad163] text-[9px] font-extrabold flex items-center gap-0.5">
+                          <Bot className="w-2.5 h-2.5" /> Playbook
+                        </span>
+                      )}
                     </div>
+                    <p className="text-[11px] text-zinc-400 line-clamp-1">{hit.whyPlay}</p>
+                    {hit.reason && <div className="text-[10px] text-[#9ad163] truncate">{hit.reason}</div>}
                   </div>
-                  {hit.hasPlaybook && (
-                    <span className="px-2 py-0.5 rounded-full bg-[#81b64c]/20 text-[#9ad163] text-[10px] font-extrabold shrink-0 flex items-center gap-1">
-                      <Bot className="w-3 h-3" /> Coach Playbook
-                    </span>
-                  )}
-                  <ChevronRight className="w-4 h-4 text-zinc-500 shrink-0" />
+                  <ChevronRight className="w-4 h-4 text-zinc-500 shrink-0 mt-1" />
                 </button>
               ))
             )}
@@ -804,16 +848,26 @@ const DeckPane: React.FC<{
   onStudy: (index: number) => void;
   onDrillOne: (v: VariationLine) => void;
   onQuizAll: () => void;
+  onReviewDue: () => void;
   onQuizUnmastered: () => void;
   onPlayFullGame: () => void;
-}> = ({ deck, mastery, onBack, onStudy, onDrillOne, onQuizAll, onQuizUnmastered, onPlayFullGame }) => {
+}> = ({ deck, mastery, onBack, onStudy, onDrillOne, onQuizAll, onReviewDue, onQuizUnmastered, onPlayFullGame }) => {
   const { boardTheme } = useAppStore();
   const [previewIdx, setPreviewIdx] = useState(0);
-  const previewVar = deck.variations[previewIdx] ?? deck.variations[0];
+  const orderedVariations = useMemo(() => orderVariationsForLearning(deck.variations), [deck.variations]);
+  const previewVar = orderedVariations[previewIdx] ?? orderedVariations[0];
   const previewState = useMemo(() => replayUcis(previewVar?.ucis ?? deck.baseUcis), [previewVar, deck.baseUcis]);
 
   const masteredCount = deck.variations.filter((v) => mastery[v.id]?.status === 'mastered').length;
+  const dueCount = deck.variations.filter((v) => {
+    const record = mastery[v.id];
+    return !!record && record.status !== 'new' && record.dueAt <= Date.now();
+  }).length;
   const pct = Math.round((masteredCount / Math.max(1, deck.variations.length)) * 100);
+  const deckInfo = useMemo(
+    () => getOpeningInfo(deck.name, { defaultColor: deck.color }),
+    [deck.name, deck.color]
+  );
 
   return (
     <Shell
@@ -870,15 +924,44 @@ const DeckPane: React.FC<{
           <div className="h-full bg-[#81b64c] transition-all duration-500" style={{ width: `${pct}%` }} />
         </div>
 
-        <p className="text-xs text-zinc-200 leading-relaxed">{deck.plan}</p>
+        {/* Why Play This Opening — Concrete Main Weapon & Goals */}
+        <div className="rounded-xl bg-[#161512] border border-[#81b64c]/25 p-3 space-y-2.5">
+          <div>
+            <div className="text-[10px] font-bold uppercase tracking-wider text-[#9ad163] mb-0.5">
+              Why play {deck.name}?
+            </div>
+            <p className="text-xs font-medium text-white leading-relaxed">{deckInfo.whyPlay}</p>
+          </div>
+          <div className="grid sm:grid-cols-3 gap-2">
+            {deckInfo.keyGoals.map((g, i) => (
+              <div key={g.label} className="rounded-lg bg-[#1e1d1a] border border-white/[0.06] p-2.5 space-y-0.5">
+                <div className="text-[11px] font-extrabold text-zinc-100 flex items-center gap-1.5">
+                  <span className="w-4 h-4 rounded bg-[#81b64c]/20 text-[#9ad163] text-[10px] font-mono font-bold flex items-center justify-center shrink-0">
+                    {i + 1}
+                  </span>
+                  <span className="truncate">{g.label}</span>
+                </div>
+                <p className="text-[10px] text-zinc-400 leading-snug">{g.detail}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <p className="text-xs text-zinc-300 leading-relaxed">
+          <strong className="text-sky-300">Setup plan:</strong> {deck.plan}
+        </p>
         <p className="text-[11px] text-zinc-400 leading-relaxed">
           <strong className="text-amber-300">Watch out:</strong> {deck.watchOut}
         </p>
 
         <div className="flex flex-wrap gap-2 pt-1">
-          <Btn primary onClick={onQuizAll}>
-            <Puzzle className="w-3.5 h-3.5" /> Quiz All Variations (Move 1)
+          <Btn primary onClick={() => onStudy(0)}>
+            <BookOpen className="w-3.5 h-3.5" /> Start with the idea
           </Btn>
+          <Btn onClick={onQuizAll}>
+            <Puzzle className="w-3.5 h-3.5" /> Quiz all from Move 1
+          </Btn>
+          {dueCount > 0 && <Btn onClick={onReviewDue}><RotateCcw className="w-3.5 h-3.5" /> Review {dueCount} due</Btn>}
           {masteredCount > 0 && masteredCount < deck.variations.length && (
             <Btn onClick={onQuizUnmastered}>
               <Target className="w-3.5 h-3.5" /> Quiz Unmastered ({deck.variations.length - masteredCount})
@@ -893,9 +976,9 @@ const DeckPane: React.FC<{
       {/* Variation Deck Cards */}
       <div className="space-y-2">
         <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">
-          Core Variations ({deck.variations.length}) — Study with Coach or Drill from Move 1
+          Opponent replies to know ({deck.variations.length}) · common lines first
         </div>
-        {deck.variations.map((v, idx) => {
+        {orderedVariations.map((v, idx) => {
           const m = mastery[v.id];
           const status = m?.status ?? 'new';
           return (
@@ -910,6 +993,9 @@ const DeckPane: React.FC<{
             >
               <div className="flex flex-wrap items-center gap-2">
                 <TagPill tag={v.tag} />
+                {idx === 0 && v.opponentPopularity > 0 && (
+                  <span className="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 text-[9px] font-extrabold uppercase">Most faced</span>
+                )}
                 <span className="text-xs font-extrabold text-white flex-1 min-w-0 truncate">{v.title}</span>
                 <span
                   className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold shrink-0 ${
@@ -930,7 +1016,7 @@ const DeckPane: React.FC<{
               </div>
 
               <div className="mt-2.5 flex flex-wrap items-center gap-2">
-                <Btn onClick={() => onStudy(idx)}>
+                <Btn onClick={() => onStudy(deck.variations.findIndex((original) => original.id === v.id))}>
                   <BookOpen className="w-3.5 h-3.5" /> Study with Coach
                 </Btn>
                 <Btn primary={status !== 'mastered'} onClick={() => onDrillOne(v)}>
@@ -961,7 +1047,8 @@ const LessonPane: React.FC<{
   onDrillThis: () => void;
   onQuizAll: () => void;
   onStudied: () => void;
-}> = ({ deck, variation, variationIndex, onBack, onSelectVariation, onDrillThis, onQuizAll, onStudied }) => {
+  onTryAlternative: (uci: string, ply: number) => void;
+}> = ({ deck, variation, variationIndex, onBack, onSelectVariation, onDrillThis, onQuizAll, onStudied, onTryAlternative }) => {
   const { boardTheme } = useAppStore();
   const { steps } = variation;
   const color = deck.color;
@@ -1111,20 +1198,23 @@ const LessonPane: React.FC<{
               {cur.mine ? 'Other book moves here' : 'Other opponent replies here'}
             </div>
             <div className="flex flex-wrap gap-1.5">
-              {cur.alternatives.map((a) => (
-                <span
+                {cur.alternatives.map((a) => (
+                  <button
                   key={a.uci}
+                    onClick={() => onTryAlternative(a.uci, cur.ply)}
+                    title="Try this move and follow the resulting line"
                   className={`px-2 py-0.5 rounded-md text-[11px] font-mono border ${
                     a.delta < -SOUND_TOLERANCE_CP
-                      ? 'border-amber-500/25 text-amber-300/80'
-                      : 'border-white/[0.08] text-zinc-300'
-                  }`}
+                        ? 'border-amber-500/25 text-amber-300/80 hover:bg-amber-500/10'
+                        : 'border-white/[0.08] text-zinc-300 hover:bg-white/5'
+                    } cursor-pointer`}
                 >
                   {a.san}
                   {a.name ? ` · ${a.name.split(':').pop()?.trim()}` : ''}
-                </span>
+                  </button>
               ))}
             </div>
+              <p className="mt-2 text-[10px] text-zinc-500">Choose a reply to branch this lesson and see what follows.</p>
           </div>
         )}
       </div>

@@ -10,6 +10,8 @@ import { tryMoveUci, uciToSan } from '../../utils/chessHelpers';
 import { SOUND_TOLERANCE_CP } from './openingStats';
 import { detectImmediateThreats, detectMoveMotif } from '../../analysis/tacticalMotifs';
 import { findPlaybook, OPENING_PLAYBOOKS, type PlaybookVariation } from './playbooks';
+import { matchOpeningQuery } from './openingSearch';
+import { getOpeningInfo } from '../../data/openingEncyclopedia';
 
 export interface OpeningGuide {
   plan: string;
@@ -453,6 +455,8 @@ export interface VariationLine {
   steps: LessonStep[];
   /** 1-based ply where this variation diverges from the main line (null for the main line). */
   branchPly: number | null;
+  /** Book popularity of the opponent's first reply after the opening setup. */
+  opponentPopularity: number;
 }
 
 export interface VariationDeck {
@@ -465,6 +469,14 @@ export interface VariationDeck {
   watchOut: string;
   curated: boolean;
   variations: VariationLine[];
+}
+
+/** Put variations opponents choose most often first; ties keep the deck's teaching order. */
+export function orderVariationsForLearning(variations: VariationLine[]): VariationLine[] {
+  return variations
+    .map((variation, index) => ({ variation, index }))
+    .sort((a, b) => b.variation.opponentPopularity - a.variation.opponentPopularity || a.index - b.index)
+    .map(({ variation }) => variation);
 }
 
 function firstDivergencePly(a: string[], b: string[]): number | null {
@@ -502,6 +514,7 @@ export function buildVariationDeck(
   const playbook = findPlaybook(resolvedName, baseUcis, color);
   if (playbook) {
     const mainUcis = playbook.variations[0]?.ucis ?? [];
+    const openingNode = tree.walk(playbook.baseUcis);
     const variations: VariationLine[] = playbook.variations.map((v, idx) => ({
       id: v.id,
       title: v.title,
@@ -510,6 +523,7 @@ export function buildVariationDeck(
       ucis: v.ucis,
       steps: buildStepsFromUcis(tree, v.ucis, color, v.notes),
       branchPly: idx === 0 ? null : firstDivergencePly(mainUcis, v.ucis),
+      opponentPopularity: openingNode === null ? 0 : tree.children(openingNode).find((child) => child.uci === v.ucis[playbook.baseUcis.length])?.size ?? 0,
     }));
     return {
       name: playbook.name,
@@ -644,6 +658,10 @@ export function buildVariationDeck(
       ucis: item.ucis,
       steps,
       branchPly: idx === 0 ? null : firstDivergencePly(mainLine, item.ucis),
+      opponentPopularity: (() => {
+        const node = tree.walk(baseUcis);
+        return node === null ? 0 : tree.children(node).find((child) => child.uci === item.ucis[baseUcis.length])?.size ?? 0;
+      })(),
     };
   });
 
@@ -667,6 +685,8 @@ export interface OpeningSearchHit {
   color: Color;
   hasPlaybook: boolean;
   lineCount: number;
+  whyPlay: string;
+  reason?: string;
 }
 
 function pgnToUcis(pgn: string): string[] {
@@ -689,77 +709,110 @@ function pgnToUcis(pgn: string): string[] {
   return out;
 }
 
-/** Searches openings by name or ECO (handles common spelling aliases like "england" -> "Englund"). */
+/** Searches openings by name, typo-tolerant fuzzy text, aliases ("england", "fried liver", "scandi"), ECO, or moves ("1.d4 e5"). */
 export function searchOpenings(tree: OpeningTree, query: string, limit = 10): OpeningSearchHit[] {
-  const raw = query.trim().toLowerCase();
-  if (!raw) return [];
-  const normalized = raw.replace(/\bengland\b/g, 'englund');
-  const terms = normalized.split(/\s+/).filter(Boolean);
-  const matches = (s: string) => {
-    const low = s.toLowerCase();
-    return terms.every((t) => low.includes(t));
-  };
+  if (!query.trim()) return [];
 
-  const results: OpeningSearchHit[] = [];
+  const scored: (OpeningSearchHit & { score: number })[] = [];
   const seen = new Set<string>();
 
   // 1. Curated playbooks first!
   for (const pb of OPENING_PLAYBOOKS) {
-    if (matches(`${pb.name} ${pb.eco}`)) {
+    const info = getOpeningInfo(pb.name, { defaultColor: pb.color });
+    const firstUcis = pb.baseUcis;
+    const ch = new Chess();
+    const pgnParts: string[] = [];
+    firstUcis.forEach((u, i) => {
+      const m = tryMoveUci(ch, u);
+      if (m) pgnParts.push(m.color === 'w' ? `${Math.floor(i / 2) + 1}. ${m.san}` : m.san);
+    });
+    const m = matchOpeningQuery(
+      {
+        name: pb.name,
+        eco: pb.eco,
+        pgn: pgnParts.join(' '),
+        chapters: pb.variations.map((v) => v.title),
+        famousPlayers: info.famousPlayers,
+        style: info.style,
+        whyPlay: info.whyPlay,
+        hasPlaybook: true,
+      },
+      query
+    );
+    if (m) {
       seen.add(pb.name.toLowerCase());
-      results.push({
+      scored.push({
         name: pb.name,
         eco: pb.eco,
         ucis: pb.baseUcis,
         color: pb.color,
         hasPlaybook: true,
         lineCount: pb.variations.length,
+        whyPlay: info.whyPlay,
+        reason: m.reason,
+        score: m.score + 15,
       });
     }
   }
 
-  // 2. Group tree families so results are clean openings rather than 10 duplicate sub-lines.
-  const families = new Map<string, { entry: NameEntry; count: number }>();
+  // 2. Group tree families so results are clean openings rather than duplicate sub-lines.
+  const families = new Map<string, { entry: NameEntry; count: number; chapters: string[] }>();
   for (const e of tree.names) {
-    const family = e.n.split(':')[0].trim();
+    const rawFamily = e.n.split(':')[0].trim();
+    if (rawFamily === 'Formation') continue;
+    const family =
+      rawFamily === "Queen's Gambit Declined"
+        ? rawFamily
+        : rawFamily.replace(/,\s*with\s+.+$/i, '').replace(/\s+(Accepted|Declined)$/i, '').trim() || rawFamily;
+    const sub = e.n.includes(':') ? e.n.split(':').slice(1).join(':').trim() : '';
     const cur = families.get(family);
     if (!cur) {
-      families.set(family, { entry: e, count: 1 });
+      families.set(family, { entry: e, count: 1, chapters: sub ? [sub] : [] });
     } else {
       cur.count += 1;
+      if (sub && cur.chapters.length < 25) cur.chapters.push(sub);
       if (e.l < cur.entry.l) cur.entry = e;
     }
   }
 
-  const familyMatches: { family: string; entry: NameEntry; count: number }[] = [];
-  for (const [family, info] of families) {
+  for (const [family, data] of families) {
     if (seen.has(family.toLowerCase())) continue;
-    if (matches(`${family} ${info.entry.e}`)) {
-      familyMatches.push({ family, entry: info.entry, count: info.count });
+    const isBlack =
+      family === "Queen's Gambit Declined" ||
+      /defen[cs]e|countergambit/i.test(family) ||
+      (/gambit/i.test(family) && data.entry.l % 2 === 0);
+    const defaultColor: Color = isBlack ? 'b' : 'w';
+    const info = getOpeningInfo(family, { defaultColor, pgn: data.entry.p });
+    const m = matchOpeningQuery(
+      {
+        name: family,
+        eco: data.entry.e,
+        pgn: data.entry.p,
+        chapters: data.chapters,
+        famousPlayers: info.famousPlayers,
+        style: info.style,
+        whyPlay: info.whyPlay,
+        hasPlaybook: false,
+      },
+      query
+    );
+    if (m) {
+      scored.push({
+        name: family,
+        eco: data.entry.e,
+        ucis: pgnToUcis(data.entry.p),
+        color: defaultColor,
+        hasPlaybook: false,
+        lineCount: data.count,
+        whyPlay: info.whyPlay,
+        reason: m.reason,
+        score: m.score + Math.min(8, Math.log10(data.count + 1) * 4),
+      });
     }
   }
-  familyMatches.sort((a, b) => {
-    const aStarts = a.family.toLowerCase().startsWith(normalized) ? 0 : 1;
-    const bStarts = b.family.toLowerCase().startsWith(normalized) ? 0 : 1;
-    return aStarts - bStarts || b.count - a.count;
-  });
 
-  for (const fm of familyMatches) {
-    if (results.length >= limit) break;
-    const isBlack =
-      /defen[cs]e|countergambit/i.test(fm.family) ||
-      (/gambit/i.test(fm.family) && fm.entry.l % 2 === 0);
-    results.push({
-      name: fm.family,
-      eco: fm.entry.e,
-      ucis: pgnToUcis(fm.entry.p),
-      color: isBlack ? 'b' : 'w',
-      hasPlaybook: false,
-      lineCount: fm.count,
-    });
-  }
-
-  return results.slice(0, limit);
+  scored.sort((a, b) => b.score - a.score || b.lineCount - a.lineCount);
+  return scored.slice(0, limit).map(({ score: _s, ...hit }) => hit);
 }
 
 export interface Question {

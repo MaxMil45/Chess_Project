@@ -306,6 +306,7 @@ export interface ActivityDay {
 
 export type ActiveTab =
   | 'dashboard'
+  | 'train'
   | 'situations'
   | 'tactics'
   | 'pawn-races'

@@ -101,6 +101,7 @@ export const OpeningPlayView: React.FC<Props> = ({ active, request, onNemesisUpd
   const [variety, setVariety] = useState<Variety>('fresh');
   const [soundOnly, setSoundOnly] = useState(true);
   const [showBook, setShowBook] = useState(true);
+  const [exploreBothSides, setExploreBothSides] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
 
@@ -382,13 +383,15 @@ export const OpeningPlayView: React.FC<Props> = ({ active, request, onNemesisUpd
       setThinking(false);
       setFeedback({
         type: 'info',
-        text: `You are ${myColor === 'w' ? 'White' : 'Black'} in the ${name}. Play on — every game the opponent can pick a different variation.`,
+        text: exploreBothSides
+          ? `Explore mode: move either White or Black in the ${name}. Take back at any time to test a different branch.`
+          : `You are ${myColor === 'w' ? 'White' : 'Black'} in the ${name}. Play on — every game the opponent can pick a different variation.`,
       });
       sync();
 
-      if (g.chess.turn() !== myColor) void opponentTurn(g, token);
+      if (!exploreBothSides && g.chess.turn() !== myColor) void opponentTurn(g, token);
     },
-    [tree, applyMove, sync, opponentTurn]
+    [tree, applyMove, sync, opponentTurn, exploreBothSides]
   );
 
   // Launch from outside (the Explorer's "Play this opening").
@@ -403,7 +406,7 @@ export const OpeningPlayView: React.FC<Props> = ({ active, request, onNemesisUpd
   const handleUserMove = useCallback(
     async (from: string, to: string, promotion?: string) => {
       const g = gameRef.current;
-      if (!tree || !g || g.over || thinking || g.chess.turn() !== g.color) return;
+      if (!tree || !g || g.over || thinking || (!exploreBothSides && g.chess.turn() !== g.color)) return;
       const token = g.token;
       const fenBefore = g.chess.fen();
       const curNode = g.trail[g.trail.length - 1];
@@ -413,6 +416,12 @@ export const OpeningPlayView: React.FC<Props> = ({ active, request, onNemesisUpd
       if (!res) return;
       setHint(null);
       sync();
+
+      if (exploreBothSides) {
+        if (finishIfOver(g)) return;
+        setFeedback({ type: 'info', text: `${res.mv.color === 'w' ? 'White' : 'Black'} played ${res.mv.san}. Choose either side's next move to explore another branch.` });
+        return;
+      }
 
       if (res.inBook && res.childInfo) {
         const d = res.childInfo.delta;
@@ -512,7 +521,7 @@ export const OpeningPlayView: React.FC<Props> = ({ active, request, onNemesisUpd
 
       await opponentTurn(g, token);
     },
-    [tree, thinking, coachMode, applyMove, sync, finishIfOver, opponentTurn, onNemesisUpdated, scopeName]
+    [tree, thinking, coachMode, exploreBothSides, applyMove, sync, finishIfOver, opponentTurn, onNemesisUpdated, scopeName]
   );
 
   // ───────── controls ─────────
@@ -636,7 +645,7 @@ export const OpeningPlayView: React.FC<Props> = ({ active, request, onNemesisUpd
       ? [moves[viewPly - 1].uci.slice(0, 2), moves[viewPly - 1].uci.slice(2, 4)]
       : null;
   const boardEval: EvalScore | null = node !== null ? { type: 'cp', value: tree.evalOf(node) } : engineEval;
-  const myTurn = phase === 'playing' && new Chess(fen).turn() === color;
+  const myTurn = phase === 'playing' && (exploreBothSides || new Chess(fen).turn() === color);
   const canMove = phase === 'playing' && !thinking && !blunderPause && myTurn && viewPly === moves.length;
   const coachThreats =
     coachMode && canMove
@@ -650,9 +659,9 @@ export const OpeningPlayView: React.FC<Props> = ({ active, request, onNemesisUpd
   ];
 
   return (
-    <div className="h-full flex min-h-0 bg-[#161512] text-[#e8e6e1]">
+    <div className="h-full min-h-0 flex flex-col lg:flex-row overflow-y-auto lg:overflow-hidden bg-[#161512] text-[#e8e6e1]">
       {/* ───────── Setup column ───────── */}
-      <div className="w-[280px] xl:w-[300px] shrink-0 bg-[#1d1c19] border-r border-white/[0.07] flex flex-col min-h-0">
+      <div className="w-full lg:w-[280px] xl:w-[300px] shrink-0 bg-[#1d1c19] border-b lg:border-b-0 lg:border-r border-white/[0.07] flex flex-col min-h-0 max-h-[42vh] lg:max-h-none">
         <div className="p-3.5 border-b border-white/[0.07]">
           <h2 className="text-sm font-bold text-white tracking-tight">Play</h2>
           <p className="text-[11px] text-zinc-400">A full game from your opening. The opponent varies its replies.</p>
@@ -743,6 +752,28 @@ export const OpeningPlayView: React.FC<Props> = ({ active, request, onNemesisUpd
               ))}
             </div>
           </div>
+
+          <label className="flex items-start gap-2 rounded-xl bg-[#262522] border border-white/[0.06] p-2.5 text-[11px] text-zinc-300 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={exploreBothSides}
+              onChange={(e) => {
+                const enabled = e.target.checked;
+                setExploreBothSides(enabled);
+                if (phase !== 'playing') return;
+                tokenRef.current += 1;
+                stockfishEngine.stop();
+                setThinking(false);
+                setBlunderPause(null);
+                const game = gameRef.current;
+                if (!enabled && game && !game.over && game.chess.turn() !== game.color) {
+                  void opponentTurn(game, tokenRef.current);
+                }
+              }}
+              className="accent-[#81b64c] mt-0.5"
+            />
+            <span><strong className="text-white">Explore both sides</strong><br />Move White and Black yourself to try different branches.</span>
+          </label>
 
           <div>
             <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-500 mb-1.5 flex justify-between">
@@ -852,7 +883,7 @@ export const OpeningPlayView: React.FC<Props> = ({ active, request, onNemesisUpd
       </div>
 
       {/* ───────── Board column ───────── */}
-      <div className="flex-1 min-w-0 flex flex-col items-center p-4 lg:p-6 overflow-y-auto">
+      <div className="flex-1 min-w-0 min-h-[min(620px,75vh)] lg:min-h-0 flex flex-col items-center p-3 sm:p-4 lg:p-6 overflow-y-auto">
         {phase === 'idle' ? (
           <div className="h-full flex flex-col items-center justify-center text-center gap-3 max-w-md">
             <BookOpen className="w-8 h-8 text-[#81b64c]" />
@@ -861,7 +892,9 @@ export const OpeningPlayView: React.FC<Props> = ({ active, request, onNemesisUpd
             </h3>
             <p className="text-xs text-zinc-400 leading-relaxed">
               {scopeName
-                ? 'Pick your side and press Start game. The opponent answers with a different book variation each game, and when the book runs out Stockfish keeps playing, so you always finish a whole game.'
+                ? exploreBothSides
+                  ? 'Choose a side and press Start game. Move either colour yourself to explore the opening tree branch by branch.'
+                  : 'Pick your side and press Start game. The opponent answers with a different book variation each game, and when the book runs out Stockfish keeps playing, so you always finish a whole game.'
                 : 'Open an opening course to see every variation, or play one of your saved openings.'}
             </p>
             {!scopeName && (
@@ -919,7 +952,7 @@ export const OpeningPlayView: React.FC<Props> = ({ active, request, onNemesisUpd
                   orientation={orientation}
                   theme={boardTheme}
                   interactive={canMove}
-                  allowedColor={color}
+                  allowedColor={exploreBothSides ? 'both' : color}
                   lastMove={lastMoveSquares}
                   onMove={handleUserMove}
                   customArrows={arrows}
@@ -1003,7 +1036,7 @@ export const OpeningPlayView: React.FC<Props> = ({ active, request, onNemesisUpd
       </div>
 
       {/* ───────── Book + moves column ───────── */}
-      <div className="w-[320px] xl:w-[350px] shrink-0 bg-[#1e1d1a] border-l border-white/[0.07] flex flex-col min-h-0">
+      <div className="w-full lg:w-[320px] xl:w-[350px] shrink-0 bg-[#1e1d1a] border-t lg:border-t-0 lg:border-l border-white/[0.07] flex flex-col min-h-0 max-h-[55vh] lg:max-h-none">
         <div className="p-3 border-b border-white/[0.07] space-y-2.5 overflow-y-auto max-h-[58%]">
           {phase === 'idle' ? (
             <div className="text-[11px] text-zinc-500">

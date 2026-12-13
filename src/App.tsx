@@ -9,34 +9,22 @@ import type { ImportedGame } from './features/review/chesscom';
 import type { MistakeTag } from './types/chess';
 import { isValidTab, parseLocation, replaceRoute, type AppRoute } from './utils/navigation';
 
-const ENGINE_TABS = new Set(['situations', 'pawn-races', 'openings', 'review', 'nemesis', 'playground']);
+const ENGINE_TABS = new Set(['openings', 'review', 'playground']);
 
 /** Room code from an invite link (?room=CODE), read once at startup. */
 const INITIAL_ROOM = new URLSearchParams(window.location.search).get('room');
 
-const SituationsView = lazy(() =>
-  import('./features/situations/SituationsView').then((m) => ({ default: m.SituationsView }))
-);
-const TacticsHub = lazy(() =>
-  import('./features/tactics/TacticsHub').then((m) => ({ default: m.TacticsHub }))
-);
-const PawnRacesView = lazy(() =>
-  import('./features/pawn-races/PawnRacesView').then((m) => ({ default: m.PawnRacesView }))
+const TrainingHub = lazy(() =>
+  import('./features/training/TrainingHub').then((m) => ({ default: m.TrainingHub }))
 );
 const OpeningsHub = lazy(() =>
   import('./features/openings/OpeningsHub').then((m) => ({ default: m.OpeningsHub }))
-);
-const VisionGymView = lazy(() =>
-  import('./features/vision/VisionGymView').then((m) => ({ default: m.VisionGymView }))
 );
 const GameReviewView = lazy(() =>
   import('./features/review/GameReviewView').then((m) => ({ default: m.GameReviewView }))
 );
 const StatsView = lazy(() =>
   import('./features/stats/StatsView').then((m) => ({ default: m.StatsView }))
-);
-const NemesisView = lazy(() =>
-  import('./features/nemesis/NemesisView').then((m) => ({ default: m.NemesisView }))
 );
 const PlaygroundView = lazy(() =>
   import('./features/playground/PlaygroundView').then((m) => ({ default: m.PlaygroundView }))
@@ -146,22 +134,14 @@ export const App: React.FC = () => {
                 onReviewGame={handleReviewGame}
               />
             )}
-            {activeTab === 'tactics' && (
-              <TacticsHub
+            {activeTab === 'train' && (
+              <TrainingHub
+                initialSituationId={jumpSituationId}
+                initialPawnRaceId={jumpPawnRaceId}
+                initialNemesis={jumpNemesis}
                 onNemesisUpdated={refreshNemesisCount}
                 onEngineReady={() => setEngineReady(true)}
-              />
-            )}
-            {activeTab === 'situations' && (
-              <SituationsView
-                initialDrillId={jumpSituationId}
-                onNemesisUpdated={refreshNemesisCount}
-              />
-            )}
-            {activeTab === 'pawn-races' && (
-              <PawnRacesView
-                initialPuzzleId={jumpPawnRaceId}
-                onNemesisUpdated={refreshNemesisCount}
+                onJumpToSituation={handleJumpToSituation}
               />
             )}
             {activeTab === 'openings' && (
@@ -172,8 +152,9 @@ export const App: React.FC = () => {
                 onTrainLine={(repId, lineId) => setJumpOpening({ repId, lineId })}
               />
             )}
-            {activeTab === 'vision' && <VisionGymView />}
-            {activeTab === 'playground' && <PlaygroundView initialRoom={INITIAL_ROOM} />}
+            {activeTab === 'playground' && (
+              <PlaygroundView initialRoom={INITIAL_ROOM} onPracticeOpening={() => setActiveTab('openings', 'play')} />
+            )}
             {activeTab === 'review' && (
               <GameReviewView
                 onNemesisUpdated={refreshNemesisCount}
@@ -185,13 +166,6 @@ export const App: React.FC = () => {
               />
             )}
             {activeTab === 'stats' && <StatsView onJumpToCourse={handleJumpToCourse} />}
-            {activeTab === 'nemesis' && (
-              <NemesisView
-                onNemesisUpdated={refreshNemesisCount}
-                initialFilter={jumpNemesis}
-                onJumpToSituation={handleJumpToSituation}
-              />
-            )}
             {activeTab === 'settings' && (
               <SettingsView onDataChanged={refreshNemesisCount} />
             )}

@@ -2,6 +2,7 @@ import type { ActiveTab } from '../types/chess';
 
 const VALID_TABS = new Set<ActiveTab>([
   'dashboard',
+  'train',
   'situations',
   'tactics',
   'pawn-races',
@@ -14,6 +15,8 @@ const VALID_TABS = new Set<ActiveTab>([
   'playground',
 ]);
 
+const TRAIN_SUBTABS = new Set<ActiveTab>(['tactics', 'situations', 'pawn-races', 'vision', 'nemesis']);
+
 export interface AppRoute {
   tab: ActiveTab;
   section: string | null;
@@ -23,13 +26,22 @@ export function isValidTab(value: unknown): value is ActiveTab {
   return typeof value === 'string' && VALID_TABS.has(value as ActiveTab);
 }
 
+/** Normalizes legacy/shortcut training tabs into the unified `train` hub route. */
+export function normalizeRoute(tab: ActiveTab, section: string | null = null): AppRoute {
+  if (TRAIN_SUBTABS.has(tab)) {
+    const sub = section ? `${tab}:${section}` : tab;
+    return { tab: 'train', section: sub === 'tactics' ? null : sub };
+  }
+  return { tab, section: section ?? null };
+}
+
 /** Reads the active tab and optional sub-section from the URL hash (or ?room= invite link). */
 export function parseLocation(loc: Pick<Location, 'hash' | 'search'> = window.location): AppRoute {
   const rawHash = loc.hash.replace(/^#\/?/, '').trim();
   if (rawHash) {
     const [rawTab, rawSection] = rawHash.split('/');
     if (isValidTab(rawTab)) {
-      return { tab: rawTab, section: rawSection ? decodeURIComponent(rawSection) : null };
+      return normalizeRoute(rawTab, rawSection ? decodeURIComponent(rawSection) : null);
     }
   }
   if (new URLSearchParams(loc.search).get('room')) {
@@ -39,26 +51,29 @@ export function parseLocation(loc: Pick<Location, 'hash' | 'search'> = window.lo
 }
 
 export function buildLocationUrl(tab: ActiveTab, section: string | null): string {
+  const norm = normalizeRoute(tab, section);
   const url = new URL(window.location.href);
-  if (tab !== 'playground') {
+  if (norm.tab !== 'playground') {
     url.searchParams.delete('room');
   }
-  if (tab === 'dashboard' && !section) {
+  if (norm.tab === 'dashboard' && !norm.section) {
     url.hash = '';
   } else {
-    url.hash = section ? `#${tab}/${encodeURIComponent(section)}` : `#${tab}`;
+    url.hash = norm.section ? `#${norm.tab}/${encodeURIComponent(norm.section)}` : `#${norm.tab}`;
   }
   return `${url.pathname}${url.search}${url.hash}`;
 }
 
 export function pushRoute(tab: ActiveTab, section: string | null): void {
   if (typeof window === 'undefined') return;
-  const nextUrl = buildLocationUrl(tab, section);
-  window.history.pushState({ tab, section } satisfies AppRoute, '', nextUrl);
+  const norm = normalizeRoute(tab, section);
+  const nextUrl = buildLocationUrl(norm.tab, norm.section);
+  window.history.pushState(norm satisfies AppRoute, '', nextUrl);
 }
 
 export function replaceRoute(tab: ActiveTab, section: string | null): void {
   if (typeof window === 'undefined') return;
-  const nextUrl = buildLocationUrl(tab, section);
-  window.history.replaceState({ tab, section } satisfies AppRoute, '', nextUrl);
+  const norm = normalizeRoute(tab, section);
+  const nextUrl = buildLocationUrl(norm.tab, norm.section);
+  window.history.replaceState(norm satisfies AppRoute, '', nextUrl);
 }

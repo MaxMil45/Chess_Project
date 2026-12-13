@@ -1,14 +1,10 @@
 import React from 'react';
 import {
   LayoutDashboard,
-  Swords,
   Zap,
-  Flag,
   BookOpen,
-  Crosshair,
   FileSearch,
   BarChart3,
-  Flame,
   Settings,
   Cpu,
   Gamepad2,
@@ -19,42 +15,52 @@ import type { ActiveTab } from '../../types/chess';
 const NAV_ITEMS: {
   id: ActiveTab;
   label: string;
+  mobileLabel?: string;
   icon: React.FC<{ className?: string }>;
 }[] = [
   { id: 'dashboard', label: 'Home', icon: LayoutDashboard },
   { id: 'openings', label: 'Openings', icon: BookOpen },
-  { id: 'playground', label: 'Playground', icon: Gamepad2 },
-  { id: 'tactics', label: 'Tactics', icon: Zap },
-  { id: 'situations', label: 'Situations', icon: Swords },
-  { id: 'pawn-races', label: 'Pawn Races', icon: Flag },
-  { id: 'vision', label: 'Vision', icon: Crosshair },
+  { id: 'train', label: 'Train', icon: Zap },
+  { id: 'playground', label: 'Play', icon: Gamepad2 },
   { id: 'review', label: 'Review', icon: FileSearch },
   { id: 'stats', label: 'Stats', icon: BarChart3 },
-  { id: 'nemesis', label: 'Nemesis', icon: Flame },
   { id: 'settings', label: 'Settings', icon: Settings },
 ];
 
 function preloadTab(tab: ActiveTab): void {
   switch (tab) {
-    case 'situations': void import('../../features/situations/SituationsView'); break;
-    case 'tactics': void import('../../features/tactics/TacticsHub'); break;
-    case 'pawn-races': void import('../../features/pawn-races/PawnRacesView'); break;
-    case 'openings': void import('../../features/openings/OpeningsHub'); break;
-    case 'vision': void import('../../features/vision/VisionGymView'); break;
-    case 'review': void import('../../features/review/GameReviewView'); break;
-    case 'stats': void import('../../features/stats/StatsView'); break;
-    case 'nemesis': void import('../../features/nemesis/NemesisView'); break;
-    case 'settings': void import('../../features/settings/SettingsView'); break;
-    case 'playground': void import('../../features/playground/PlaygroundView'); break;
+    case 'train':
+      void import('../../features/training/TrainingHub');
+      break;
+    case 'openings':
+      void import('../../features/openings/OpeningsHub');
+      break;
+    case 'review':
+      void import('../../features/review/GameReviewView');
+      break;
+    case 'stats':
+      void import('../../features/stats/StatsView');
+      break;
+    case 'settings':
+      void import('../../features/settings/SettingsView');
+      break;
+    case 'playground':
+      void import('../../features/playground/PlaygroundView');
+      break;
   }
 }
 
 export const SidebarNav: React.FC = () => {
-  const { activeTab, setActiveTab, engineReady, nemesisDueCount } = useAppStore();
-  const engineNeeded = ['situations', 'pawn-races', 'openings', 'review', 'nemesis', 'playground'].includes(activeTab);
+  const { activeTab, activeSection, setActiveTab, engineReady, nemesisDueCount } = useAppStore();
+  const trainEngineSection = activeTab === 'train' && (
+    ['situations', 'pawn-races', 'nemesis'].includes(activeSection?.split(':')[0] ?? '') ||
+    ['motifs', 'mistakes'].includes(activeSection?.split(':')[1] ?? '')
+  );
+  const engineNeeded =
+    ['openings', 'review', 'playground'].includes(activeTab) || trainEngineSection;
 
   return (
-    <aside className="w-full h-[calc(4rem+env(safe-area-inset-bottom))] md:h-full md:w-[82px] shrink-0 bg-[#1e1d1a] border-t md:border-t-0 md:border-r border-white/[0.07] flex flex-row md:flex-col items-center px-2 md:px-0 py-1 md:py-3 pb-[env(safe-area-inset-bottom)] md:pb-3 select-none">
+    <aside className="w-full h-[calc(3.85rem+env(safe-area-inset-bottom))] md:h-full md:w-[82px] shrink-0 bg-[#1e1d1a] border-t md:border-t-0 md:border-r border-white/[0.07] flex flex-row md:flex-col items-center px-1 md:px-0 py-1 md:py-3 pb-[env(safe-area-inset-bottom)] md:pb-3 select-none">
       {/* Brand Mark */}
       <button
         onClick={() => setActiveTab('dashboard')}
@@ -69,8 +75,11 @@ export const SidebarNav: React.FC = () => {
         </span>
       </button>
 
-      {/* Nav Items */}
-      <nav aria-label="Main navigation" className="flex-1 min-w-0 flex flex-row md:flex-col gap-1 md:gap-1.5 w-full px-0 md:px-1.5 overflow-x-auto md:overflow-visible">
+      {/* Nav Items — 7 items fit on one mobile screen with zero horizontal scrolling */}
+      <nav
+        aria-label="Main navigation"
+        className="flex-1 min-w-0 grid grid-cols-7 md:flex md:flex-col gap-0.5 md:gap-1.5 w-full px-0 md:px-1.5"
+      >
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
           const active = activeTab === item.id;
@@ -82,7 +91,7 @@ export const SidebarNav: React.FC = () => {
               onFocus={() => preloadTab(item.id)}
               aria-current={active ? 'page' : undefined}
               title={item.label}
-              className={`relative shrink-0 min-w-[58px] md:min-w-0 flex flex-col items-center justify-center gap-0.5 md:gap-1 py-1.5 md:py-2.5 px-1 rounded-xl transition cursor-pointer ${
+              className={`relative min-w-0 flex flex-col items-center justify-center gap-0.5 md:gap-1 py-1.5 md:py-2.5 px-0.5 md:px-1 rounded-xl transition cursor-pointer ${
                 active
                   ? 'bg-[#2c2a26] text-white'
                   : 'text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.04]'
@@ -93,13 +102,16 @@ export const SidebarNav: React.FC = () => {
               )}
               <div className="relative">
                 <Icon className={`w-5 h-5 ${active ? 'text-[#81b64c]' : ''}`} />
-                {item.id === 'nemesis' && nemesisDueCount > 0 && (
-                  <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center">
+                {item.id === 'train' && nemesisDueCount > 0 && (
+                  <span className="absolute -top-1.5 -right-2.5 min-w-[15px] h-3.5 px-1 rounded-full bg-rose-500 text-white text-[9px] font-bold flex items-center justify-center">
                     {nemesisDueCount > 99 ? '99+' : nemesisDueCount}
                   </span>
                 )}
               </div>
-              <span className="text-[9px] md:text-[10px] font-semibold tracking-tight whitespace-nowrap">{item.label}</span>
+              <span className="text-[9px] md:text-[10px] font-semibold tracking-tight truncate max-w-full">
+                <span className="md:hidden">{item.mobileLabel ?? item.label}</span>
+                <span className="hidden md:inline">{item.label}</span>
+              </span>
             </button>
           );
         })}
@@ -111,8 +123,8 @@ export const SidebarNav: React.FC = () => {
         title={
           engineReady
             ? 'Stockfish 19 WASM ready in a local Web Worker'
-            : activeTab === 'tactics'
-              ? 'Stockfish starts when you open Motifs & Survival'
+            : activeTab === 'train' && !trainEngineSection
+              ? 'Stockfish starts when you open Situations, Pawn Races, Nemesis, or Motifs'
             : engineNeeded
               ? 'Starting the local Stockfish engine...'
               : 'Stockfish loads when you open an analysis or training view'

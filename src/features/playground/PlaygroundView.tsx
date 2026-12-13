@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Chess } from 'chess.js';
 import {
   Bot,
+  BookOpen,
   ChevronLeft,
   ChevronRight,
   ChevronsLeft,
@@ -58,6 +59,7 @@ import {
 interface PlaygroundViewProps {
   /** Room code from a shared link (?room=CODE). */
   initialRoom?: string | null;
+  onPracticeOpening: () => void;
 }
 
 const NAME_KEY = 'kf-player-name';
@@ -97,7 +99,7 @@ function defaultName(account: string | undefined): string {
   return account || `Guest ${CLIENT_ID.slice(0, 4).toUpperCase()}`;
 }
 
-export const PlaygroundView: React.FC<PlaygroundViewProps> = ({ initialRoom = null }) => {
+export const PlaygroundView: React.FC<PlaygroundViewProps> = ({ initialRoom = null, onPracticeOpening }) => {
   const { boardTheme, showEvalBar, defaultAccount } = useAppStore();
 
   // ── board ──
@@ -495,17 +497,25 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({ initialRoom = nu
         <div className="w-full lg:max-w-[600px] space-y-3">
           <div className="flex items-end justify-between gap-3">
             <div className="min-w-0">
-              <h1 className="text-xl font-extrabold text-white tracking-tight">Playground</h1>
+              <h1 className="text-xl font-extrabold text-white tracking-tight">Play</h1>
               <p className="text-[11px] text-zinc-400 truncate">
                 {openingName ? `${openingName.e} · ${openingName.n}` : board.startFen === START_FEN ? 'Starting position' : 'Custom position'}
                 {thinking && ' · Stockfish is thinking…'}
               </p>
             </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                onClick={onPracticeOpening}
+                className="px-2.5 py-1.5 rounded-lg bg-[#262522] hover:bg-[#33312d] text-zinc-200 text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer"
+              >
+                <BookOpen className="w-3.5 h-3.5 text-[#9ad163]" /> Opening practice
+              </button>
             {showLines && evalScore && (
               <div className="text-xs font-mono text-zinc-300 px-2 py-1 rounded-lg bg-[#23221e] shrink-0">
                 {formatEvalScore(evalScore)}
               </div>
             )}
+            </div>
           </div>
 
           <div className="flex gap-2.5">

@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import type { ActiveTab, BoardTheme } from '../types/chess';
 import { soundFX } from '../utils/sound';
-import { parseLocation, pushRoute } from '../utils/navigation';
+import { normalizeRoute, parseLocation, pushRoute } from '../utils/navigation';
 
 export type AccountSite = 'chesscom' | 'lichess';
 
@@ -76,11 +76,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   defaultAccount: loadDefaultAccount(),
 
   setActiveTab: (activeTab, section = null) => {
-    const nextSection = section ?? null;
+    const norm = normalizeRoute(activeTab, section ?? null);
     const cur = get();
-    if (cur.activeTab === activeTab && cur.activeSection === nextSection) return;
-    pushRoute(activeTab, nextSection);
-    set({ activeTab, activeSection: nextSection });
+    if (cur.activeTab === norm.tab && cur.activeSection === norm.section) return;
+    pushRoute(norm.tab, norm.section);
+    set({ activeTab: norm.tab, activeSection: norm.section });
   },
   setActiveSection: (section) => {
     const cur = get();
@@ -89,7 +89,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     pushRoute(cur.activeTab, nextSection);
     set({ activeSection: nextSection });
   },
-  syncFromHistory: (activeTab, activeSection) => set({ activeTab, activeSection }),
+  syncFromHistory: (activeTab, activeSection) => {
+    const norm = normalizeRoute(activeTab, activeSection);
+    set({ activeTab: norm.tab, activeSection: norm.section });
+  },
   setBoardTheme: (boardTheme) => {
     localStorage.setItem('kf-board-theme', boardTheme);
     set({ boardTheme });

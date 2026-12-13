@@ -36,6 +36,7 @@ import {
 } from './courses';
 import { buildVariationDeck, type VariationLine } from './learn';
 import { loadAllMastery, type VariationMastery } from './mastery';
+import { matchOpeningQuery } from './openingSearch';
 import { findPlaybookByName } from './playbooks';
 import { coverage, loadVisits, pgnToUcis } from './openingStats';
 import { removeSaved, saveOpening, savedId, useSavedOpenings, type SavedOpening } from './savedOpenings';
@@ -237,11 +238,10 @@ export const CoursesView: React.FC<Props> = ({
     [byName]
   );
 
-  // Filtered catalog list (supports "england" -> "englund" alias!).
+  // Filtered catalog list using smart fuzzy, alias, diacritic-insensitive, and move-based search.
   const matches = useMemo(() => {
-    const q = query.trim().toLowerCase().replace(/\bengland\b/g, 'englund');
+    const q = query.trim();
     const all = [...courses].sort((a, b) => {
-      // Float Coach Playbooks to the top when browsing filtered views.
       const aPb = findPlaybookByName(a.name) ? 0 : 1;
       const bPb = findPlaybookByName(b.name) ? 0 : 1;
       return aPb - bPb || a.name.localeCompare(b.name);
@@ -260,25 +260,29 @@ export const CoursesView: React.FC<Props> = ({
 
     if (!q) return { list: filtered, via: new Map<string, string>() };
     const via = new Map<string, string>();
-    const list = filtered.filter((c) => {
+    const scored: { course: Course; score: number }[] = [];
+    for (const c of filtered) {
       const info = courseInfoMap.get(c.name);
-      if (
-        c.name.toLowerCase().includes(q) ||
-        c.eco.toLowerCase() === q ||
-        info?.famousPlayers.some((p) => p.toLowerCase().includes(q)) ||
-        info?.style.toLowerCase().includes(q)
-      ) {
-        return true;
+      const m = matchOpeningQuery(
+        {
+          name: c.name,
+          eco: c.eco,
+          pgn: c.entry.p,
+          chapters: c.chapters.map((ch) => ch.title),
+          famousPlayers: info?.famousPlayers,
+          style: info?.style,
+          whyPlay: info?.whyPlay,
+          hasPlaybook: Boolean(findPlaybookByName(c.name)),
+        },
+        q
+      );
+      if (m) {
+        if (m.reason) via.set(c.name, m.reason);
+        scored.push({ course: c, score: m.score });
       }
-      const ch = c.chapters.find((x) => x.title.toLowerCase().includes(q));
-      if (ch) {
-        via.set(c.name, ch.title);
-        return true;
-      }
-      return false;
-    });
-    list.sort((a, b) => Number(b.name.toLowerCase().includes(q)) - Number(a.name.toLowerCase().includes(q)));
-    return { list, via };
+    }
+    scored.sort((a, b) => b.score - a.score || b.course.lineCount - a.course.lineCount);
+    return { list: scored.map((s) => s.course), via };
   }, [courses, courseInfoMap, query, sideFilter, subFilter]);
 
   useEffect(() => setLimit(36), [query, sideFilter, subFilter]);
@@ -424,7 +428,7 @@ export const CoursesView: React.FC<Props> = ({
                   <span className="text-[11px] font-mono text-zinc-500">{course.eco}</span>
                 </div>
                 <h1 className="text-2xl font-extrabold text-white tracking-tight">{course.name}</h1>
-                <p className="text-xs text-zinc-300 leading-relaxed max-w-2xl">{courseInfo.tagline}</p>
+                <p className="text-xs text-zinc-200 font-medium leading-relaxed max-w-2xl">{courseInfo.whyPlay}</p>
               </div>
 
               <button
@@ -496,17 +500,37 @@ export const CoursesView: React.FC<Props> = ({
               </div>
             </div>
 
+            {/* Why Play This Opening — Concrete Goals & Traps BEFORE memorizing moves */}
+            <div className="space-y-2.5">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-[#9ad163] flex items-center gap-1.5">
+                <Target className="w-3.5 h-3.5" /> Why play {course.name}? — What you’re hunting for
+              </div>
+              <div className="grid sm:grid-cols-3 gap-2.5">
+                {courseInfo.keyGoals.map((g, i) => (
+                  <div key={g.label} className="rounded-xl bg-[#161512] border border-white/[0.06] p-3 space-y-1">
+                    <div className="text-xs font-extrabold text-white flex items-center gap-1.5">
+                      <span className="w-4 h-4 rounded-md bg-[#81b64c]/20 text-[#9ad163] text-[10px] font-mono font-bold flex items-center justify-center shrink-0">
+                        {i + 1}
+                      </span>
+                      <span className="truncate">{g.label}</span>
+                    </div>
+                    <p className="text-[11px] text-zinc-400 leading-snug">{g.detail}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+
             {/* The Big Idea & Watch Out */}
             <div className="grid sm:grid-cols-2 gap-3">
               <div className="rounded-xl bg-[#161512] border border-white/[0.05] p-3">
-                <div className="text-[10px] font-bold uppercase tracking-wider text-[#9ad163] mb-1">
-                  1. The Big Idea
+                <div className="text-[10px] font-bold uppercase tracking-wider text-sky-300 mb-1">
+                  Core Setup & Plan
                 </div>
                 <p className="text-xs text-zinc-300 leading-relaxed">{courseDeck.plan}</p>
               </div>
               <div className="rounded-xl bg-[#161512] border border-white/[0.05] p-3">
                 <div className="text-[10px] font-bold uppercase tracking-wider text-amber-400 mb-1">
-                  2. Watch Out For
+                  Watch Out For
                 </div>
                 <p className="text-xs text-zinc-300 leading-relaxed">{courseDeck.watchOut}</p>
               </div>
@@ -772,14 +796,23 @@ export const CoursesView: React.FC<Props> = ({
                 <b className="text-zinc-200">♚ Black</b> — study with the Coach, then drill all variations from Move 1.
               </p>
             </div>
-            <div className="relative ml-auto w-full sm:w-80">
-              <Search className="w-4 h-4 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2" />
+            <div className="relative ml-auto w-full sm:w-96">
+              <Search className="w-4 h-4 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search openings (Englund, Caro-Kann, Italian…)"
-                className="w-full pl-9 pr-3 py-2 rounded-xl bg-[#262522] border border-white/[0.08] text-xs text-zinc-100 placeholder:text-zinc-500 outline-none focus:border-[#81b64c]/60"
+                placeholder="Search by name, moves (1.d4 e5), trap (Fried Liver), or GM…"
+                className="w-full pl-9 pr-8 py-2 rounded-xl bg-[#262522] border border-white/[0.08] text-xs text-zinc-100 placeholder:text-zinc-500 outline-none focus:border-[#81b64c]/60"
               />
+              {query && (
+                <button
+                  onClick={() => setQuery('')}
+                  aria-label="Clear search"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-200 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
           </div>
 
@@ -1192,7 +1225,7 @@ const CourseCard: React.FC<{
           <div className="text-[10px] font-mono text-zinc-500 truncate mt-0.5">{compactMoves(course.entry.p)}</div>
         </div>
 
-        <p className="text-[11px] text-zinc-400 leading-snug line-clamp-2">{info.tagline}</p>
+        <p className="text-[11px] text-zinc-300 leading-snug line-clamp-2">{info.whyPlay}</p>
 
         {/* Bottom: Mastery bar (for playbooks) or WDL + footer */}
         <div className="mt-auto space-y-2 pt-1">
@@ -1232,7 +1265,7 @@ const CourseCard: React.FC<{
           </div>
         </div>
 
-        {via && <div className="text-[10px] text-[#9ad163] truncate">matches variation: {via}</div>}
+        {via && <div className="text-[10px] text-[#9ad163] truncate">Match: {via}</div>}
       </div>
     </button>
   );
