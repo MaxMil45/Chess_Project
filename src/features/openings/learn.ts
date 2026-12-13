@@ -12,6 +12,7 @@ import { detectImmediateThreats, detectMoveMotif } from '../../analysis/tactical
 import { findPlaybook, OPENING_PLAYBOOKS, type PlaybookVariation } from './playbooks';
 import { matchOpeningQuery } from './openingSearch';
 import { getOpeningInfo } from '../../data/openingEncyclopedia';
+import { stockfishEngine } from '../../engine/stockfishController';
 
 export interface OpeningGuide {
   plan: string;
@@ -457,6 +458,7 @@ export interface VariationLine {
   branchPly: number | null;
   /** Book popularity of the opponent's first reply after the opening setup. */
   opponentPopularity: number;
+  source?: 'engine';
 }
 
 export interface VariationDeck {
@@ -469,6 +471,62 @@ export interface VariationDeck {
   watchOut: string;
   curated: boolean;
   variations: VariationLine[];
+  generatedContinuation?: boolean;
+}
+
+/** Fill short or terminal book entries with labelled Stockfish continuations so they can teach a real line. */
+export async function extendShortDeck(tree: OpeningTree, deck: VariationDeck, minPlies = 10): Promise<VariationDeck> {
+  const extended: VariationLine[] = [];
+  let generatedAny = false;
+
+  for (const variation of deck.variations) {
+    if (variation.steps.length >= minPlies) {
+      extended.push(variation);
+      continue;
+    }
+
+    const fen = variation.steps.at(-1)?.fenAfter ?? new Chess().fen();
+    const analysis = await stockfishEngine.analyze({ fen, depth: 12, multipv: 4 });
+    const candidates: VariationLine[] = [];
+    const seen = new Set<string>();
+
+    for (const line of analysis.lines) {
+      if (candidates.length >= 4) break;
+      const chess = new Chess(fen);
+      const continuation: string[] = [];
+      for (const uci of line.pv) {
+        const move = tryMoveUci(chess, uci);
+        if (!move) break;
+        continuation.push(uci);
+        if (variation.ucis.length + continuation.length >= minPlies) break;
+      }
+      if (continuation.length === 0) continue;
+      const ucis = [...variation.ucis, ...continuation];
+      const key = ucis.join(' ');
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const steps = buildStepsFromUcis(tree, ucis, deck.color);
+      candidates.push({
+        ...variation,
+        id: `${variation.id}:engine:${continuation[0]}`,
+        title: candidates.length === 0 ? `${variation.title} · suggested line` : `Alternative continuation ${candidates.length + 1}`,
+        subtitle: 'The opening book ends here. This local Stockfish continuation gives you more moves to study; it is not established opening theory.',
+        tag: candidates.length === 0 ? variation.tag : 'Sideline',
+        ucis,
+        steps,
+        source: 'engine',
+      });
+    }
+
+    if (candidates.length > 0) {
+      generatedAny = true;
+      extended.push(...candidates);
+    } else {
+      extended.push(variation);
+    }
+  }
+
+  return generatedAny ? { ...deck, variations: extended, generatedContinuation: true } : deck;
 }
 
 /** Put variations opponents choose most often first; ties keep the deck's teaching order. */

@@ -23,6 +23,7 @@ import { EvalBar } from '../../components/board/EvalBar';
 import { stockfishEngine } from '../../engine/stockfishController';
 import { formatEvalScore } from '../../engine/moveClassifier';
 import { loadOpeningTree, type NameEntry, type OpeningTree } from '../../data/openingTree';
+import { getOpeningInfo } from '../../data/openingEncyclopedia';
 import { playMoveSound, tryMoveUci, uciToSan } from '../../utils/chessHelpers';
 import { useAppStore } from '../../store/useAppStore';
 import type { Color, EngineLine } from '../../types/chess';
@@ -264,6 +265,17 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({ initialRoom = nu
     }
     return last;
   }, [tree, board]);
+
+  const bookChoices = useMemo(() => {
+    if (!tree || board.startFen !== START_FEN || status) return [];
+    const node = tree.walk(board.moves.slice(0, board.cursor));
+    if (node === null) return [];
+    return tree.children(node).filter((child) => child.size > 0).slice(0, 6).map((child) => {
+      const san = uciToSan(fen, child.uci);
+      const info = child.name ? getOpeningInfo(child.name.n, { defaultColor: turn }) : null;
+      return { ...child, san, info };
+    }).filter((child) => child.san);
+  }, [tree, board, fen, status, turn]);
 
   // Continuous engine lines for the position on the board.
   useEffect(() => {
@@ -587,6 +599,28 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({ initialRoom = nu
 
         {/* Side panel */}
         <div className="flex-1 min-w-0 space-y-4">
+          {bookChoices.length > 0 && (
+            <div className={card}>
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-bold text-white flex items-center gap-2"><BookOpen className="w-4 h-4 text-[#81b64c]" /> Opening moves for {turn === 'w' ? 'White' : 'Black'}</h2>
+                  <p className="text-[11px] text-zinc-400 mt-1">Choose a book move for this exact position. Click one to play it.</p>
+                </div>
+                <span className="text-[10px] text-zinc-500">{bookChoices.length} options</span>
+              </div>
+              <div className="space-y-1.5">
+                {bookChoices.map((choice) => (
+                  <button key={choice.uci} onClick={() => { const move = new Chess(fen).move({ from: choice.uci.slice(0, 2), to: choice.uci.slice(2, 4), promotion: choice.uci[4] }); if (move) applyMove(board, move.from, move.to, move.promotion); }} disabled={!canMove || inRoom} className="w-full rounded-xl bg-[#161512] border border-white/[0.07] hover:border-[#81b64c]/50 px-3 py-2 text-left disabled:opacity-50 disabled:cursor-not-allowed">
+                    <span className="flex items-center justify-between gap-2"><span className="font-mono font-bold text-[#9ad163]">{turn === 'b' ? '…' : ''}{choice.san}</span><span className="text-[10px] text-zinc-500">{choice.size.toLocaleString()} lines</span></span>
+                    {choice.info && <span className="block text-[11px] text-zinc-200 mt-0.5">{choice.info.name}: {choice.info.whyPlay}</span>}
+                    {!choice.info && choice.name && <span className="block text-[11px] text-zinc-400 mt-0.5">{choice.name.n}</span>}
+                    <span className="block text-[10px] text-zinc-500 mt-0.5">{choice.delta >= -15 ? 'Top book choice' : 'Playable alternative'} · click to try this move</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
           <RoomCard
             configured={roomsConfigured()}
             roomCode={roomCode}

@@ -66,6 +66,7 @@ const compactMoves = (pgn: string) => pgn.replace(/(\d+)\.\s+/g, '$1.');
 
 type SideFilter = 'all' | 'w' | 'b';
 type SubFilter = 'all' | 'playbooks' | 'beginner' | 'gambit' | 'vs-e4' | 'vs-d4';
+type MoveGroup = 'all' | 'e4' | 'd4' | 'flank' | 'other';
 
 const STYLE_BADGE: Record<OpeningStyle, string> = {
   Solid: 'bg-sky-500/15 text-sky-300 border-sky-500/25',
@@ -125,6 +126,7 @@ export const CoursesView: React.FC<Props> = ({
   const [query, setQuery] = useState('');
   const [sideFilter, setSideFilter] = useState<SideFilter>('all');
   const [subFilter, setSubFilter] = useState<SubFilter>('all');
+  const [moveGroup, setMoveGroup] = useState<MoveGroup>('all');
   const [limit, setLimit] = useState(36);
   const [courseName, setCourseName] = useState<string | null>(null);
   const [color, setColor] = useState<Color>('w');
@@ -250,6 +252,8 @@ export const CoursesView: React.FC<Props> = ({
     const filtered = all.filter((c) => {
       const info = courseInfoMap.get(c.name);
       if (sideFilter !== 'all' && c.defaultColor !== sideFilter) return false;
+      const group = info?.role === 'White 1.e4' ? 'e4' : info?.role === 'White 1.d4' ? 'd4' : info?.role === 'White Flank' ? 'flank' : info?.role === 'Black vs 1.e4' ? 'e4' : info?.role === 'Black vs 1.d4' ? 'd4' : 'other';
+      if (moveGroup !== 'all' && group !== moveGroup) return false;
       if (subFilter === 'playbooks' && !findPlaybookByName(c.name)) return false;
       if (subFilter === 'beginner' && info?.difficulty !== 'Beginner') return false;
       if (subFilter === 'gambit' && info?.style !== 'Gambit' && !/gambit/i.test(c.name)) return false;
@@ -283,9 +287,9 @@ export const CoursesView: React.FC<Props> = ({
     }
     scored.sort((a, b) => b.score - a.score || b.course.lineCount - a.course.lineCount);
     return { list: scored.map((s) => s.course), via };
-  }, [courses, courseInfoMap, query, sideFilter, subFilter]);
+  }, [courses, courseInfoMap, query, sideFilter, subFilter, moveGroup]);
 
-  useEffect(() => setLimit(36), [query, sideFilter, subFilter]);
+  useEffect(() => setLimit(36), [query, sideFilter, subFilter, moveGroup]);
 
   const openCourse = (c: Course, side?: Color) => {
     setCourseName(c.name);
@@ -773,6 +777,20 @@ export const CoursesView: React.FC<Props> = ({
                 )}
               </div>
             </div>
+          </div>
+
+          <div className="flex items-center gap-2 flex-wrap" aria-label="Group openings by first move">
+            <span className="text-[11px] font-semibold text-zinc-500">Starting move</span>
+            {([
+              ['all', 'All'], ['e4', sideFilter === 'b' ? 'vs 1.e4' : '1.e4'],
+              ['d4', sideFilter === 'b' ? 'vs 1.d4' : '1.d4'],
+              ...(sideFilter !== 'b' ? [['flank', 'Flank openings'] as const] : []),
+              ...(sideFilter !== 'w' ? [['other', 'Other defenses'] as const] : []),
+            ] as [MoveGroup, string][]).map(([id, label]) => (
+              <button key={id} onClick={() => setMoveGroup(id)} className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold cursor-pointer ${moveGroup === id ? 'bg-[#81b64c]/20 text-[#9ad163] border border-[#81b64c]/40' : 'bg-[#1d1c19] text-zinc-400 border border-white/[0.07] hover:text-zinc-200'}`}>
+                {label}
+              </button>
+            ))}
           </div>
         </div>
       </div>
