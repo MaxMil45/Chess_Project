@@ -21,6 +21,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { computeCurrentStreak, db, getTodayDateKey } from '../../db/database';
+import { replyDueSummary, setPendingReplyLaunch, type DueSummary } from '../openings/replyStore';
 import { SITUATION_DRILLS } from '../../data/situations';
 import { PAWN_RACE_PUZZLES } from '../../data/pawnRaces';
 import { TACTIC_PUZZLES } from '../../data/tactics';
@@ -84,6 +85,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   );
   const [progLoading, setProgLoading] = useState(false);
   const [progError, setProgError] = useState('');
+  const [replyDue, setReplyDue] = useState<DueSummary>({ total: 0, top: null });
   const [analysedIds, setAnalysedIds] = useState<Set<string>>(() => new Set());
   const abortRef = useRef<AbortController | null>(null);
   const [stats, setStats] = useState<DashboardStats>({
@@ -169,6 +171,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     })();
   }, []);
 
+  useEffect(() => {
+    void replyDueSummary().then(setReplyDue);
+  }, []);
+
   const loadProgression = useCallback(async (force = false) => {
     if (!defaultAccount) {
       setProgression(null);
@@ -244,6 +250,20 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       desc: 'Positions where you went wrong before, back for another try.',
       go: () => setActiveTab('nemesis'),
     });
+  if (replyDue.total > 0 && replyDue.top) {
+    const top = replyDue.top;
+    steps.push({
+      key: 'opening-due',
+      icon: GraduationCap,
+      tone: 'bg-amber-500/20 text-amber-300',
+      title: `Review ${replyDue.total} opening position${replyDue.total === 1 ? '' : 's'} due today`,
+      desc: `${top.deck.name}${top.count < replyDue.total ? ` and more` : ''}: a quick drill keeps your repertoire fresh.`,
+      go: () => {
+        setPendingReplyLaunch({ deck: top.deck, tab: 'drill' });
+        setActiveTab('openings');
+      },
+    });
+  }
   if (stats.plan) {
     const primary = stats.plan.actions[0];
     steps.push({

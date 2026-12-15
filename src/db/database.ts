@@ -12,6 +12,8 @@ import type {
   SituationDrill,
   PuzzleAttempt,
   ExplorerCacheEntry,
+  ReplyCardRow,
+  ReplyChoiceRow,
 } from '../types/chess';
 
 class ChessDojoDB extends Dexie {
@@ -25,6 +27,8 @@ class ChessDojoDB extends Dexie {
   archiveMonths!: EntityTable<ArchiveMonth, 'key'>;
   puzzleAttempts!: EntityTable<PuzzleAttempt, 'id'>;
   explorerCache!: EntityTable<ExplorerCacheEntry, 'key'>;
+  replyCards!: EntityTable<ReplyCardRow, 'id'>;
+  replyChoices!: EntityTable<ReplyChoiceRow, 'id'>;
 
   constructor() {
     super('KnightForgeChessDB');
@@ -72,6 +76,21 @@ class ChessDojoDB extends Dexie {
       archiveMonths: 'key, user',
       puzzleAttempts: '++id, at, mode, puzzleId',
       explorerCache: 'key, fetchedAt',
+    });
+    // Opening Reply Trainer: per-position spaced repetition + your chosen repertoire moves (part of the backup).
+    this.version(6).stores({
+      nemesisCards: 'id, dueAt, sourceModule, createdAt',
+      drillProgress: 'drillId, module, lastPlayedAt, dueAt',
+      customSituations: 'id, category',
+      customRepertoires: 'id, color',
+      activityLog: 'dateKey',
+      reviewedGames: 'id, playedAt, analyzedAt',
+      archiveGames: 'id, user, month, endTime',
+      archiveMonths: 'key, user',
+      puzzleAttempts: '++id, at, mode, puzzleId',
+      explorerCache: 'key, fetchedAt',
+      replyCards: 'id, due',
+      replyChoices: 'id',
     });
   }
 }
@@ -266,6 +285,8 @@ export async function exportAllData(): Promise<string> {
     activityLog,
     reviewedGames,
     puzzleAttempts,
+    replyCards,
+    replyChoices,
   ] = await Promise.all([
     db.nemesisCards.toArray(),
     db.drillProgress.toArray(),
@@ -274,6 +295,8 @@ export async function exportAllData(): Promise<string> {
     db.activityLog.toArray(),
     db.reviewedGames.toArray(),
     db.puzzleAttempts.toArray(),
+    db.replyCards.toArray(),
+    db.replyChoices.toArray(),
   ]);
   return JSON.stringify(
     {
@@ -286,6 +309,8 @@ export async function exportAllData(): Promise<string> {
       activityLog,
       reviewedGames,
       puzzleAttempts,
+      replyCards,
+      replyChoices,
     },
     null,
     2
@@ -313,6 +338,8 @@ export async function importAllData(jsonText: string): Promise<void> {
     'activityLog',
     'reviewedGames',
     'puzzleAttempts',
+    'replyCards',
+    'replyChoices',
   ] as const;
   const rows: Partial<Record<(typeof keys)[number], Record<string, unknown>[]>> = {};
   let foundTable = false;
@@ -340,6 +367,8 @@ export async function importAllData(jsonText: string): Promise<void> {
       db.activityLog,
       db.reviewedGames,
       db.puzzleAttempts,
+      db.replyCards,
+      db.replyChoices,
     ],
     async () => {
       if (rows.nemesisCards) await db.nemesisCards.bulkPut(rows.nemesisCards as never[]);
@@ -349,6 +378,8 @@ export async function importAllData(jsonText: string): Promise<void> {
       if (rows.activityLog) await db.activityLog.bulkPut(rows.activityLog as never[]);
       if (rows.reviewedGames) await db.reviewedGames.bulkPut(rows.reviewedGames as never[]);
       if (rows.puzzleAttempts) await db.puzzleAttempts.bulkPut(rows.puzzleAttempts as never[]);
+      if (rows.replyCards) await db.replyCards.bulkPut(rows.replyCards as never[]);
+      if (rows.replyChoices) await db.replyChoices.bulkPut(rows.replyChoices as never[]);
     }
   );
 }
@@ -362,7 +393,16 @@ function isFiniteNumber(value: unknown): value is number {
 }
 
 function isValidBackupRow(
-  table: 'nemesisCards' | 'drillProgress' | 'customSituations' | 'customRepertoires' | 'activityLog' | 'reviewedGames' | 'puzzleAttempts',
+  table:
+    | 'nemesisCards'
+    | 'drillProgress'
+    | 'customSituations'
+    | 'customRepertoires'
+    | 'activityLog'
+    | 'reviewedGames'
+    | 'puzzleAttempts'
+    | 'replyCards'
+    | 'replyChoices',
   value: unknown
 ): value is Record<string, unknown> {
   if (!isRecord(value)) return false;
@@ -380,6 +420,10 @@ function isValidBackupRow(
       return typeof value.dateKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value.dateKey) && isFiniteNumber(value.drillsCompleted);
     case 'reviewedGames':
       return typeof value.id === 'string' && typeof value.pgn === 'string' && Array.isArray(value.moves);
+    case 'replyCards':
+      return typeof value.id === 'string' && isFiniteNumber(value.box) && isFiniteNumber(value.due) && isFiniteNumber(value.seen);
+    case 'replyChoices':
+      return typeof value.id === 'string' && typeof value.uci === 'string';
     case 'puzzleAttempts':
       return typeof value.puzzleId === 'string' &&
         isFiniteNumber(value.puzzleRating) &&

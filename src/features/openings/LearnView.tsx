@@ -43,6 +43,8 @@ import {
 import { OPENING_PLAYBOOKS } from './playbooks';
 import { loadAllMastery, markVariationStudied, type VariationMastery } from './mastery';
 import { VariationQuizPane } from './VariationQuizPane';
+import { ReplyTrainerPane } from './ReplyTrainerPane';
+import { takePendingReplyLaunch } from './replyStore';
 import type { PlayLaunch } from './courses';
 import {
   BRACKETS,
@@ -65,7 +67,7 @@ interface Props {
   onPlay: (launch: PlayLaunch) => void;
 }
 
-type View = 'pick' | 'deck' | 'lesson' | 'quiz' | 'preparing';
+type View = 'pick' | 'deck' | 'lesson' | 'quiz' | 'replies' | 'preparing';
 
 const START_FEN = new Chess().fen();
 
@@ -108,6 +110,7 @@ export const LearnView: React.FC<Props> = ({ request, onPlay }) => {
   const preparationId = useRef(0);
   const [activeVarIdx, setActiveVarIdx] = useState(0);
   const [quizVariations, setQuizVariations] = useState<VariationLine[]>([]);
+  const [replyTab, setReplyTab] = useState<'map' | 'drill'>('map');
   const [mastery, setMastery] = useState<Record<string, VariationMastery>>(loadAllMastery);
   const lastNonce = useRef<number | null>(null);
 
@@ -216,6 +219,19 @@ export const LearnView: React.FC<Props> = ({ request, onPlay }) => {
     }
   }, [tree, request, prepareDeck, startQuiz]);
 
+  // Launched from the dashboard's "positions due today": open the drill for that opening.
+  useEffect(() => {
+    if (!tree) return;
+    const launch = takePendingReplyLaunch();
+    if (!launch) return;
+    const built = buildVariationDeck(tree, launch.deck.ucis, launch.deck.color, launch.deck.name);
+    if (built.variations.length === 0) return;
+    setColor(built.color);
+    setDeck(built);
+    setReplyTab(launch.tab);
+    setView('replies');
+  }, [tree]);
+
   if (loadError)
     return <div className="h-full flex items-center justify-center text-sm text-rose-300">{loadError}</div>;
   if (!tree)
@@ -242,6 +258,19 @@ export const LearnView: React.FC<Props> = ({ request, onPlay }) => {
         variations={quizVariations}
         mastery={mastery}
         onMasteryChange={setMastery}
+        onExit={() => setView('deck')}
+        onPlayFullGame={() => onPlay({ ucis: deck.baseUcis, color: deck.color, name: deck.name })}
+      />
+    );
+  }
+
+  if (view === 'replies' && deck) {
+    return (
+      <ReplyTrainerPane
+        key={`${deck.name}-${deck.color}-${deck.baseUcis.join('')}`}
+        tree={tree}
+        deck={deck}
+        initialTab={replyTab}
         onExit={() => setView('deck')}
         onPlayFullGame={() => onPlay({ ucis: deck.baseUcis, color: deck.color, name: deck.name })}
       />
@@ -297,6 +326,14 @@ export const LearnView: React.FC<Props> = ({ request, onPlay }) => {
         }}
         onDrillOne={(v) => startQuiz(deck, [v])}
         onQuizAll={() => startQuiz(deck)}
+        onReplyMap={() => {
+          setReplyTab('map');
+          setView('replies');
+        }}
+        onReplyDrill={() => {
+          setReplyTab('drill');
+          setView('replies');
+        }}
         onReviewDue={() => {
           const due = deck.variations.filter((v) => {
             const record = mastery[v.id];
@@ -993,10 +1030,12 @@ const DeckPane: React.FC<{
   onStudy: (index: number) => void;
   onDrillOne: (v: VariationLine) => void;
   onQuizAll: () => void;
+  onReplyMap: () => void;
+  onReplyDrill: () => void;
   onReviewDue: () => void;
   onQuizUnmastered: () => void;
   onPlayFullGame: () => void;
-}> = ({ deck, mastery, preparing, onBack, onStudy, onDrillOne, onQuizAll, onReviewDue, onQuizUnmastered, onPlayFullGame }) => {
+}> = ({ deck, mastery, preparing, onBack, onStudy, onDrillOne, onQuizAll, onReplyMap, onReplyDrill, onReviewDue, onQuizUnmastered, onPlayFullGame }) => {
   const { boardTheme } = useAppStore();
   const [previewIdx, setPreviewIdx] = useState(0);
   const orderedVariations = useMemo(() => orderVariationsForLearning(deck.variations), [deck.variations]);
@@ -1108,6 +1147,12 @@ const DeckPane: React.FC<{
         <div className="flex flex-wrap gap-2 pt-1">
           <Btn primary onClick={() => onStudy(0)} disabled={preparing}>
             <BookOpen className="w-3.5 h-3.5" /> Start with the idea
+          </Btn>
+          <Btn primary onClick={onReplyMap} disabled={preparing}>
+            <Layers className="w-3.5 h-3.5" /> Reply map: what to play vs each move
+          </Btn>
+          <Btn onClick={onReplyDrill} disabled={preparing}>
+            <Target className="w-3.5 h-3.5" /> Surprise drill (random replies)
           </Btn>
           <Btn onClick={onQuizAll} disabled={preparing}>
             <Puzzle className="w-3.5 h-3.5" /> Quiz all from Move 1

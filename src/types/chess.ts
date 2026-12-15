@@ -365,3 +365,29 @@ export interface ExplorerCacheEntry {
   fetchedAt: number;
   data: string; // JSON
 }
+
+/** Which opening a reply-trainer position belongs to (so "due today" can reopen it). */
+export interface ReplyDeckRef {
+  name: string;
+  ucis: string[];
+  color: Color;
+}
+
+/** Spaced-repetition record for one "they played X, what do you play?" position. */
+export interface ReplyCardRow {
+  id: string; // `${color}|${fen without move counters}`
+  box: number;
+  due: number;
+  seen: number;
+  right: number;
+  lastWrong: boolean;
+  last: number;
+  deck?: ReplyDeckRef;
+}
+
+/** Which move you chose as your repertoire move where the book offers several sound ones. */
+export interface ReplyChoiceRow {
+  id: string;
+  uci: string;
+}
+
