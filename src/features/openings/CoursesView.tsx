@@ -45,6 +45,7 @@ import { buildOpeningAdvisor, normalizeOpeningKey, type PersonalRecord } from '.
 import { scoreOf } from '../stats/allTime';
 import { useReviewedGames } from '../review/useReviewedGames';
 import { db } from '../../db/database';
+import { replyDueSummary, type DueSummary } from './replyStore';
 import type { ArchiveGame, Color } from '../../types/chess';
 
 export type CourseLearnLaunch = PlayLaunch & {
@@ -52,14 +53,18 @@ export type CourseLearnLaunch = PlayLaunch & {
   variationId?: string;
 };
 
+export interface OpenCourseTarget {
+  name: string;
+  ucis: string[];
+  color: Color;
+  tab?: 'overview' | 'lessons' | 'map' | 'drill' | 'quiz' | 'play' | 'games' | 'explore';
+}
+
 interface Props {
-  /** True while this tab is on screen (progress is re-read each time it is shown). */
   active: boolean;
   initialCourse?: { name: string; nonce: number } | null;
-  onPlay: (launch: PlayLaunch) => void;
-  onLearn: (launch: CourseLearnLaunch) => void;
-  onStudy: (ucis: string[]) => void;
-  onDrill: (repId: string, lineId: string) => void;
+  onOpen: (target: OpenCourseTarget) => void;
+  onExplore: () => void;
 }
 
 const compactMoves = (pgn: string) => pgn.replace(/(\d+)\.\s+/g, '$1.');
@@ -110,14 +115,7 @@ function sideDescription(role: OpeningInfo['role'], defaultColor: Color): string
   return 'White opening · Flank system';
 }
 
-export const CoursesView: React.FC<Props> = ({
-  active,
-  initialCourse,
-  onPlay,
-  onLearn,
-  onStudy,
-  onDrill,
-}) => {
+export const CoursesView: React.FC<Props> = ({ active, initialCourse, onOpen, onExplore }) => {
   const { boardTheme, defaultAccount } = useAppStore();
   const saved = useSavedOpenings();
 
@@ -128,15 +126,14 @@ export const CoursesView: React.FC<Props> = ({
   const [subFilter, setSubFilter] = useState<SubFilter>('all');
   const [moveGroup, setMoveGroup] = useState<MoveGroup>('all');
   const [limit, setLimit] = useState(36);
-  const [courseName, setCourseName] = useState<string | null>(null);
-  const [color, setColor] = useState<Color>('w');
-  const [previewVarIdx, setPreviewVarIdx] = useState(0);
-  const [showAllEco, setShowAllEco] = useState(false);
-  const [chapterQuery, setChapterQuery] = useState('');
-  const [busy, setBusy] = useState(false);
   const [archiveGames, setArchiveGames] = useState<ArchiveGame[]>([]);
   const [mastery, setMastery] = useState<Record<string, VariationMastery>>(loadAllMastery);
   const reviewedGames = useReviewedGames();
+  const [due, setDue] = useState<DueSummary>({ total: 0, top: null });
+
+  useEffect(() => {
+    if (active) void replyDueSummary().then(setDue);
+  }, [active]);
 
   // Refresh variation mastery whenever returning to Courses.
   useEffect(() => {
@@ -211,7 +208,6 @@ export const CoursesView: React.FC<Props> = ({
     return m;
   }, [courses, mastery]);
 
-  const course = courseName ? byName.get(courseName) ?? null : null;
 
   // Deep-link directly into a course (e.g., from Progress & Plan "Study the Sicilian Defense").
   const appliedCourseNonce = React.useRef<number | null>(null);
@@ -223,12 +219,9 @@ export const CoursesView: React.FC<Props> = ({
       byName.get(initialCourse.name.trim()) ??
       courses.find((c) => c.name.toLowerCase().includes(q) || q.includes(c.name.toLowerCase()));
     if (hit) {
-      setCourseName(hit.name);
-      setColor(saved.find((s) => s.name.split(':')[0].trim() === hit.name)?.color ?? hit.defaultColor);
-      setPreviewVarIdx(0);
-      setShowAllEco(false);
-      setChapterQuery('');
+      openCourse(hit, saved.find((x) => x.name.split(':')[0].trim() === hit.name)?.color ?? hit.defaultColor);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialCourse, courses, byName, saved]);
 
   const whiteStarters = useMemo(
@@ -291,20 +284,9 @@ export const CoursesView: React.FC<Props> = ({
 
   useEffect(() => setLimit(36), [query, sideFilter, subFilter, moveGroup]);
 
-  const openCourse = (c: Course, side?: Color) => {
-    setCourseName(c.name);
-    setColor(side ?? c.defaultColor);
-    setPreviewVarIdx(0);
-    setShowAllEco(false);
-    setChapterQuery('');
+  const openCourse = (c: Course, side?: Color, tab?: OpenCourseTarget['tab']) => {
+    onOpen({ name: c.name, ucis: pgnToUcis(c.entry.p), color: side ?? c.defaultColor, tab });
   };
-
-  // Build the live Coach Variation Deck for the currently open course & perspective!
-  const courseBaseUcis = useMemo(() => (course ? pgnToUcis(course.entry.p) : []), [course]);
-  const courseDeck = useMemo(() => {
-    if (!tree || !course) return null;
-    return buildVariationDeck(tree, courseBaseUcis, color, course.name);
-  }, [tree, course, courseBaseUcis, color]);
 
   const savedProgress = useMemo(() => {
     const m = new Map<string, { total: number; done: number }>();
@@ -318,26 +300,6 @@ export const CoursesView: React.FC<Props> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tree, saved, active]);
 
-  const isSaved = (ucis: string[], side: Color = color) => saved.some((s) => s.id === savedId(side, ucis));
-
-  const toggleSave = async (name: string, ucis: string[]) => {
-    if (!tree || ucis.length === 0 || busy) return;
-    setBusy(true);
-    try {
-      const id = savedId(color, ucis);
-      if (saved.some((s) => s.id === id)) await removeSaved(id);
-      else await saveOpening(tree, { name, ucis, color });
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const drillSaved = (s: SavedOpening) => {
-    if (s.lines[0]) onDrill(s.id, s.lines[0].id);
-  };
-
   if (loadError) return <div className="h-full flex items-center justify-center text-sm text-rose-300">{loadError}</div>;
   if (!tree)
     return (
@@ -345,457 +307,6 @@ export const CoursesView: React.FC<Props> = ({
         <div className="h-8 w-8 rounded-full border-2 border-[#81b64c]/30 border-t-[#81b64c] animate-spin" />
       </div>
     );
-
-  // ───────────────────────── Course Detail Page ─────────────────────────
-  if (course && courseDeck) {
-    const ownerColor = course.defaultColor;
-    const isOwnerSide = color === ownerColor;
-    const counterColor: Color = ownerColor === 'w' ? 'b' : 'w';
-    const courseInfo =
-      courseInfoMap.get(course.name) ??
-      getOpeningInfo(course.name, {
-        defaultColor: course.defaultColor,
-        evalCp: tree.evalOf(course.entry.node),
-        pgn: course.entry.p,
-      });
-    const personal = advisor.personalByOpening.get(normalizeOpeningKey(course.name));
-    const variations = courseDeck.variations;
-    const activeVariation = variations[previewVarIdx] ?? variations[0];
-    const previewBoard = replayUcis(activeVariation?.ucis ?? courseBaseUcis);
-    const masteredCount = variations.filter((v) => mastery[v.id]?.status === 'mastered').length;
-    const masteryPct = Math.round((masteredCount / Math.max(1, variations.length)) * 100);
-    const courseSaved = isSaved(courseBaseUcis);
-
-    const filteredEcoChapters = course.chapters.filter(
-      (c) => !chapterQuery.trim() || c.title.toLowerCase().includes(chapterQuery.trim().toLowerCase())
-    );
-
-    return (
-      <div className="h-full overflow-y-auto bg-[#161512] text-[#e8e6e1]">
-        <div className="max-w-[1100px] mx-auto p-5 lg:p-7 space-y-5">
-          {/* Top bar */}
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <button
-              onClick={() => setCourseName(null)}
-              className="px-3 py-1.5 rounded-lg bg-[#23221e] hover:bg-[#2f2d28] text-xs font-semibold text-zinc-200 flex items-center gap-1.5 cursor-pointer"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" /> All Courses
-            </button>
-
-            {/* Crystal-clear perspective switcher: Learn to play it vs Learn to beat it */}
-            <div className="flex items-center gap-1.5 rounded-xl bg-[#1e1d1a] border border-white/[0.08] p-1 text-[11px] font-bold">
-              <button
-                onClick={() => {
-                  setColor(ownerColor);
-                  setPreviewVarIdx(0);
-                }}
-                className={`px-3 py-1.5 rounded-lg flex items-center gap-1.5 cursor-pointer transition ${
-                  isOwnerSide ? 'bg-[#81b64c] text-[#161512]' : 'text-zinc-400 hover:text-zinc-200'
-                }`}
-              >
-                <span className="text-sm leading-none">{ownerColor === 'w' ? '♔' : '♚'}</span>
-                Learn as {ownerColor === 'w' ? 'White' : 'Black'}
-              </button>
-              <button
-                onClick={() => {
-                  setColor(counterColor);
-                  setPreviewVarIdx(0);
-                }}
-                className={`px-3 py-1.5 rounded-lg flex items-center gap-1.5 cursor-pointer transition ${
-                  !isOwnerSide ? 'bg-sky-500/25 text-sky-200 ring-1 ring-sky-400/40' : 'text-zinc-400 hover:text-zinc-200'
-                }`}
-                title={`Practice playing ${counterColor === 'w' ? 'White' : 'Black'} to counter ${course.name}`}
-              >
-                <Shield className="w-3.5 h-3.5" />
-                Beat it as {counterColor === 'w' ? 'White' : 'Black'}
-              </button>
-            </div>
-          </div>
-
-          {/* Course Hero Card */}
-          <div className="rounded-2xl bg-[#1d1c19] border border-white/[0.08] p-5 space-y-4">
-            <div className="flex flex-wrap items-start justify-between gap-4">
-              <div className="space-y-1.5 min-w-0 flex-1">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <ColorBadge color={ownerColor} label={sideDescription(courseInfo.role, ownerColor)} />
-                  {courseDeck.curated && (
-                    <span className="px-2 py-0.5 rounded-full bg-[#81b64c]/20 text-[#9ad163] border border-[#81b64c]/35 text-[10px] font-extrabold flex items-center gap-1">
-                      <Bot className="w-3 h-3" /> Coach Playbook
-                    </span>
-                  )}
-                  <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${STYLE_BADGE[courseInfo.style]}`}>
-                    {courseInfo.style}
-                  </span>
-                  <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[#262522] text-zinc-300">
-                    {courseInfo.difficulty}
-                  </span>
-                  <span className="text-[11px] font-mono text-zinc-500">{course.eco}</span>
-                </div>
-                <h1 className="text-2xl font-extrabold text-white tracking-tight">{course.name}</h1>
-                <p className="text-xs text-zinc-200 font-medium leading-relaxed max-w-2xl">{courseInfo.whyPlay}</p>
-              </div>
-
-              <button
-                onClick={() => void toggleSave(course.name, courseBaseUcis)}
-                disabled={busy}
-                className={`px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer shrink-0 transition ${
-                  courseSaved
-                    ? 'bg-amber-500/15 text-amber-300 border border-amber-500/35'
-                    : 'bg-[#262522] hover:bg-[#312f2b] text-zinc-200 border border-white/[0.07]'
-                }`}
-              >
-                <Star className={`w-3.5 h-3.5 ${courseSaved ? 'fill-amber-400 text-amber-400' : ''}`} />
-                {courseSaved ? 'Saved in My Openings' : 'Save Course'}
-              </button>
-            </div>
-
-            {!isOwnerSide && (
-              <div className="rounded-xl bg-sky-500/10 border border-sky-500/25 px-3.5 py-2 text-xs text-sky-100 flex items-center gap-2">
-                <Shield className="w-4 h-4 text-sky-300 shrink-0" />
-                <span>
-                  <b>Counter mode:</b> {course.name} is a{' '}
-                  <b>{ownerColor === 'w' ? 'White' : 'Black'}</b> opening — you’re currently practicing how to{' '}
-                  <b>beat it as {counterColor === 'w' ? 'White' : 'Black'}</b>.
-                </span>
-              </div>
-            )}
-
-            {/* Mastery Progress + Primary Learning Actions */}
-            <div className="rounded-xl bg-[#161512] border border-white/[0.06] p-4 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                <span className="font-bold text-white flex items-center gap-1.5">
-                  <GraduationCap className="w-4 h-4 text-[#81b64c]" />
-                  Course Progress ({color === 'w' ? 'as White' : 'as Black'})
-                </span>
-                <span className="font-mono text-[#9ad163] font-bold">
-                  {masteredCount} / {variations.length} variations mastered ({masteryPct}%)
-                </span>
-              </div>
-              <div className="h-2 rounded-full bg-[#24231f] overflow-hidden">
-                <div
-                  className="h-full bg-[#81b64c] transition-all duration-500"
-                  style={{ width: `${masteryPct}%` }}
-                />
-              </div>
-
-              <div className="flex flex-wrap gap-2 pt-1">
-                <button
-                  onClick={() =>
-                    onLearn({ ucis: courseBaseUcis, color, name: course.name, mode: 'quiz' })
-                  }
-                  className="px-4 py-2.5 rounded-xl bg-[#81b64c] hover:bg-[#8fc455] text-[#161512] text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Puzzle className="w-4 h-4" /> Quiz All Variations (Move 1)
-                </button>
-                <button
-                  onClick={() =>
-                    onLearn({ ucis: courseBaseUcis, color, name: course.name, mode: 'lesson' })
-                  }
-                  className="px-4 py-2.5 rounded-xl bg-[#262522] hover:bg-[#32302b] text-zinc-100 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Bot className="w-4 h-4 text-[#81b64c]" /> Study with Coach
-                </button>
-                <button
-                  onClick={() => onPlay({ ucis: courseBaseUcis, color, name: course.name })}
-                  className="px-4 py-2.5 rounded-xl bg-[#262522] hover:bg-[#32302b] text-zinc-100 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Swords className="w-4 h-4 text-sky-400" /> Play Full Game
-                </button>
-              </div>
-            </div>
-
-            {/* Why Play This Opening — Concrete Goals & Traps BEFORE memorizing moves */}
-            <div className="space-y-2.5">
-              <div className="text-[10px] font-bold uppercase tracking-wider text-[#9ad163] flex items-center gap-1.5">
-                <Target className="w-3.5 h-3.5" /> Why play {course.name}? — What you’re hunting for
-              </div>
-              <div className="grid sm:grid-cols-3 gap-2.5">
-                {courseInfo.keyGoals.map((g, i) => (
-                  <div key={g.label} className="rounded-xl bg-[#161512] border border-white/[0.06] p-3 space-y-1">
-                    <div className="text-xs font-extrabold text-white flex items-center gap-1.5">
-                      <span className="w-4 h-4 rounded-md bg-[#81b64c]/20 text-[#9ad163] text-[10px] font-mono font-bold flex items-center justify-center shrink-0">
-                        {i + 1}
-                      </span>
-                      <span className="truncate">{g.label}</span>
-                    </div>
-                    <p className="text-[11px] text-zinc-400 leading-snug">{g.detail}</p>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            {/* The Big Idea & Watch Out */}
-            <div className="grid sm:grid-cols-2 gap-3">
-              <div className="rounded-xl bg-[#161512] border border-white/[0.05] p-3">
-                <div className="text-[10px] font-bold uppercase tracking-wider text-sky-300 mb-1">
-                  Core Setup & Plan
-                </div>
-                <p className="text-xs text-zinc-300 leading-relaxed">{courseDeck.plan}</p>
-              </div>
-              <div className="rounded-xl bg-[#161512] border border-white/[0.05] p-3">
-                <div className="text-[10px] font-bold uppercase tracking-wider text-amber-400 mb-1">
-                  Watch Out For
-                </div>
-                <p className="text-xs text-zinc-300 leading-relaxed">{courseDeck.watchOut}</p>
-              </div>
-            </div>
-          </div>
-
-          {/* Two-column curriculum + sticky board preview */}
-          <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_360px] gap-5 items-start">
-            {/* Left: Core Variations Deck */}
-            <div className="space-y-4 min-w-0">
-              <div className="space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <h2 className="text-sm font-extrabold text-white flex items-center gap-2">
-                    <Sparkles className="w-4 h-4 text-[#81b64c]" />
-                    Core Variations to Master ({variations.length})
-                  </h2>
-                  <span className="text-[11px] text-zinc-500">Click Study or Drill on any line</span>
-                </div>
-
-                {variations.map((v, idx) => {
-                  const m = mastery[v.id];
-                  const status = m?.status ?? 'new';
-                  const selected = idx === previewVarIdx;
-                  return (
-                    <div
-                      key={v.id}
-                      onMouseEnter={() => setPreviewVarIdx(idx)}
-                      onClick={() => setPreviewVarIdx(idx)}
-                      className={`rounded-2xl border p-4 transition cursor-pointer ${
-                        selected
-                          ? 'bg-[#24231f] border-[#81b64c]/45'
-                          : 'bg-[#1d1c19] border-white/[0.07] hover:bg-[#22211d]'
-                      }`}
-                    >
-                      <div className="flex flex-wrap items-center gap-2">
-                        <VariationTag tag={v.tag} />
-                        <span className="text-xs font-extrabold text-white flex-1 min-w-0 truncate">{v.title}</span>
-                        <span
-                          className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold shrink-0 ${
-                            status === 'mastered'
-                              ? 'bg-[#81b64c]/20 text-[#9ad163]'
-                              : status === 'learning'
-                              ? 'bg-sky-500/15 text-sky-300'
-                              : 'bg-[#2a2925] text-zinc-400'
-                          }`}
-                        >
-                          {status === 'mastered' ? 'Mastered ✓' : status === 'learning' ? 'Learning' : 'New'}
-                        </span>
-                      </div>
-
-                      <p className="mt-1.5 text-[11px] text-zinc-400 leading-relaxed">{v.subtitle}</p>
-                      <div className="mt-1.5 text-[11px] font-mono text-zinc-500 truncate">
-                        {formatUcisPreview(v.ucis, 12)}
-                      </div>
-
-                      <div className="mt-3 flex flex-wrap items-center gap-2" onClick={(e) => e.stopPropagation()}>
-                        <button
-                          onClick={() =>
-                            onLearn({
-                              ucis: courseBaseUcis,
-                              color,
-                              name: course.name,
-                              mode: 'lesson',
-                              variationId: v.id,
-                            })
-                          }
-                          className="px-3 py-1.5 rounded-lg bg-[#2b2a26] hover:bg-[#37352f] text-zinc-100 text-[11px] font-bold flex items-center gap-1.5 cursor-pointer"
-                        >
-                          <BookOpen className="w-3.5 h-3.5 text-[#81b64c]" /> Study with Coach
-                        </button>
-                        <button
-                          onClick={() =>
-                            onLearn({
-                              ucis: courseBaseUcis,
-                              color,
-                              name: course.name,
-                              mode: 'quiz',
-                              variationId: v.id,
-                            })
-                          }
-                          className={`px-3 py-1.5 rounded-lg text-[11px] font-bold flex items-center gap-1.5 cursor-pointer ${
-                            status !== 'mastered'
-                              ? 'bg-[#81b64c] hover:bg-[#8fc455] text-[#161512]'
-                              : 'bg-[#2b2a26] hover:bg-[#37352f] text-zinc-100'
-                          }`}
-                        >
-                          <Target className="w-3.5 h-3.5" /> Drill from Move 1
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-
-              {/* Optional expandable full ECO sub-lines (cleanly tucked away for deeper exploration) */}
-              {course.chapters.length > 0 && (
-                <div className="rounded-2xl bg-[#1d1c19] border border-white/[0.07] overflow-hidden">
-                  <button
-                    onClick={() => setShowAllEco((v) => !v)}
-                    className="w-full px-4 py-3 flex items-center justify-between gap-2 text-xs font-bold text-zinc-300 hover:bg-white/[0.03] cursor-pointer"
-                  >
-                    <span className="flex items-center gap-2">
-                      <BookOpen className="w-4 h-4 text-zinc-400" />
-                      Browse all {course.chapters.length} ECO sub-lines ({course.lineCount} book entries)
-                    </span>
-                    <ChevronDown className={`w-4 h-4 text-zinc-400 transition ${showAllEco ? 'rotate-180' : ''}`} />
-                  </button>
-                  {showAllEco && (
-                    <div className="border-t border-white/[0.06]">
-                      {course.chapters.length > 8 && (
-                        <div className="p-3 border-b border-white/[0.05]">
-                          <div className="relative">
-                            <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
-                            <input
-                              value={chapterQuery}
-                              onChange={(e) => setChapterQuery(e.target.value)}
-                              placeholder="Filter sub-lines…"
-                              className="w-full pl-8 pr-3 py-1.5 rounded-lg bg-[#161512] border border-white/[0.08] text-xs outline-none focus:border-[#81b64c]/60 placeholder:text-zinc-500"
-                            />
-                          </div>
-                        </div>
-                      )}
-                      <div className="max-h-72 overflow-y-auto divide-y divide-white/[0.04]">
-                        {filteredEcoChapters.map((ch) => {
-                          const ucis = pgnToUcis(ch.entry.p);
-                          return (
-                            <div
-                              key={ch.key}
-                              className="px-4 py-2.5 flex items-center justify-between gap-3 text-xs hover:bg-white/[0.02]"
-                            >
-                              <div className="min-w-0 flex-1">
-                                <div className="font-semibold text-zinc-100 truncate">{ch.title}</div>
-                                <div className="text-[10px] font-mono text-zinc-500 truncate">
-                                  {compactMoves(ch.entry.p)}
-                                </div>
-                              </div>
-                              <div className="flex items-center gap-1.5 shrink-0">
-                                <button
-                                  onClick={() => onLearn({ ucis, color, name: ch.entry.n, mode: 'deck' })}
-                                  className="px-2.5 py-1 rounded-lg bg-[#262522] hover:bg-[#33312d] text-zinc-200 text-[11px] font-bold cursor-pointer"
-                                >
-                                  Learn
-                                </button>
-                                <button
-                                  onClick={() => onStudy(ucis)}
-                                  className="px-2.5 py-1 rounded-lg bg-[#262522] hover:bg-[#33312d] text-zinc-400 hover:text-zinc-200 text-[11px] font-semibold cursor-pointer"
-                                >
-                                  Tree
-                                </button>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-
-            {/* Right: Sticky Board Preview & Stats */}
-            <div className="rounded-2xl bg-[#1d1c19] border border-white/[0.07] p-4 space-y-3.5 lg:sticky lg:top-4">
-              <div>
-                <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">
-                  Preview ({color === 'w' ? 'White' : 'Black'} at bottom)
-                </div>
-                <div className="text-sm font-extrabold text-white leading-snug truncate">
-                  {activeVariation?.title ?? course.name}
-                </div>
-              </div>
-
-              <ChessBoardStage
-                fen={previewBoard.fen}
-                orientation={color === 'w' ? 'white' : 'black'}
-                theme={boardTheme}
-                interactive={false}
-                lastMove={previewBoard.last}
-              />
-
-              <div className="text-[11px] font-mono text-zinc-400 leading-relaxed">
-                {formatUcisPreview(activeVariation?.ucis ?? courseBaseUcis, 16)}
-              </div>
-
-              <button
-                onClick={() => onStudy(activeVariation?.ucis ?? courseBaseUcis)}
-                className="w-full py-2 rounded-xl bg-[#262522] hover:bg-[#33312d] text-zinc-200 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
-              >
-                <BookOpen className="w-3.5 h-3.5" /> Open in Move Tree Explorer
-              </button>
-
-              <div className="pt-2 border-t border-white/[0.06] space-y-3">
-                <div>
-                  <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-zinc-400 mb-1.5">
-                    <span>Typical win rates</span>
-                    <span className="font-mono text-zinc-500">W / D / B</span>
-                  </div>
-                  <MasterWdlBar wdl={courseInfo.wdl} />
-                </div>
-
-                <div>
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 flex items-center gap-1 mb-1">
-                    <Users className="w-3 h-3" /> Played by
-                  </div>
-                  <div className="flex flex-wrap gap-1">
-                    {courseInfo.famousPlayers.map((gm) => (
-                      <span
-                        key={gm}
-                        className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-[#262522] text-zinc-200"
-                      >
-                        {gm}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-
-                {personal && personal.total.games > 0 && (
-                  <div className="pt-2 border-t border-white/[0.06] space-y-1">
-                    <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">Your record</div>
-                    <div className="flex flex-wrap gap-2 text-[11px] font-mono">
-                      {personal.w.games > 0 && (
-                        <span className="text-zinc-200">
-                          White:{' '}
-                          <strong className={scoreOf(personal.w) >= 0.5 ? 'text-emerald-300' : 'text-rose-300'}>
-                            {Math.round(scoreOf(personal.w) * 100)}%
-                          </strong>{' '}
-                          ({personal.w.games}g)
-                        </span>
-                      )}
-                      {personal.b.games > 0 && (
-                        <span className="text-zinc-200">
-                          Black:{' '}
-                          <strong className={scoreOf(personal.b) >= 0.5 ? 'text-emerald-300' : 'text-rose-300'}>
-                            {Math.round(scoreOf(personal.b) * 100)}%
-                          </strong>{' '}
-                          ({personal.b.games}g)
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 flex-wrap" aria-label="Group openings by first move">
-            <span className="text-[11px] font-semibold text-zinc-500">Starting move</span>
-            {([
-              ['all', 'All'], ['e4', sideFilter === 'b' ? 'vs 1.e4' : '1.e4'],
-              ['d4', sideFilter === 'b' ? 'vs 1.d4' : '1.d4'],
-              ...(sideFilter !== 'b' ? [['flank', 'Flank openings'] as const] : []),
-              ...(sideFilter !== 'w' ? [['other', 'Other defenses'] as const] : []),
-            ] as [MoveGroup, string][]).map(([id, label]) => (
-              <button key={id} onClick={() => setMoveGroup(id)} className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold cursor-pointer ${moveGroup === id ? 'bg-[#81b64c]/20 text-[#9ad163] border border-[#81b64c]/40' : 'bg-[#1d1c19] text-zinc-400 border border-white/[0.07] hover:text-zinc-200'}`}>
-                {label}
-              </button>
-            ))}
-          </div>
-        </div>
-      </div>
-    );
-  }
 
   // ───────────────────────── Course Catalog ─────────────────────────
   const shown = matches.list.slice(0, limit);
@@ -808,10 +319,9 @@ export const CoursesView: React.FC<Props> = ({
         <div className="space-y-4">
           <div className="flex flex-wrap items-end gap-4">
             <div>
-              <h1 className="text-2xl font-extrabold text-white tracking-tight">Opening Courses</h1>
+              <h1 className="text-2xl font-extrabold text-white tracking-tight">Openings</h1>
               <p className="text-xs text-zinc-400 mt-0.5">
-                Every course is labeled clearly for <b className="text-zinc-200">♔ White</b> or{' '}
-                <b className="text-zinc-200">♚ Black</b> — study with the Coach, then drill all variations from Move 1.
+                Pick an opening to open its page: understand the ideas, learn the lines, practise every reply, then play it.
               </p>
             </div>
             <div className="relative ml-auto w-full sm:w-96">
@@ -901,6 +411,44 @@ export const CoursesView: React.FC<Props> = ({
           </div>
         </div>
 
+        {/* Start here: what is due, or explore by playing moves */}
+        {!filtering && (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {due.total > 0 && due.top ? (
+              <button
+                onClick={() => due.top && onOpen({ name: due.top.deck.name, ucis: due.top.deck.ucis, color: due.top.deck.color, tab: 'drill' })}
+                className="text-left rounded-2xl bg-amber-500/10 border border-amber-500/30 hover:border-amber-400/60 p-4 flex items-center gap-3 cursor-pointer"
+              >
+                <Zap className="w-5 h-5 text-amber-300 shrink-0" />
+                <div className="min-w-0">
+                  <div className="text-sm font-extrabold text-white">
+                    {due.total} position{due.total === 1 ? '' : 's'} due for review
+                  </div>
+                  <div className="text-[11px] text-zinc-300">Quick practice in {due.top.deck.name} keeps it fresh.</div>
+                </div>
+              </button>
+            ) : (
+              <div className="rounded-2xl bg-[#1d1c19] border border-white/[0.07] p-4 flex items-center gap-3">
+                <CheckCircle2 className="w-5 h-5 text-[#81b64c] shrink-0" />
+                <div className="text-[11px] text-zinc-400">
+                  <div className="text-sm font-extrabold text-white">Nothing due right now</div>
+                  Pick an opening below and work through its learning path.
+                </div>
+              </div>
+            )}
+            <button
+              onClick={onExplore}
+              className="text-left rounded-2xl bg-[#1d1c19] border border-white/[0.07] hover:border-[#81b64c]/50 p-4 flex items-center gap-3 cursor-pointer"
+            >
+              <Compass className="w-5 h-5 text-[#81b64c] shrink-0" />
+              <div className="min-w-0">
+                <div className="text-sm font-extrabold text-white">Not sure of the name? Explore by moves</div>
+                <div className="text-[11px] text-zinc-400">Play the moves on a board and see which opening you reach.</div>
+              </div>
+            </button>
+          </div>
+        )}
+
         {/* Personalized Recommendations */}
         {!filtering && sideFilter === 'all' && (
           advisor.hasData && advisor.recommendations.length > 0 ? (
@@ -982,7 +530,7 @@ export const CoursesView: React.FC<Props> = ({
         {/* My Saved Openings */}
         {!filtering && saved.length > 0 && (
           <section className="space-y-2.5">
-            <SectionTitle icon={<Star className="w-4 h-4 text-amber-400" />} title="My Saved Openings" />
+            <SectionTitle icon={<Star className="w-4 h-4 text-amber-400" />} title="My openings" hint="Pick up where you left off" />
             <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
               {saved.map((s) => {
                 const p = savedProgress.get(s.id);
@@ -1007,34 +555,23 @@ export const CoursesView: React.FC<Props> = ({
                     </div>
                     <div className="flex gap-1.5">
                       <button
-                        onClick={() =>
-                          onLearn({ ucis: s.saved.ucis, color: s.color, name: s.name, mode: 'quiz' })
-                        }
+                        onClick={() => onOpen({ name: s.name, ucis: s.saved.ucis, color: s.color, tab: 'overview' })}
                         className="flex-1 py-1.5 rounded-lg bg-[#81b64c] hover:bg-[#8fc455] text-[#161512] text-[11px] font-extrabold flex items-center justify-center gap-1 cursor-pointer"
                       >
-                        <Puzzle className="w-3 h-3" /> Quiz
+                        <BookOpen className="w-3 h-3" /> Continue
                       </button>
                       <button
-                        onClick={() => onPlay({ ucis: s.saved.ucis, color: s.color, name: s.name })}
+                        onClick={() => onOpen({ name: s.name, ucis: s.saved.ucis, color: s.color, tab: 'drill' })}
+                        className="flex-1 py-1.5 rounded-lg bg-[#2c2a26] hover:bg-[#383631] text-zinc-100 text-[11px] font-semibold flex items-center justify-center gap-1 cursor-pointer"
+                      >
+                        <Zap className="w-3 h-3 text-amber-400" /> Practise
+                      </button>
+                      <button
+                        onClick={() => onOpen({ name: s.name, ucis: s.saved.ucis, color: s.color, tab: 'play' })}
                         className="flex-1 py-1.5 rounded-lg bg-[#2c2a26] hover:bg-[#383631] text-zinc-100 text-[11px] font-semibold flex items-center justify-center gap-1 cursor-pointer"
                       >
                         <Play className="w-3 h-3 fill-current" /> Play
                       </button>
-                      <button
-                        onClick={() => drillSaved(s)}
-                        disabled={s.lines.length === 0}
-                        className="flex-1 py-1.5 rounded-lg bg-[#2c2a26] hover:bg-[#383631] disabled:opacity-40 text-zinc-100 text-[11px] font-semibold flex items-center justify-center gap-1 cursor-pointer"
-                      >
-                        <Zap className="w-3 h-3 text-amber-400" /> Drills
-                      </button>
-                      {courseFor && (
-                        <button
-                          onClick={() => openCourse(courseFor, s.color)}
-                          className="flex-1 py-1.5 rounded-lg bg-[#2c2a26] hover:bg-[#383631] text-zinc-100 text-[11px] font-semibold cursor-pointer"
-                        >
-                          Course
-                        </button>
-                      )}
                     </div>
                   </div>
                 );

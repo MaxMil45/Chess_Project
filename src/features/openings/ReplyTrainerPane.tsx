@@ -53,12 +53,18 @@ import {
   type RepNode,
 } from './replyTrainer';
 
+export type ReplyTab = 'map' | 'drill' | 'quiz' | 'games' | 'ideas';
+
 interface Props {
   tree: OpeningTree;
   deck: VariationDeck;
-  initialTab?: 'map' | 'drill';
-  onExit: () => void;
+  initialTab?: ReplyTab;
+  onExit?: () => void;
   onPlayFullGame: () => void;
+  /** Inside the opening page: no own header or tab bar; the page controls the tab. */
+  embedded?: boolean;
+  tab?: ReplyTab;
+  onTabChange?: (t: ReplyTab) => void;
 }
 
 const PIECE_WORD: Record<string, string> = { N: 'knight', B: 'bishop', R: 'rook', Q: 'queen', K: 'king', O: 'king (castle)' };
@@ -86,7 +92,7 @@ function lineText(ucis: string[]): string {
   return out.join(' ');
 }
 
-type Tab = 'map' | 'drill' | 'quiz' | 'games' | 'ideas';
+type Tab = ReplyTab;
 type StartMode = 'book' | 'offbook';
 
 const TABS: { id: Tab; label: string; Icon: React.FC<{ className?: string }> }[] = [
@@ -119,9 +125,26 @@ export const ReplyTrainerPane: React.FC<Props> = (props) => {
   return <ReplyTrainerInner {...props} />;
 };
 
-const ReplyTrainerInner: React.FC<Props> = ({ tree, deck, initialTab = 'map', onExit, onPlayFullGame }) => {
+const ReplyTrainerInner: React.FC<Props> = ({
+  tree,
+  deck,
+  initialTab = 'map',
+  onExit,
+  onPlayFullGame,
+  embedded = false,
+  tab: controlledTab,
+  onTabChange,
+}) => {
   const color = deck.color;
-  const [tab, setTab] = useState<Tab>(initialTab);
+  const [localTab, setLocalTab] = useState<Tab>(initialTab);
+  const tab = controlledTab ?? localTab;
+  const setTab = useCallback(
+    (t: Tab) => {
+      setLocalTab(t);
+      onTabChange?.(t);
+    },
+    [onTabChange]
+  );
   const [choices, setChoices] = useState<Record<string, string>>(loadChoices);
   const [progress, setProgress] = useState<Record<string, CardRecord>>(loadCardProgress);
   const [focus, setFocus] = useState<{ ucis: string[] | null; mode: StartMode }>({ ucis: null, mode: 'book' });
@@ -143,7 +166,7 @@ const ReplyTrainerInner: React.FC<Props> = ({ tree, deck, initialTab = 'map', on
     setFocus({ ucis, mode });
     setDrillNonce((n) => n + 1);
     setTab('drill');
-  }, []);
+  }, [setTab]);
 
   const sheetInput = root
     ? { name: deck.name, color, plan: deck.plan, watchOut: deck.watchOut, ideas, root }
@@ -152,6 +175,7 @@ const ReplyTrainerInner: React.FC<Props> = ({ tree, deck, initialTab = 'map', on
   return (
     <div className="h-full overflow-y-auto bg-[#161512] text-[#e8e6e1]">
       <div className="max-w-6xl mx-auto p-4 lg:p-6">
+        {!embedded && (
         <div className="flex flex-wrap items-center gap-3 mb-4">
           <button
             onClick={onExit}
@@ -191,7 +215,34 @@ const ReplyTrainerInner: React.FC<Props> = ({ tree, deck, initialTab = 'map', on
             </div>
           )}
         </div>
+        )}
+        {embedded && sheetInput && tab === 'map' && (
+          <div className="flex flex-wrap justify-end gap-1.5 mb-3">
+            <button
+              onClick={() => downloadCheatSheet(sheetInput)}
+              title="Download a one-page, print-ready cheat sheet"
+              className="px-2.5 py-1.5 rounded-lg bg-[#262522] hover:bg-[#33312d] text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" /> Download cheat sheet
+            </button>
+            <button
+              onClick={() => {
+                void navigator.clipboard
+                  ?.writeText(cheatSheetText(sheetInput))
+                  .then(() => {
+                    setCopied(true);
+                    window.setTimeout(() => setCopied(false), 1500);
+                  })
+                  .catch(() => undefined);
+              }}
+              className="px-2.5 py-1.5 rounded-lg bg-[#262522] hover:bg-[#33312d] text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+            >
+              <Copy className="w-3.5 h-3.5" /> {copied ? 'Copied' : 'Copy as text'}
+            </button>
+          </div>
+        )}
 
+        {!embedded && (
         <div className="flex flex-wrap rounded-xl bg-[#1e1d1a] border border-white/[0.08] p-0.5 text-xs font-bold mb-4 w-fit max-w-full">
           {TABS.map(({ id, label, Icon }) => (
             <button
@@ -205,6 +256,7 @@ const ReplyTrainerInner: React.FC<Props> = ({ tree, deck, initialTab = 'map', on
             </button>
           ))}
         </div>
+        )}
 
         {!root || cards.length === 0 ? (
           <div className="rounded-2xl bg-[#1e1d1a] border border-white/[0.08] p-6 text-sm text-zinc-300">

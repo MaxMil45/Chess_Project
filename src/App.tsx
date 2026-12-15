@@ -44,7 +44,6 @@ export const App: React.FC = () => {
     useAppStore();
   const [jumpSituationId, setJumpSituationId] = useState<string | null>(null);
   const [jumpPawnRaceId, setJumpPawnRaceId] = useState<string | null>(null);
-  const [jumpOpening, setJumpOpening] = useState<{ repId: string; lineId: string } | null>(null);
   const [jumpCourse, setJumpCourse] = useState<{ name: string; nonce: number } | null>(null);
   const [jumpNemesis, setJumpNemesis] = useState<{ tag: MistakeTag | null; nonce: number } | null>(null);
   const [jumpReviewPane, setJumpReviewPane] = useState<{ pane: 'game' | 'progress'; nonce: number } | null>(null);
@@ -105,7 +104,7 @@ export const App: React.FC = () => {
 
   const handleJumpToCourse = (courseName: string) => {
     setJumpCourse({ name: courseName, nonce: Date.now() });
-    setActiveTab('openings', 'courses');
+    setActiveTab('openings', null);
   };
 
   const handleJumpToProgress = () => {
@@ -145,15 +144,10 @@ export const App: React.FC = () => {
               />
             )}
             {activeTab === 'openings' && (
-              <OpeningsHub
-                onNemesisUpdated={refreshNemesisCount}
-                initialLine={jumpOpening}
-                initialCourse={jumpCourse}
-                onTrainLine={(repId, lineId) => setJumpOpening({ repId, lineId })}
-              />
+              <OpeningsHub onNemesisUpdated={refreshNemesisCount} initialCourse={jumpCourse} />
             )}
             {activeTab === 'playground' && (
-              <PlaygroundView initialRoom={INITIAL_ROOM} onPracticeOpening={() => setActiveTab('openings', 'play')} />
+              <PlaygroundView initialRoom={INITIAL_ROOM} onPracticeOpening={() => setActiveTab('openings', null)} />
             )}
             {activeTab === 'review' && (
               <GameReviewView

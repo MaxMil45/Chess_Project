@@ -43,8 +43,6 @@ import {
 import { OPENING_PLAYBOOKS } from './playbooks';
 import { loadAllMastery, markVariationStudied, type VariationMastery } from './mastery';
 import { VariationQuizPane } from './VariationQuizPane';
-import { ReplyTrainerPane } from './ReplyTrainerPane';
-import { takePendingReplyLaunch } from './replyStore';
 import type { PlayLaunch } from './courses';
 import {
   BRACKETS,
@@ -54,20 +52,6 @@ import {
   type ExplorerResult,
   type HumanMove,
 } from './humanExplorer';
-
-export interface LearnRequest extends PlayLaunch {
-  nonce: number;
-  /** Where to land when launched from Courses: the full Variation Deck, a specific walkthrough, or straight into Move-1 Quiz! */
-  mode?: 'deck' | 'lesson' | 'quiz';
-  variationId?: string;
-}
-
-interface Props {
-  request: LearnRequest | null;
-  onPlay: (launch: PlayLaunch) => void;
-}
-
-type View = 'pick' | 'deck' | 'lesson' | 'quiz' | 'replies' | 'preparing';
 
 const START_FEN = new Chess().fen();
 
@@ -95,189 +79,138 @@ function formatLinePreview(ucis: string[], maxPlies = 10): string {
   return out.join(' ') + (ucis.length > maxPlies ? ' …' : '');
 }
 
-export const LearnView: React.FC<Props> = ({ request, onPlay }) => {
-  const [tree, setTree] = useState<OpeningTree | null>(null);
-  const [loadError, setLoadError] = useState('');
-  const [view, setView] = useState<View>('pick');
-  const [color, setColor] = useState<Color>('b');
+// ─────────────────────────────── Explore by moves ───────────────────────────────
 
-  // Non-destructive explorer history so ← / → lets you step back and forward freely!
+export interface OpenOpening {
+  ucis: string[];
+  color: Color;
+  name?: string;
+  tab?: 'overview' | 'lessons' | 'map' | 'drill' | 'quiz' | 'play' | 'games' | 'explore';
+}
+
+/** Find an opening by playing moves on the board (with book + human stats), then open its page. */
+export const ExploreView: React.FC<{ tree: OpeningTree; onOpen: (o: OpenOpening) => void }> = ({ tree, onOpen }) => {
+  const [color, setColor] = useState<Color>('b');
   const [history, setHistory] = useState<string[]>([]);
   const [cursor, setCursor] = useState(0);
+  return (
+    <PickPane
+      tree={tree}
+      color={color}
+      setColor={(c) => {
+        setColor(c);
+        setHistory([]);
+        setCursor(0);
+      }}
+      history={history}
+      cursor={cursor}
+      setCursor={setCursor}
+      onPlayExploreMove={(uci) => {
+        setHistory((prev) => (prev[cursor] === uci ? prev : [...prev.slice(0, cursor), uci]));
+        setCursor((c) => c + 1);
+      }}
+      onResetExplore={() => {
+        setHistory([]);
+        setCursor(0);
+      }}
+      onOpenDeck={(ucis, c, name) => onOpen({ ucis, color: c, name, tab: 'overview' })}
+      onOpenCoach={(ucis, c, name) => onOpen({ ucis, color: c, name, tab: 'lessons' })}
+      onQuickQuiz={(ucis, c, name) => onOpen({ ucis, color: c, name, tab: 'drill' })}
+    />
+  );
+};
 
-  const [deck, setDeck] = useState<VariationDeck | null>(null);
-  const [preparingDeck, setPreparingDeck] = useState(false);
-  const preparationId = useRef(0);
+// ─────────────────────────────── Lessons tab (variations → coach walkthrough → move-1 quiz) ───────────────────────────────
+
+type LessonView = 'list' | 'lesson' | 'quiz' | 'preparing';
+
+export const LessonsTab: React.FC<{
+  tree: OpeningTree;
+  deck: VariationDeck;
+  onReplyMap: () => void;
+  onPlay: () => void;
+}> = ({ tree, deck: baseDeck, onReplyMap, onPlay }) => {
+  const [deck, setDeck] = useState<VariationDeck>(baseDeck);
+  const [view, setView] = useState<LessonView>('list');
+  const [preparing, setPreparing] = useState(false);
   const [activeVarIdx, setActiveVarIdx] = useState(0);
   const [quizVariations, setQuizVariations] = useState<VariationLine[]>([]);
-  const [replyTab, setReplyTab] = useState<'map' | 'drill'>('map');
   const [mastery, setMastery] = useState<Record<string, VariationMastery>>(loadAllMastery);
-  const lastNonce = useRef<number | null>(null);
+  const preparationId = useRef(0);
 
-  useEffect(() => {
-    let cancelled = false;
-    loadOpeningTree()
-      .then((t) => !cancelled && setTree(t))
-      .catch(() => !cancelled && setLoadError('Could not load the opening book.'));
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  const prepareDeck = useCallback(async (targetDeck: VariationDeck): Promise<VariationDeck> => {
-    const id = ++preparationId.current;
-    if (!tree || !targetDeck.variations.some((variation) => variation.steps.length < 10)) {
-      setPreparingDeck(false);
-      setDeck(targetDeck);
-      return targetDeck;
-    }
-    setPreparingDeck(true);
-    try {
-      const prepared = await extendShortDeck(tree, targetDeck);
-      if (id === preparationId.current) {
-        setDeck(prepared);
-        setPreparingDeck(false);
+  // Short book lines get a few labelled Stockfish continuations so there is something to learn.
+  const prepareDeck = useCallback(
+    async (target: VariationDeck): Promise<VariationDeck> => {
+      const id = ++preparationId.current;
+      if (!target.variations.some((v) => v.steps.length < 10)) {
+        setDeck(target);
+        return target;
       }
-      return prepared;
-    } catch (error) {
-      console.error('Could not extend a short opening line:', error);
-      if (id === preparationId.current) setPreparingDeck(false);
-      return targetDeck;
-    }
-  }, [tree]);
-
-  const openDeck = useCallback(
-    (baseUcis: string[], c: Color, name?: string) => {
-      if (!tree) return;
-      const built = buildVariationDeck(tree, baseUcis, c, name);
-      if (built.variations.length === 0) return;
-      setColor(built.color);
-      setDeck(built);
-      setActiveVarIdx(0);
-      setView('deck');
-      void prepareDeck(built);
+      setPreparing(true);
+      try {
+        const prepared = await extendShortDeck(tree, target);
+        if (id === preparationId.current) setDeck(prepared);
+        return prepared;
+      } catch (error) {
+        console.error('Could not extend a short opening line:', error);
+        return target;
+      } finally {
+        if (id === preparationId.current) setPreparing(false);
+      }
     },
-    [tree, prepareDeck]
+    [tree]
   );
 
+  useEffect(() => {
+    setDeck(baseDeck);
+    setView('list');
+    setActiveVarIdx(0);
+    void prepareDeck(baseDeck);
+  }, [baseDeck, prepareDeck]);
+
   const startQuiz = useCallback(
-    async (targetDeck: VariationDeck, lines?: VariationLine[]) => {
+    async (lines?: VariationLine[]) => {
       setView('preparing');
-      const prepared = await prepareDeck(targetDeck);
-      const requestedIds = new Set(lines?.map((line) => line.id) ?? []);
-      const list = lines && lines.length > 0
-        ? prepared.variations.filter((variation) => [...requestedIds].some((id) => variation.id === id || variation.id.startsWith(`${id}:engine:`)))
-        : orderVariationsForLearning(prepared.variations);
-      if (list.length === 0) return;
-      setDeck(prepared);
-      setColor(prepared.color);
+      const prepared = await prepareDeck(deck);
+      const ids = new Set(lines?.map((l) => l.id) ?? []);
+      const list =
+        lines && lines.length > 0
+          ? prepared.variations.filter((v) => [...ids].some((id) => v.id === id || v.id.startsWith(`${id}:engine:`)))
+          : orderVariationsForLearning(prepared.variations);
+      if (list.length === 0) {
+        setView('list');
+        return;
+      }
       setQuizVariations(list);
       setView('quiz');
     },
-    [prepareDeck]
+    [deck, prepareDeck]
   );
-
-  const openCoach = useCallback(
-    (baseUcis: string[], c: Color, name?: string) => {
-      if (!tree) return;
-      const built = buildVariationDeck(tree, baseUcis, c, name);
-      if (built.variations.length > 0) void startQuiz(built);
-    },
-    [tree, startQuiz]
-  );
-
-  // Launched from a Course page: open its Variation Deck, a specific lesson, or jump straight into Move-1 Quiz!
-  useEffect(() => {
-    if (!tree || !request || lastNonce.current === request.nonce) return;
-    lastNonce.current = request.nonce;
-    setHistory(request.ucis);
-    setCursor(request.ucis.length);
-    const built = buildVariationDeck(tree, request.ucis, request.color, request.name);
-    if (built.variations.length === 0) return;
-    setColor(built.color);
-    setDeck(built);
-    const matchIdx = request.variationId
-      ? Math.max(0, built.variations.findIndex((v) => v.id === request.variationId))
-      : 0;
-    setActiveVarIdx(matchIdx);
-    if (request.mode === 'quiz') {
-      const targetLines = request.variationId
-        ? built.variations.filter((v) => v.id === request.variationId)
-        : orderVariationsForLearning(built.variations);
-      void startQuiz(built, targetLines.length > 0 ? targetLines : built.variations);
-    } else if (request.mode === 'lesson') {
-      setView('lesson');
-      void prepareDeck(built).then((prepared) => {
-        if (request.variationId) {
-          const idx = prepared.variations.findIndex((v) => v.id === request.variationId || v.id.startsWith(`${request.variationId}:engine:`));
-          if (idx >= 0) setActiveVarIdx(idx);
-        }
-      });
-    } else {
-      setView('deck');
-      void prepareDeck(built);
-    }
-  }, [tree, request, prepareDeck, startQuiz]);
-
-  // Launched from the dashboard's "positions due today": open the drill for that opening.
-  useEffect(() => {
-    if (!tree) return;
-    const launch = takePendingReplyLaunch();
-    if (!launch) return;
-    const built = buildVariationDeck(tree, launch.deck.ucis, launch.deck.color, launch.deck.name);
-    if (built.variations.length === 0) return;
-    setColor(built.color);
-    setDeck(built);
-    setReplyTab(launch.tab);
-    setView('replies');
-  }, [tree]);
-
-  if (loadError)
-    return <div className="h-full flex items-center justify-center text-sm text-rose-300">{loadError}</div>;
-  if (!tree)
-    return (
-      <div className="h-full flex items-center justify-center">
-        <div className="h-8 w-8 rounded-full border-2 border-[#81b64c]/30 border-t-[#81b64c] animate-spin" />
-      </div>
-    );
 
   if (view === 'preparing')
     return (
       <div className="h-full flex flex-col items-center justify-center gap-3 bg-[#161512] text-center px-6">
         <div className="h-8 w-8 rounded-full border-2 border-[#81b64c]/30 border-t-[#81b64c] animate-spin" />
         <div className="text-sm font-bold text-white">Building a full lesson</div>
-        <p className="max-w-sm text-xs text-zinc-400">This opening has little recorded theory. Stockfish is finding a few playable continuations so you can learn more than its first move.</p>
+        <p className="max-w-sm text-xs text-zinc-400">This opening has little recorded theory. Stockfish is finding a few playable continuations.</p>
       </div>
     );
 
-  if (view === 'quiz' && deck) {
+  if (view === 'quiz') {
     return (
       <VariationQuizPane
-        key={`${deck.name}-${quizVariations.map((v) => v.id).join(',')}`}
+        key={quizVariations.map((v) => v.id).join(',')}
         deck={deck}
         variations={quizVariations}
         mastery={mastery}
         onMasteryChange={setMastery}
-        onExit={() => setView('deck')}
-        onPlayFullGame={() => onPlay({ ucis: deck.baseUcis, color: deck.color, name: deck.name })}
+        onExit={() => setView('list')}
+        onPlayFullGame={onPlay}
       />
     );
   }
 
-  if (view === 'replies' && deck) {
-    return (
-      <ReplyTrainerPane
-        key={`${deck.name}-${deck.color}-${deck.baseUcis.join('')}`}
-        tree={tree}
-        deck={deck}
-        initialTab={replyTab}
-        onExit={() => setView('deck')}
-        onPlayFullGame={() => onPlay({ ucis: deck.baseUcis, color: deck.color, name: deck.name })}
-      />
-    );
-  }
-
-  if (view === 'lesson' && deck) {
+  if (view === 'lesson') {
     const variation = deck.variations[activeVarIdx] ?? deck.variations[0];
     if (variation) {
       return (
@@ -286,10 +219,10 @@ export const LearnView: React.FC<Props> = ({ request, onPlay }) => {
           deck={deck}
           variation={variation}
           variationIndex={activeVarIdx}
-          onBack={() => setView('deck')}
+          onBack={() => setView('list')}
           onSelectVariation={(idx) => setActiveVarIdx(idx)}
-          onDrillThis={() => startQuiz(deck, [variation])}
-          onQuizAll={() => startQuiz(deck)}
+          onDrillThis={() => void startQuiz([variation])}
+          onQuizAll={() => void startQuiz()}
           onStudied={() => setMastery(markVariationStudied(variation.id))}
           onTryAlternative={(uci, ply) => {
             const prefix = [...variation.ucis.slice(0, ply - 1), uci];
@@ -305,7 +238,7 @@ export const LearnView: React.FC<Props> = ({ request, onPlay }) => {
               steps,
               branchPly: ply,
             };
-            setDeck((current) => current ? { ...current, variations: [...current.variations, branch] } : current);
+            setDeck((current) => ({ ...current, variations: [...current.variations, branch] }));
             setActiveVarIdx(deck.variations.length);
           }}
         />
@@ -313,71 +246,28 @@ export const LearnView: React.FC<Props> = ({ request, onPlay }) => {
     }
   }
 
-  if (view === 'deck' && deck) {
-    return (
-      <DeckPane
-        deck={deck}
-        mastery={mastery}
-        preparing={preparingDeck}
-        onBack={() => setView('pick')}
-        onStudy={(idx) => {
-          setActiveVarIdx(idx);
-          setView('lesson');
-        }}
-        onDrillOne={(v) => startQuiz(deck, [v])}
-        onQuizAll={() => startQuiz(deck)}
-        onReplyMap={() => {
-          setReplyTab('map');
-          setView('replies');
-        }}
-        onReplyDrill={() => {
-          setReplyTab('drill');
-          setView('replies');
-        }}
-        onReviewDue={() => {
-          const due = deck.variations.filter((v) => {
-            const record = mastery[v.id];
-            return !!record && record.status !== 'new' && record.dueAt <= Date.now();
-          });
-          startQuiz(deck, orderVariationsForLearning(due));
-        }}
-        onQuizUnmastered={() => {
-          const remaining = deck.variations.filter((v) => mastery[v.id]?.status !== 'mastered');
-          startQuiz(deck, remaining.length > 0 ? remaining : deck.variations);
-        }}
-        onPlayFullGame={() => onPlay({ ucis: deck.baseUcis, color: deck.color, name: deck.name })}
-      />
-    );
-  }
-
   return (
-    <PickPane
-      tree={tree}
-      color={color}
-      setColor={(c) => {
-        setColor(c);
-        setHistory([]);
-        setCursor(0);
+    <DeckPane
+      deck={deck}
+      mastery={mastery}
+      preparing={preparing}
+      onStudy={(idx) => {
+        setActiveVarIdx(idx);
+        setView('lesson');
       }}
-      history={history}
-      cursor={cursor}
-      setCursor={setCursor}
-      onPlayExploreMove={(uci) => {
-        setHistory((prev) => {
-          if (prev[cursor] === uci) return prev;
-          return [...prev.slice(0, cursor), uci];
+      onDrillOne={(v) => void startQuiz([v])}
+      onQuizAll={() => void startQuiz()}
+      onReplyMap={onReplyMap}
+      onReviewDue={() => {
+        const due = deck.variations.filter((v) => {
+          const r = mastery[v.id];
+          return !!r && r.status !== 'new' && r.dueAt <= Date.now();
         });
-        setCursor((c) => c + 1);
+        void startQuiz(orderVariationsForLearning(due));
       }}
-      onResetExplore={() => {
-        setHistory([]);
-        setCursor(0);
-      }}
-      onOpenDeck={(baseUcis, c, name) => openDeck(baseUcis, c, name)}
-      onOpenCoach={(baseUcis, c, name) => void openCoach(baseUcis, c, name)}
-        onQuickQuiz={(baseUcis, c, name) => {
-        const built = buildVariationDeck(tree, baseUcis, c, name);
-          startQuiz(built);
+      onQuizUnmastered={() => {
+        const remaining = deck.variations.filter((v) => mastery[v.id]?.status !== 'mastered');
+        void startQuiz(remaining.length > 0 ? remaining : deck.variations);
       }}
     />
   );
@@ -407,7 +297,7 @@ const Checklist: React.FC<{ items: ChecklistItem[]; title?: string }> = ({ items
 );
 
 const Shell: React.FC<{
-  title: string;
+  title?: string;
   subtitle?: string;
   onBack?: () => void;
   backLabel?: string;
@@ -416,6 +306,7 @@ const Shell: React.FC<{
 }> = ({ title, subtitle, onBack, backLabel = 'Back', board, children }) => (
   <div className="h-full overflow-y-auto bg-[#161512] text-[#e8e6e1]">
     <div className="max-w-6xl mx-auto p-4 lg:p-6">
+      {(title || onBack) && (
       <div className="flex items-center gap-3 mb-4">
         {onBack && (
           <button
@@ -430,6 +321,7 @@ const Shell: React.FC<{
           {subtitle && <p className="text-[11px] text-zinc-400 truncate">{subtitle}</p>}
         </div>
       </div>
+      )}
       <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,520px)_minmax(0,1fr)] gap-5 items-start">
         <div className="w-full max-w-[520px] mx-auto lg:mx-0">{board}</div>
         <div className="space-y-3 min-w-0">{children}</div>
@@ -1020,22 +912,19 @@ const PickPane: React.FC<{
   );
 };
 
-// ─────────────────────────────── Variation Deck (Opening Hub) ───────────────────────────────
+// ─────────────────────────────── Lessons list ───────────────────────────────
 
 const DeckPane: React.FC<{
   deck: VariationDeck;
   mastery: Record<string, VariationMastery>;
   preparing: boolean;
-  onBack: () => void;
   onStudy: (index: number) => void;
   onDrillOne: (v: VariationLine) => void;
   onQuizAll: () => void;
   onReplyMap: () => void;
-  onReplyDrill: () => void;
   onReviewDue: () => void;
   onQuizUnmastered: () => void;
-  onPlayFullGame: () => void;
-}> = ({ deck, mastery, preparing, onBack, onStudy, onDrillOne, onQuizAll, onReplyMap, onReplyDrill, onReviewDue, onQuizUnmastered, onPlayFullGame }) => {
+}> = ({ deck, mastery, preparing, onStudy, onDrillOne, onQuizAll, onReplyMap, onReviewDue, onQuizUnmastered }) => {
   const { boardTheme } = useAppStore();
   const [previewIdx, setPreviewIdx] = useState(0);
   const orderedVariations = useMemo(() => orderVariationsForLearning(deck.variations), [deck.variations]);
@@ -1048,17 +937,9 @@ const DeckPane: React.FC<{
     return !!record && record.status !== 'new' && record.dueAt <= Date.now();
   }).length;
   const pct = Math.round((masteredCount / Math.max(1, deck.variations.length)) * 100);
-  const deckInfo = useMemo(
-    () => getOpeningInfo(deck.name, { defaultColor: deck.color }),
-    [deck.name, deck.color]
-  );
 
   return (
     <Shell
-      title={`${deck.name}${deck.eco ? ` (${deck.eco})` : ''}`}
-      subtitle={`You play ${sideName(deck.color)} · ${deck.variations.length} variation${deck.variations.length === 1 ? '' : 's'} · ${masteredCount} mastered`}
-      onBack={onBack}
-      backLabel="All Openings"
       board={
         <div className="space-y-3">
           <ChessBoardStage
@@ -1074,105 +955,64 @@ const DeckPane: React.FC<{
                 <TagPill tag={previewVar.tag} />
                 <span className="font-bold text-white truncate">{previewVar.title}</span>
               </div>
-              <p className="text-[11px] text-zinc-400">{previewVar.subtitle}</p>
-              <div className="text-[11px] font-mono text-zinc-300 pt-1">
-                {formatLinePreview(previewVar.ucis, 16)}
-              </div>
+              <div className="text-[11px] font-mono text-zinc-300 pt-1">{formatLinePreview(previewVar.ucis, 16)}</div>
             </div>
           )}
         </div>
       }
     >
       {preparing ? (
-        <Card tone="info">This opening has little recorded theory. Stockfish is adding several legal continuations so you have a full line to learn.</Card>
+        <Card tone="info">This opening has little recorded theory. Stockfish is adding a few continuations so you have a full line to learn.</Card>
       ) : deck.generatedContinuation ? (
-        <Card tone="info">The opening book ends early here. These extra lines are suggested by local Stockfish to give you more to practise; they are not recorded opening theory.</Card>
+        <Card tone="info">The opening book ends early here. Some lines are suggested by local Stockfish; they are not recorded opening theory.</Card>
       ) : null}
 
-      {/* Mastery & Coach Overview */}
       <div className="rounded-2xl bg-[#1e1d1a] border border-white/[0.08] p-4 space-y-3">
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-xl bg-[#81b64c]/20 border border-[#81b64c]/35 flex items-center justify-center shrink-0">
-              <Bot className="w-4 h-4 text-[#9ad163]" />
-            </div>
-            <div>
-              <div className="text-xs font-extrabold text-white flex items-center gap-1.5">
-                Opening Coach Plan
-                {deck.curated && (
-                  <span className="px-1.5 py-0.5 rounded bg-[#81b64c]/20 text-[#9ad163] text-[9px] font-extrabold uppercase">
-                    Playbook
-                  </span>
-                )}
-              </div>
-              <div className="text-[11px] text-zinc-400">{masteredCount} of {deck.variations.length} variations mastered ({pct}%)</div>
-            </div>
-          </div>
+        <div>
+          <div className="text-sm font-extrabold text-white">Learn the main lines, one at a time</div>
+          <p className="text-[11px] text-zinc-400 leading-relaxed">
+            Each lesson walks through a full line from move 1 with the coach explaining every move. Then drill it until it turns green.
+          </p>
         </div>
-
+        <div className="flex items-center justify-between text-[11px] text-zinc-400">
+          <span>
+            {masteredCount} of {deck.variations.length} lines mastered
+          </span>
+          <span className="font-mono text-[#9ad163]">{pct}%</span>
+        </div>
         <div className="h-2 rounded-full bg-[#161512] overflow-hidden">
           <div className="h-full bg-[#81b64c] transition-all duration-500" style={{ width: `${pct}%` }} />
         </div>
-
-        {/* Why Play This Opening — Concrete Main Weapon & Goals */}
-        <div className="rounded-xl bg-[#161512] border border-[#81b64c]/25 p-3 space-y-2.5">
-          <div>
-            <div className="text-[10px] font-bold uppercase tracking-wider text-[#9ad163] mb-0.5">
-              Why play {deck.name}?
-            </div>
-            <p className="text-xs font-medium text-white leading-relaxed">{deckInfo.whyPlay}</p>
-          </div>
-          <div className="grid sm:grid-cols-3 gap-2">
-            {deckInfo.keyGoals.map((g, i) => (
-              <div key={g.label} className="rounded-lg bg-[#1e1d1a] border border-white/[0.06] p-2.5 space-y-0.5">
-                <div className="text-[11px] font-extrabold text-zinc-100 flex items-center gap-1.5">
-                  <span className="w-4 h-4 rounded bg-[#81b64c]/20 text-[#9ad163] text-[10px] font-mono font-bold flex items-center justify-center shrink-0">
-                    {i + 1}
-                  </span>
-                  <span className="truncate">{g.label}</span>
-                </div>
-                <p className="text-[10px] text-zinc-400 leading-snug">{g.detail}</p>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        <p className="text-xs text-zinc-300 leading-relaxed">
-          <strong className="text-sky-300">Setup plan:</strong> {deck.plan}
-        </p>
-        <p className="text-[11px] text-zinc-400 leading-relaxed">
-          <strong className="text-amber-300">Watch out:</strong> {deck.watchOut}
-        </p>
-
-        <div className="flex flex-wrap gap-2 pt-1">
-          <Btn primary onClick={() => onStudy(0)} disabled={preparing}>
-            <BookOpen className="w-3.5 h-3.5" /> Start with the idea
-          </Btn>
-          <Btn primary onClick={onReplyMap} disabled={preparing}>
-            <Layers className="w-3.5 h-3.5" /> Reply map: what to play vs each move
-          </Btn>
-          <Btn onClick={onReplyDrill} disabled={preparing}>
-            <Target className="w-3.5 h-3.5" /> Surprise drill (random replies)
+        <div className="flex flex-wrap gap-2">
+          <Btn primary onClick={() => onStudy(deck.variations.findIndex((v) => v.id === orderedVariations[0]?.id))} disabled={preparing}>
+            <BookOpen className="w-3.5 h-3.5" /> Start the first lesson
           </Btn>
           <Btn onClick={onQuizAll} disabled={preparing}>
-            <Puzzle className="w-3.5 h-3.5" /> Quiz all from Move 1
+            <Puzzle className="w-3.5 h-3.5" /> Test all lines from move 1
           </Btn>
-          {dueCount > 0 && <Btn onClick={onReviewDue} disabled={preparing}><RotateCcw className="w-3.5 h-3.5" /> Review {dueCount} due</Btn>}
-          {masteredCount > 0 && masteredCount < deck.variations.length && (
-            <Btn onClick={onQuizUnmastered}>
-              <Target className="w-3.5 h-3.5" /> Quiz Unmastered ({deck.variations.length - masteredCount})
+          {dueCount > 0 && (
+            <Btn onClick={onReviewDue} disabled={preparing}>
+              <RotateCcw className="w-3.5 h-3.5" /> Review {dueCount} due
             </Btn>
           )}
-          <Btn onClick={onPlayFullGame} disabled={preparing}>
-            <Swords className="w-3.5 h-3.5" /> Play Full Game
-          </Btn>
+          {masteredCount > 0 && masteredCount < deck.variations.length && (
+            <Btn onClick={onQuizUnmastered}>
+              <Target className="w-3.5 h-3.5" /> Drill unmastered ({deck.variations.length - masteredCount})
+            </Btn>
+          )}
         </div>
+        <p className="text-[11px] text-zinc-500">
+          Lessons follow single lines. To see what to do against <em>every</em> reply, use the{' '}
+          <button onClick={onReplyMap} className="text-[#9ad163] font-bold hover:underline cursor-pointer">
+            Reply map
+          </button>
+          .
+        </p>
       </div>
 
-      {/* Variation Deck Cards */}
       <div className="space-y-2">
         <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">
-          Opponent replies to know ({deck.variations.length}) · common lines first
+          Lessons ({deck.variations.length}) · most common first
         </div>
         {orderedVariations.map((v, idx) => {
           const m = mastery[v.id];
@@ -1182,18 +1022,16 @@ const DeckPane: React.FC<{
               key={v.id}
               onMouseEnter={() => setPreviewIdx(idx)}
               className={`rounded-xl border p-3.5 transition ${
-                previewIdx === idx
-                  ? 'bg-[#24231f] border-[#81b64c]/40'
-                  : 'bg-[#1e1d1a] border-white/[0.07] hover:bg-[#23221e]'
+                previewIdx === idx ? 'bg-[#24231f] border-[#81b64c]/40' : 'bg-[#1e1d1a] border-white/[0.07] hover:bg-[#23221e]'
               }`}
             >
               <div className="flex flex-wrap items-center gap-2">
+                <span className="w-5 h-5 rounded-full bg-[#2a2925] text-[10px] font-extrabold text-zinc-300 flex items-center justify-center">
+                  {idx + 1}
+                </span>
                 <TagPill tag={v.tag} />
                 {v.source === 'engine' && (
                   <span className="px-1.5 py-0.5 rounded bg-violet-500/15 text-violet-300 text-[9px] font-extrabold uppercase">Suggested</span>
-                )}
-                {idx === 0 && v.opponentPopularity > 0 && (
-                  <span className="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 text-[9px] font-extrabold uppercase">Most faced</span>
                 )}
                 <span className="text-xs font-extrabold text-white flex-1 min-w-0 truncate">{v.title}</span>
                 <span
@@ -1208,24 +1046,16 @@ const DeckPane: React.FC<{
                   {status === 'mastered' ? 'Mastered ✓' : status === 'learning' ? 'Learning' : 'New'}
                 </span>
               </div>
-
               <p className="mt-1.5 text-[11px] text-zinc-400 leading-relaxed">{v.subtitle}</p>
-              <div className="mt-1.5 text-[11px] font-mono text-zinc-500 truncate">
-                {formatLinePreview(v.ucis, 12)}
-              </div>
-
+              <div className="mt-1.5 text-[11px] font-mono text-zinc-500 truncate">{formatLinePreview(v.ucis, 12)}</div>
               <div className="mt-2.5 flex flex-wrap items-center gap-2">
-                <Btn onClick={() => onStudy(deck.variations.findIndex((original) => original.id === v.id))} disabled={preparing}>
-                  <BookOpen className="w-3.5 h-3.5" /> Study with Coach
+                <Btn primary={status === 'new'} onClick={() => onStudy(deck.variations.findIndex((o) => o.id === v.id))} disabled={preparing}>
+                  <BookOpen className="w-3.5 h-3.5" /> Study with coach
                 </Btn>
-                <Btn primary={status !== 'mastered'} onClick={() => onDrillOne(v)} disabled={preparing}>
-                  <Target className="w-3.5 h-3.5" /> Drill from Move 1
+                <Btn primary={status === 'learning'} onClick={() => onDrillOne(v)} disabled={preparing}>
+                  <Target className="w-3.5 h-3.5" /> Drill this line
                 </Btn>
-                {v.branchPly && (
-                  <span className="ml-auto text-[10px] text-zinc-500">
-                    Branches on move {Math.ceil(v.branchPly / 2)}
-                  </span>
-                )}
+                {v.branchPly && <span className="ml-auto text-[10px] text-zinc-500">Branches on move {Math.ceil(v.branchPly / 2)}</span>}
               </div>
             </div>
           );
@@ -1319,7 +1149,7 @@ const LessonPane: React.FC<{
       title={`${deck.name} · ${variation.title}`}
       subtitle={`Variation ${variationIndex + 1} of ${deck.variations.length} · You play ${sideName(color)}`}
       onBack={onBack}
-      backLabel="Variation Deck"
+      backLabel="All lessons"
       board={
         <div className="space-y-2.5">
           <ChessBoardStage
