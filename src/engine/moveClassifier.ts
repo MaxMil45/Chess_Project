@@ -1,33 +1,27 @@
 import type { Color, EngineLine, EvalScore, MoveClassification } from '../types/chess';
 
+/** Current analysis & classification model version (v2 = Chess.com Expected Points aligned). */
+export const ANALYSIS_VERSION = 2;
+
 /**
- * Lichess's deterministic centipawn-to-win-probability sigmoid.
- * Returns White's expected win% in [0, 100].
+ * Standard Expected Points / Win-Probability logistic curve (matching Lichess & Chess.com's
+ * +100cp ≈ 59%, +200cp ≈ 68%, +300cp ≈ 75%, +500cp ≈ 86% Expected Points model).
+ * Rating-neutral so move labels stay consistent with Chess.com regardless of PGN Elo headers.
+ * Returns White's expected score in [0, 100].
  */
-export function evalToWhiteWinPercent(score: EvalScore, rating?: number): number {
+export function evalToWhiteWinPercent(score: EvalScore): number {
   if (score.type === 'mate') {
     if (score.value > 0) return 100;
     if (score.value < 0) return 0;
     return 50;
   }
   const cp = Math.max(-1500, Math.min(1500, score.value));
-  const raw = 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * ratingScale(rating) * cp)) - 1);
+  const raw = 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * cp)) - 1);
   return Math.max(0, Math.min(100, raw));
 }
 
-/**
- * The cp->win% curve above is fitted to strong players. Club players convert and throw away
- * advantages far more often, so the same centipawn lead is worth less to them. Softening the
- * curve for lower ratings stops 400cp swings from being called blunders when, at that level,
- * the game is still very much alive. 1.0 at 2300+, down to 0.5 at 400.
- */
-export function ratingScale(rating?: number): number {
-  if (!rating || !Number.isFinite(rating)) return 1;
-  return Math.max(0.5, Math.min(1, 0.5 + ((rating - 400) / 1900) * 0.5));
-}
-
-export function evalToPlayerWinPercent(score: EvalScore, playerColor: Color, rating?: number): number {
-  const whitePct = evalToWhiteWinPercent(score, rating);
+export function evalToPlayerWinPercent(score: EvalScore, playerColor: Color): number {
+  const whitePct = evalToWhiteWinPercent(score);
   return playerColor === 'w' ? whitePct : 100 - whitePct;
 }
 
@@ -47,7 +41,7 @@ export function formatEvalScore(score: EvalScore | null): string {
 
 /**
  * Computes sharpness ("knife-edge index") from MultiPV lines:
- * how much Win% you lose if you play the 2nd-best move instead of the best move.
+ * how much Expected Points (Win%) you lose if you play the 2nd-best move instead of the best move.
  */
 export function computeSharpness(lines: EngineLine[], sideToMove: Color): number {
   if (lines.length < 2) return 0;
@@ -56,25 +50,88 @@ export function computeSharpness(lines: EngineLine[], sideToMove: Color): number
   return Math.max(0, Math.round(best - second));
 }
 
-/**
- * Pure deterministic move classification based on Win% delta and sharpness.
- */
-export function classifyMove(params: {
+function mateAgainstPlies(score: EvalScore | undefined, color: Color | undefined): number | null {
+  if (!score || !color || score.type !== 'mate') return null;
+  const losing = color === 'w' ? score.value < 0 : score.value > 0;
+  return losing ? Math.abs(score.value) : null;
+}
+
+export interface ClassifyMoveParams {
   winProbBefore: number;
   winProbAfter: number;
   playedUci: string;
   bestUci: string;
   sharpness: number;
-}): { classification: MoveClassification; drop: number } {
-  const { winProbBefore, winProbAfter, playedUci, bestUci, sharpness } = params;
-  const drop = Math.max(0, winProbBefore - winProbAfter);
+  evalBefore?: EvalScore;
+  evalAfter?: EvalScore;
+  playerColor?: Color;
+  cpLoss?: number;
+  legalMovesCount?: number;
+  isSimpleRecapture?: boolean;
+  winProbSecond?: number;
+}
 
-  const top = playedUci === bestUci || drop <= 0.4;
-  // Only-move / knife-edge find!
-  if ((top || drop <= 1.2) && sharpness >= 12 && winProbBefore >= 20) {
+/**
+ * Chess.com Expected Points aligned deterministic move classification:
+ * - Best: engine #1 move (0% expected points lost) or tied within 0.25% & <= 10cp
+ * - Excellent: 0% – 2% expected points lost
+ * - Good: 2% – 5%
+ * - Inaccuracy: 5% – 10%
+ * - Mistake: 10% – 20%
+ * - Blunder: > 20%
+ * - Great (!): only good move in a non-trivial position (>= 15% gap to #2, not forced,
+ *   not a routine recapture, and #2 isn't already easily winning)
+ */
+export function classifyMove(params: ClassifyMoveParams): {
+  classification: MoveClassification;
+  drop: number;
+} {
+  const {
+    winProbBefore,
+    winProbAfter,
+    playedUci,
+    bestUci,
+    sharpness,
+    evalBefore,
+    evalAfter,
+    playerColor,
+    cpLoss,
+    legalMovesCount,
+    isSimpleRecapture,
+    winProbSecond,
+  } = params;
+
+  // Playing Stockfish's #1 choice always counts as 0 expected-points loss (eliminates horizon noise).
+  const isEngineTop = Boolean(bestUci && playedUci === bestUci);
+  const drop = isEngineTop ? 0 : Math.max(0, winProbBefore - winProbAfter);
+
+  const mateBefore = mateAgainstPlies(evalBefore, playerColor);
+  const mateAfter = mateAgainstPlies(evalAfter, playerColor);
+  const fasterMateAgainst =
+    !isEngineTop && mateBefore !== null && mateAfter !== null && mateAfter < mateBefore;
+
+  // Don't label a random move in a dead-lost position "Best" just because the sigmoid is flat.
+  const isExactBest =
+    isEngineTop ||
+    (!fasterMateAgainst && drop <= 0.25 && (cpLoss === undefined || cpLoss <= 10));
+
+  // Great move (!): finding the only good move in a critical non-trivial position.
+  const eligibleForGreat =
+    (isExactBest || (!fasterMateAgainst && drop <= 1.0 && (cpLoss === undefined || cpLoss <= 15))) &&
+    sharpness >= 15 &&
+    winProbBefore >= 25 &&
+    (legalMovesCount === undefined || legalMovesCount >= 2) &&
+    !isSimpleRecapture &&
+    (winProbSecond === undefined || winProbSecond < 80);
+
+  if (eligibleForGreat) {
     return { classification: 'great', drop };
   }
-  if (top) return { classification: 'best', drop };
+
+  if (isExactBest) return { classification: 'best', drop };
+  if (fasterMateAgainst) {
+    return { classification: mateBefore! - mateAfter! >= 2 ? 'inaccuracy' : 'good', drop };
+  }
   if (drop <= 2.0) return { classification: 'excellent', drop };
   if (drop <= 5.0) return { classification: 'good', drop };
   if (drop <= 10.0) return { classification: 'inaccuracy', drop };
@@ -92,7 +149,7 @@ export function getClassificationMeta(c?: MoveClassification): {
     case 'brilliant':
       return { symbol: '!!', label: 'Brilliant', color: '#26c2a3', bg: 'rgba(38,194,163,0.2)' };
     case 'great':
-      return { symbol: '!', label: 'Great Only-Move', color: '#5c9ce6', bg: 'rgba(92,156,230,0.18)' };
+      return { symbol: '!', label: 'Great Move', color: '#5c9ce6', bg: 'rgba(92,156,230,0.18)' };
     case 'best':
       return { symbol: '★', label: 'Best', color: '#81b64c', bg: 'rgba(129,182,76,0.18)' };
     case 'excellent':
@@ -115,11 +172,13 @@ export function getClassificationMeta(c?: MoveClassification): {
 }
 
 /**
- * Lichess-style deterministic per-move accuracy from Win% loss:
+ * Per-move accuracy from Expected Points (Win%) loss:
  * accuracy = 103.1668 * exp(-0.04354 * drop) - 3.1669, clamped to [0, 100].
+ * Best and Book moves pass drop = 0 -> 100% accuracy.
  */
 export function moveAccuracyFromDrop(winProbDrop: number): number {
   const drop = Math.max(0, winProbDrop);
+  if (drop === 0) return 100;
   const raw = 103.1668 * Math.exp(-0.04354 * drop) - 3.1669;
   return Math.max(0, Math.min(100, raw));
 }

@@ -21,7 +21,8 @@ import {
   formatEvalScore,
   getClassificationMeta,
 } from '../../engine/moveClassifier';
-import { isError } from './gameStats';
+import { isError, TAG_LABEL } from './gameStats';
+import { explainGoodMove } from '../../analysis/positionalCoach';
 
 const PIECE_VALUES: Record<string, number> = { p: 1, n: 3, b: 3, r: 5, q: 9 };
 const START_COUNTS: Record<string, number> = { p: 8, n: 2, b: 2, r: 2, q: 1 };
@@ -176,21 +177,28 @@ function verdictPhrase(m: AnalyzedMove): string {
 
 function defaultExplanation(m: AnalyzedMove): string {
   if (m.reason) return m.reason;
+  const positionalNote = explainGoodMove(m.fenBefore, m.uci, m.color, m.phase ?? 'middlegame');
   switch (m.classification) {
     case 'book':
       return 'Follows standard opening theory.';
     case 'brilliant':
       return 'A rare sacrifice that keeps or improves your position even under best defense.';
     case 'great':
-      return 'The only move that keeps control of the position.';
+      return positionalNote
+        ? `The only move that keeps control of the position. ${positionalNote}`
+        : 'The only move that keeps control of the position.';
     case 'best':
-      return 'Matches Stockfish’s #1 choice in this position.';
+      return positionalNote
+        ? `${positionalNote} Matches Stockfish’s #1 choice.`
+        : 'Matches Stockfish’s #1 choice in this position.';
     case 'excellent':
-      return 'Very close to the engine’s top choice with almost no loss in winning chances.';
+      return positionalNote
+        ? `${positionalNote} Very close to Stockfish’s top move.`
+        : 'Very close to the engine’s top choice with almost no loss in winning chances.';
     case 'good':
       return m.bestMoveSan && m.bestMoveUci !== m.uci
-        ? `A solid move. ${m.bestMoveSan} was slightly stronger.`
-        : 'A solid, playable move.';
+        ? `${positionalNote ? `${positionalNote} ` : 'A solid move. '}${m.bestMoveSan} was slightly stronger.`
+        : positionalNote ?? 'A solid, playable move.';
     default:
       return m.bestMoveSan ? `${m.bestMoveSan} was stronger here.` : 'Step through the game to inspect each move.';
   }
@@ -320,10 +328,22 @@ export const ReviewCoachCard: React.FC<ReviewCoachCardProps> = ({
             <div className="relative mt-1.5 space-y-2">
               <p className="text-[11px] text-[#44423d] leading-snug">{detailText}</p>
 
-              {activeMove?.tacticalMotif && !bestPreview && (
-                <span className="inline-block px-2 py-0.5 rounded bg-amber-500/20 text-amber-900 text-[10px] font-extrabold">
-                  Motif: {activeMove.tacticalMotif}
-                </span>
+              {!bestPreview && (activeMove?.tacticalMotif || (activeMove?.tags && activeMove.tags.length > 0)) && (
+                <div className="flex flex-wrap gap-1">
+                  {activeMove.tacticalMotif && (
+                    <span className="inline-block px-2 py-0.5 rounded bg-amber-500/20 text-amber-900 text-[10px] font-extrabold">
+                      Motif: {activeMove.tacticalMotif}
+                    </span>
+                  )}
+                  {activeMove.tags?.slice(0, 2).map((t) => (
+                    <span
+                      key={t}
+                      className="inline-block px-2 py-0.5 rounded bg-[#e4e2dc] text-[#3a3833] text-[10px] font-bold"
+                    >
+                      {TAG_LABEL[t]}
+                    </span>
+                  ))}
+                </div>
               )}
 
               {bestPreview && (

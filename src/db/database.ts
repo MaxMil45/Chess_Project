@@ -241,7 +241,7 @@ export async function addNemesisMistake(params: {
 
 export async function recordDrillAttempt(params: {
   drillId: string;
-  module: 'situations' | 'pawn-races' | 'openings' | 'tactics';
+  module: 'situations' | 'pawn-races' | 'openings' | 'tactics' | 'middlegame';
   solved: boolean;
   tier?: 1 | 2 | 3 | 4;
   accuracy?: number;

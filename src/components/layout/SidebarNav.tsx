@@ -53,7 +53,7 @@ function preloadTab(tab: ActiveTab): void {
 export const SidebarNav: React.FC = () => {
   const { activeTab, activeSection, setActiveTab, engineReady, nemesisDueCount } = useAppStore();
   const trainEngineSection = activeTab === 'train' && (
-    ['situations', 'pawn-races', 'nemesis'].includes(activeSection?.split(':')[0] ?? '') ||
+    ['middlegame', 'situations', 'pawn-races', 'nemesis'].includes(activeSection?.split(':')[0] ?? '') ||
     ['motifs', 'mistakes'].includes(activeSection?.split(':')[1] ?? '')
   );
   const engineNeeded =

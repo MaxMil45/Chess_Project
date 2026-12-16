@@ -34,6 +34,11 @@ export type MistakeTag =
   | 'allowed-mate'
   | 'missed-forcing'
   | 'time-trouble'
+  | 'king-safety'
+  | 'piece-activity'
+  | 'pawn-structure'
+  | 'bad-trade'
+  | 'missed-plan'
   | 'positional';
 
 export type TacticMotif =
@@ -92,7 +97,7 @@ export interface AnalyzedMove {
   clockSec?: number;
 }
 
-export type NemesisSource = 'situations' | 'pawn-races' | 'openings' | 'review' | 'tactics';
+export type NemesisSource = 'situations' | 'pawn-races' | 'openings' | 'review' | 'tactics' | 'middlegame';
 
 /** A game that has been analysed and kept in the library. */
 export interface ReviewedGame {
@@ -112,6 +117,8 @@ export interface ReviewedGame {
   /** Chess.com's own accuracy for you, when that site reviewed the game. */
   siteAccuracy?: number;
   depth: number;
+  /** Classifier schema version (v2 = Chess.com Expected Points aligned + middlegame coach). */
+  analysisVersion?: number;
   analyzedAt: number;
   moves: AnalyzedMove[];
 }
@@ -282,7 +289,7 @@ export interface NemesisCard {
 
 export interface DrillProgress {
   drillId: string;
-  module: 'situations' | 'pawn-races' | 'openings' | 'tactics';
+  module: 'situations' | 'pawn-races' | 'openings' | 'tactics' | 'middlegame';
   completedTiers: MasteryTier[];
   attempts: number;
   solves: number;
@@ -307,6 +314,7 @@ export interface ActivityDay {
 export type ActiveTab =
   | 'dashboard'
   | 'train'
+  | 'middlegame'
   | 'situations'
   | 'tactics'
   | 'pawn-races'
@@ -317,6 +325,43 @@ export type ActiveTab =
   | 'nemesis'
   | 'settings'
   | 'playground';
+
+export type MiddlegamePillar =
+  | 'Transition'
+  | 'Worst Piece'
+  | 'Pawn Breaks'
+  | 'Outposts & Trades'
+  | 'King Safety & Prophylaxis'
+  | 'Converting Advantages';
+
+export interface MiddlegamePlanChoice {
+  label: string;
+  isCorrect: boolean;
+  feedback: string;
+}
+
+export interface MiddlegameLesson {
+  id: string;
+  pillar: MiddlegamePillar;
+  title: string;
+  difficulty: 1 | 2 | 3;
+  fen: string;
+  playerColor: Color;
+  /** Short scenario prompt setting the scene. */
+  prompt: string;
+  /** Multiple-choice strategic plan question (Stage 1: Spot the Plan). */
+  planQuestion: string;
+  planChoices: MiddlegamePlanChoice[];
+  /** Primary concrete move(s) in UCI carrying out the plan (Stage 2: Play the Plan). */
+  solutionUci: string[];
+  /** Optional arrows illustrating the strategic idea once the plan is revealed. */
+  planArrows?: { from: string; to: string; color?: string }[];
+  /** Optional squares to highlight (outposts, weak pawns, targets). */
+  keySquares?: string[];
+  hint: string;
+  takeaway: string;
+  checklistFocus: string;
+}
 
 export type BoardTheme = 'green' | 'walnut' | 'slate' | 'midnight';
 

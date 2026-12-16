@@ -3,6 +3,7 @@ import type { ActiveTab } from '../types/chess';
 const VALID_TABS = new Set<ActiveTab>([
   'dashboard',
   'train',
+  'middlegame',
   'situations',
   'tactics',
   'pawn-races',
@@ -15,7 +16,7 @@ const VALID_TABS = new Set<ActiveTab>([
   'playground',
 ]);
 
-const TRAIN_SUBTABS = new Set<ActiveTab>(['tactics', 'situations', 'pawn-races', 'vision', 'nemesis']);
+const TRAIN_SUBTABS = new Set<ActiveTab>(['tactics', 'middlegame', 'situations', 'pawn-races', 'vision', 'nemesis']);
 
 export interface AppRoute {
   tab: ActiveTab;

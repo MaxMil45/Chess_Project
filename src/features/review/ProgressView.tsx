@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Download, Flame, Loader2, Square, Target, TrendingUp } from 'lucide-react';
+import { Download, Flame, Loader2, Square, Target, TrendingUp, Compass } from 'lucide-react';
 import type { ReviewedGame } from '../../types/chess';
 import { addNemesisMistake } from '../../db/database';
 import { useAppStore } from '../../store/useAppStore';
@@ -8,7 +8,13 @@ import { stockfishEngine } from '../../engine/stockfishController';
 import { ChessComError, fetchRecentGames, validUsername } from './chesscom';
 import { analyseAndSave, metaFromImported } from './library';
 import { aggregatePatterns, PHASES, summarize, TAG_LABEL } from './gameStats';
-import { buildPlan, collectPuzzleSources, estimateRating, type PlanAction } from './progress';
+import {
+  buildPlan,
+  collectPuzzleSources,
+  computeMiddlegameDiagnostics,
+  estimateRating,
+  type PlanAction,
+} from './progress';
 import type { MistakeTag } from '../../types/chess';
 
 interface Props {
@@ -52,6 +58,7 @@ export const ProgressView: React.FC<Props> = ({
   const games = useMemo(() => saved.slice(0, windowSize), [saved, windowSize]);
   const rating = useMemo(() => estimateRating(games), [games]);
   const patterns = useMemo(() => aggregatePatterns(games), [games]);
+  const midDiag = useMemo(() => computeMiddlegameDiagnostics(games), [games]);
   const plan = useMemo(() => buildPlan(games), [games]);
   const accuracies = useMemo(
     () =>
@@ -101,7 +108,7 @@ export const ProgressView: React.FC<Props> = ({
       setMessage('');
       for (let i = 0; i < todo.length; i++) {
         if (cancelled()) break;
-        await analyseAndSave(metaFromImported(todo[i]), 10, cancelled);
+        await analyseAndSave(metaFromImported(todo[i]), 12, cancelled);
         if (cancelled()) break;
         setBatch({ done: i + 1, total: todo.length });
       }
@@ -339,6 +346,114 @@ export const ProgressView: React.FC<Props> = ({
                 )}
               </Card>
             </div>
+
+            {/* Middlegame diagnostic breakdown (Aimchess-style) */}
+            <Card title="Middlegame breakdown — where games slip away">
+              <div className="grid sm:grid-cols-3 gap-2.5 mb-3">
+                <div className="rounded-xl bg-[#161512] border border-white/[0.06] p-3">
+                  <div className="text-[10px] uppercase font-bold text-zinc-400">Advantage Conversion</div>
+                  <div className="text-xl font-black font-mono text-white mt-0.5">
+                    {midDiag.capitalization.total > 0
+                      ? `${Math.round((midDiag.capitalization.won / midDiag.capitalization.total) * 100)}%`
+                      : '—'}
+                  </div>
+                  <div className="text-[10px] text-zinc-500 mt-0.5">
+                    {midDiag.capitalization.total > 0
+                      ? `Won ${midDiag.capitalization.won} of ${midDiag.capitalization.total} winning games`
+                      : 'No winning spots yet'}
+                  </div>
+                </div>
+                <div className="rounded-xl bg-[#161512] border border-white/[0.06] p-3">
+                  <div className="text-[10px] uppercase font-bold text-zinc-400">Defensive Resilience</div>
+                  <div className="text-xl font-black font-mono text-white mt-0.5">
+                    {midDiag.resilience.total > 0
+                      ? `${Math.round((midDiag.resilience.saved / midDiag.resilience.total) * 100)}%`
+                      : '—'}
+                  </div>
+                  <div className="text-[10px] text-zinc-500 mt-0.5">
+                    {midDiag.resilience.total > 0
+                      ? `Saved ${midDiag.resilience.saved} of ${midDiag.resilience.total} tough games`
+                      : 'No tough defenses yet'}
+                  </div>
+                </div>
+                <div className="rounded-xl bg-[#161512] border border-white/[0.06] p-3">
+                  <div className="text-[10px] uppercase font-bold text-zinc-400">Win% Trajectory</div>
+                  <div className="text-sm font-black font-mono text-white mt-1 flex items-center gap-1 flex-wrap">
+                    {midDiag.trajectory.length > 0
+                      ? midDiag.trajectory.map((t, i) => (
+                          <span key={t.move} className="inline-flex items-center gap-1">
+                            {i > 0 && <span className="text-zinc-600">→</span>}
+                            <span
+                              className={
+                                t.avgWin >= 52
+                                  ? 'text-[#9ad163]'
+                                  : t.avgWin <= 45
+                                  ? 'text-rose-400'
+                                  : 'text-zinc-200'
+                              }
+                            >
+                              {t.avgWin}%
+                            </span>
+                          </span>
+                        ))
+                      : '—'}
+                  </div>
+                  <div className="text-[10px] text-zinc-500 mt-0.5">
+                    {midDiag.trajectory.map((t) => `M${t.move}`).join(' → ') || 'Move 10 → 20 → 30'}
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid sm:grid-cols-2 gap-3">
+                <div>
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 mb-1.5">
+                    When your first major slip hits
+                  </div>
+                  <div className="space-y-1">
+                    {midDiag.firstErrorWindows.map((w) => {
+                      const maxC = Math.max(1, ...midDiag.firstErrorWindows.map((x) => x.count));
+                      return (
+                        <div key={w.label} className="flex items-center gap-2 text-[11px]">
+                          <span className="w-20 text-zinc-400">{w.label}</span>
+                          <div className="flex-1 h-2 rounded bg-[#161512] overflow-hidden">
+                            <div
+                              className={`h-full ${w.label === 'Moves 11–20' ? 'bg-rose-400' : 'bg-sky-400'}`}
+                              style={{ width: `${(w.count / maxC) * 100}%` }}
+                            />
+                          </div>
+                          <span className="w-6 text-right font-mono text-zinc-300">{w.count}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 mb-1.5">
+                    Top middlegame leaks ({midDiag.middlegameErrorCount} errors)
+                  </div>
+                  {midDiag.middlegameTags.length > 0 ? (
+                    <div className="flex flex-wrap gap-1.5">
+                      {midDiag.middlegameTags.map(([t, count]) => (
+                        <span
+                          key={t}
+                          className="px-2 py-0.5 rounded-full bg-[#2a2925] border border-white/[0.06] text-[10px] text-zinc-200"
+                        >
+                          {TAG_LABEL[t]} ×{count}
+                        </span>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="text-[11px] text-zinc-500">No middlegame errors recorded yet.</div>
+                  )}
+                  <button
+                    onClick={() => setActiveTab('middlegame')}
+                    className="mt-2.5 px-3 py-1.5 rounded-lg bg-[#81b64c]/20 hover:bg-[#81b64c]/30 border border-[#81b64c]/40 text-[#9ad163] text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Compass className="w-3.5 h-3.5" /> Train Middlegame Plans
+                  </button>
+                </div>
+              </div>
+            </Card>
 
             {/* Training plan */}
             <Card title="Your training plan">

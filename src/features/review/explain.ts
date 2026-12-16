@@ -6,6 +6,7 @@ import { Chess } from 'chess.js';
 import type { Color, EvalScore, GamePhase, MistakeTag, MoveClassification, TacticMotif } from '../../types/chess';
 import { tryMoveUci } from '../../utils/chessHelpers';
 import { detectMoveMotif } from '../../analysis/tacticalMotifs';
+import { diagnosePositionalMistake, explainGoodMove } from '../../analysis/positionalCoach';
 
 const VALUE: Record<string, number> = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
 const NAME: Record<string, string> = {
@@ -122,9 +123,19 @@ export function explainMove(input: ExplainInput): Explanation | null {
     };
   }
   if (classification === 'great') {
-    return { reason: `Only move! ${san} was the one move that kept your position healthy.`, tags: [] };
+    const why = explainGoodMove(input.fenBefore, input.uci, color, input.phase);
+    return {
+      reason: `Only move! ${san} was the one move that kept your position healthy.${why ? ` ${why}` : ''}`,
+      tags: [],
+    };
   }
-  if (!BAD.includes(classification)) return null;
+  if (!BAD.includes(classification)) {
+    if (classification === 'best' || classification === 'excellent' || classification === 'good') {
+      const why = explainGoodMove(input.fenBefore, input.uci, color, input.phase);
+      if (why) return { reason: why, tags: [] };
+    }
+    return null;
+  }
 
   const tags: MistakeTag[] = [];
   const notes: string[] = [];
@@ -221,15 +232,21 @@ export function explainMove(input: ExplainInput): Explanation | null {
       `${bestSan} was a ${bestMove.inCheck() ? 'check' : 'capture'} that kept more of your advantage. Look at forcing moves (checks, captures, threats) first.`
     );
   } else {
-    tags.push('positional');
-    const phaseTip =
-      input.phase === 'opening'
-        ? 'In the opening, stick to development, the center and king safety.'
-        : input.phase === 'endgame'
-        ? 'In the endgame, activate your king and count pawn races carefully.'
-        : 'Compare your plan with what your opponent is threatening.';
-    const pawn = lostMaterial >= 1 && replySan ? ` and ${replySan} wins a pawn` : replySan ? `; after ${san} your opponent gets ${replySan}` : '';
-    notes.push(`${bestSan} was stronger${pawn}. ${phaseTip}`);
+    const diag = diagnosePositionalMistake({
+      fenBefore: input.fenBefore,
+      color,
+      playedUci: input.uci,
+      playedSan: san,
+      bestUci: input.bestUci,
+      bestSan,
+      replyUci: input.replyPv[0],
+      replySan,
+      evalBefore: input.evalBefore,
+      phase: input.phase,
+      lostPawn: lostMaterial >= 1,
+    });
+    tags.push(diag.tag);
+    notes.push(diag.reason);
   }
 
   if (input.clockSec !== undefined && input.clockSec <= input.timeTroubleSec) {

@@ -29,9 +29,8 @@ export const CoachPanel: React.FC<Props> = ({
 }) => {
   const turning = turningPoint(moves, userColor);
   const topTags = (Object.entries(summary.tags) as [MistakeTag, number][])
-    .filter(([t]) => t !== 'positional')
     .sort((a, b) => b[1] - a[1])
-    .slice(0, 3);
+    .slice(0, 4);
   const leftBook = opening?.leftBookPly ? moves[opening.leftBookPly - 1] : null;
 
   return (

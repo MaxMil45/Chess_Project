@@ -18,6 +18,7 @@ import {
   BarChart3,
   AlertTriangle,
   Trophy,
+  Compass,
   type LucideIcon,
 } from 'lucide-react';
 import { computeCurrentStreak, db, getTodayDateKey } from '../../db/database';
@@ -25,6 +26,7 @@ import { replyDueSummary, setPendingReplyLaunch, type DueSummary } from '../open
 import { SITUATION_DRILLS } from '../../data/situations';
 import { PAWN_RACE_PUZZLES } from '../../data/pawnRaces';
 import { TACTIC_PUZZLES } from '../../data/tactics';
+import { MIDDLEGAME_LESSONS } from '../../data/middlegameLessons';
 import { useAppStore, type AccountSite } from '../../store/useAppStore';
 import { buildPlan, type PlanItem } from '../review/progress';
 import type { ImportedGame } from '../review/chesscom';
@@ -54,6 +56,7 @@ interface DashboardStats {
   heatmap: { dateKey: string; count: number }[];
   openingLines: number;
   tacticsSolved: number;
+  middlegameSolved: number;
   plan: PlanItem | null;
   reviewedCount: number;
 }
@@ -104,6 +107,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     heatmap: [],
     openingLines: 0,
     tacticsSolved: 0,
+    middlegameSolved: 0,
     plan: null,
     reviewedCount: 0,
   });
@@ -131,6 +135,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       );
       const op = prog.filter((p) => p.module === 'openings' && p.solves > 0);
       const tac = prog.filter((p) => p.module === 'tactics' && p.solves > 0);
+      const mid = prog.filter((p) => p.module === 'middlegame' && p.solves > 0);
       const nextPr =
         PAWN_RACE_PUZZLES.find((p) => !prSolvedIds.has(p.id)) || PAWN_RACE_PUZZLES[0];
       const nextSit =
@@ -164,6 +169,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         heatmap,
         openingLines: op.length,
         tacticsSolved: tac.length,
+        middlegameSolved: mid.length,
         plan: buildPlan(recentReviewed)[0] ?? null,
         reviewedCount,
       });
@@ -285,6 +291,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     });
   }
   steps.push({
+    key: 'middlegame',
+    icon: Compass,
+    tone: 'bg-emerald-500/20 text-emerald-300',
+    title: 'Middlegame Academy — Spot the Plan',
+    desc: 'Learn how to choose middlegame plans (open files, worst piece, pawn breaks, prophylaxis) and drill your own leaks.',
+    go: () => setActiveTab('middlegame'),
+  });
+  steps.push({
     key: 'tactics',
     icon: Zap,
     tone: 'bg-amber-500/20 text-amber-300',
@@ -327,6 +341,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const todaySteps = steps.slice(0, 4);
 
   const progressRows = [
+    { label: 'Middlegame lessons', value: stats.middlegameSolved, total: MIDDLEGAME_LESSONS.length, color: 'bg-[#81b64c]' },
     { label: 'Tactics & mates solved', value: stats.tacticsSolved, total: TACTIC_PUZZLES.length, color: 'bg-amber-400' },
     { label: 'Situation tiers', value: stats.tiersMastered, total: SITUATION_DRILLS.length * 4, color: 'bg-emerald-400' },
     { label: 'Pawn races solved', value: stats.pawnRacesSolved, total: PAWN_RACE_PUZZLES.length, color: 'bg-sky-400' },

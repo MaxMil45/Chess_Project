@@ -1,18 +1,28 @@
 import React, { lazy, Suspense, useEffect } from 'react';
-import { Crosshair, Flag, Swords, Zap } from 'lucide-react';
+import { Compass, Crosshair, Flag, Swords, Zap } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import { stockfishEngine } from '../../engine/stockfishController';
 import type { MistakeTag } from '../../types/chess';
 
 const TacticsHub = lazy(() => import('../tactics/TacticsHub').then((m) => ({ default: m.TacticsHub })));
+const MiddlegameView = lazy(() =>
+  import('../middlegame/MiddlegameView').then((m) => ({ default: m.MiddlegameView }))
+);
 const SituationsView = lazy(() => import('../situations/SituationsView').then((m) => ({ default: m.SituationsView })));
 const PawnRacesView = lazy(() => import('../pawn-races/PawnRacesView').then((m) => ({ default: m.PawnRacesView })));
 const VisionGymView = lazy(() => import('../vision/VisionGymView').then((m) => ({ default: m.VisionGymView })));
 
-export type TrainSection = 'tactics' | 'situations' | 'pawn-races' | 'vision' | 'nemesis';
+export type TrainSection = 'tactics' | 'middlegame' | 'situations' | 'pawn-races' | 'vision' | 'nemesis';
 
-const VALID_TRAIN_SECTIONS = new Set<TrainSection>(['tactics', 'situations', 'pawn-races', 'vision', 'nemesis']);
-const ENGINE_SECTIONS = new Set<TrainSection>(['situations', 'pawn-races']);
+const VALID_TRAIN_SECTIONS = new Set<TrainSection>([
+  'tactics',
+  'middlegame',
+  'situations',
+  'pawn-races',
+  'vision',
+  'nemesis',
+]);
+const ENGINE_SECTIONS = new Set<TrainSection>(['middlegame', 'situations', 'pawn-races']);
 
 function parseTrainSection(activeSection: string | null): TrainSection {
   const primary = activeSection?.split(':')[0] ?? 'tactics';
@@ -59,6 +69,7 @@ export const TrainingHub: React.FC<Props> = ({
 
   const tabs: { id: TrainSection; label: string; Icon: React.FC<{ className?: string }> }[] = [
     { id: 'tactics', label: 'Tactics', Icon: Zap },
+    { id: 'middlegame', label: 'Middlegame', Icon: Compass },
     { id: 'situations', label: 'Situations', Icon: Swords },
     { id: 'pawn-races', label: 'Pawn Races', Icon: Flag },
     { id: 'vision', label: 'Vision', Icon: Crosshair },
@@ -66,7 +77,7 @@ export const TrainingHub: React.FC<Props> = ({
 
   return (
     <div className="h-full flex flex-col min-h-0">
-      <div className="shrink-0 grid grid-cols-4 gap-1 px-2 sm:px-3 py-2 bg-[#1b1a17] border-b border-white/[0.07]">
+      <div className="shrink-0 grid grid-cols-5 gap-1 px-2 sm:px-3 py-2 bg-[#1b1a17] border-b border-white/[0.07]">
         {tabs.map(({ id, label, Icon }) => {
           const active = current === id;
           return (
@@ -93,6 +104,12 @@ export const TrainingHub: React.FC<Props> = ({
               onNemesisUpdated={onNemesisUpdated}
               onEngineReady={onEngineReady}
               initialNemesis={initialNemesis}
+              onJumpToSituation={onJumpToSituation}
+            />
+          )}
+          {current === 'middlegame' && (
+            <MiddlegameView
+              onNemesisUpdated={onNemesisUpdated}
               onJumpToSituation={onJumpToSituation}
             />
           )}

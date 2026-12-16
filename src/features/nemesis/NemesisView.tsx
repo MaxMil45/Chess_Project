@@ -90,9 +90,7 @@ export const NemesisView: React.FC<NemesisViewProps> = ({
     loadCards();
   }, [loadCards]);
 
-  const tagsPresent = Array.from(new Set(cards.flatMap((c) => c.tags ?? []))).filter(
-    (t) => t !== 'positional'
-  ) as MistakeTag[];
+  const tagsPresent = Array.from(new Set(cards.flatMap((c) => c.tags ?? []))) as MistakeTag[];
   const visible = filter ? cards.filter((c) => c.tags?.includes(filter)) : cards;
   useEffect(() => {
     if (filter && !cards.some((c) => c.tags?.includes(filter))) setFilter(null);

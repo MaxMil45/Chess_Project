@@ -58,19 +58,49 @@ export function parseGame(pgn: string): ParsedGame | string {
 }
 
 export interface AnalyzeOptions {
-  /** Search depth. 10 is quick, 14 is deeper. */
+  /** Search depth. 10 is quick, 12 is standard, 16 is deep (closest to Chess.com). */
   depth: number;
   baseSeconds?: number;
   isCancelled: () => boolean;
   onProgress: (moves: AnalyzedMove[], done: number) => void;
 }
 
-const eloOf = (v?: string) => (v && Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : undefined);
-
 /** Centipawns from the mover's side (mates count as +/-1000). */
 function moverCp(score: EvalScore, color: Color): number {
-  const white = score.type === 'mate' ? (score.value > 0 ? 1000 : score.value < 0 ? -1000 : 0) : Math.max(-1000, Math.min(1000, score.value));
+  const white =
+    score.type === 'mate'
+      ? score.value > 0
+        ? 1000
+        : score.value < 0
+          ? -1000
+          : 0
+      : Math.max(-1000, Math.min(1000, score.value));
   return color === 'w' ? white : -white;
+}
+
+function isMateFor(score: EvalScore | undefined, color: Color): boolean {
+  if (!score || score.type !== 'mate') return false;
+  return color === 'w' ? score.value > 0 : score.value < 0;
+}
+
+/** Checks legal move count and whether `mv` is a routine recapture on the opponent's last capture square. */
+function moveContext(
+  mv: AnalyzedMove,
+  prevMove?: AnalyzedMove
+): { legalMovesCount: number; isSimpleRecapture: boolean } {
+  try {
+    const ch = new Chess(mv.fenBefore);
+    const legal = ch.moves({ verbose: true });
+    const played = legal.find(
+      (m) => `${m.from}${m.to}${m.promotion ?? ''}` === mv.uci
+    );
+    const prevWasCapture = Boolean(prevMove && prevMove.san.includes('x'));
+    const sameTargetSq = Boolean(prevMove && prevMove.uci.slice(2, 4) === mv.uci.slice(2, 4));
+    const isSimpleRecapture = Boolean(played?.captured && prevWasCapture && sameTargetSq);
+    return { legalMovesCount: legal.length, isSimpleRecapture };
+  } catch {
+    return { legalMovesCount: 2, isSimpleRecapture: false };
+  }
 }
 
 const terminal = (fen: string, mover: Color): { lines: EngineLine[] } | null => {
@@ -87,7 +117,8 @@ const terminal = (fen: string, mover: Color): { lines: EngineLine[] } | null => 
 };
 
 /**
- * Scans every position once with Stockfish, grades each move, and attaches a coaching note.
+ * Scans every position with Stockfish using Chess.com-aligned Expected Points classification,
+ * horizon-matched deep verification on critical moves, and deterministic coaching notes.
  * Resolves to null if cancelled.
  */
 export async function analyzeGame(
@@ -106,34 +137,50 @@ export async function analyzeGame(
   const timeTroubleSec = Math.max(15, (parsed.baseSeconds ?? 600) * 0.1);
 
   const run = (fen: string, depth = opts.depth) => stockfishEngine.analyze({ fen, depth, multipv: 2 });
-  // Questionable moves are re-checked deeper so a shallow-search fluke can't be called a blunder.
-  const verifyDepth = Math.min(18, opts.depth + 4);
-  const ratings: Record<Color, number | undefined> = {
-    w: eloOf(parsed.headers.WhiteElo),
-    b: eloOf(parsed.headers.BlackElo),
-  };
+  // Questionable & critical moves are re-checked deeper with horizon-matched depth (D before, D-1 after)
+  // so shallow search swings don't misclassify moves compared to Chess.com.
+  const verifyDepth = Math.min(18, Math.max(14, opts.depth + 4));
 
-  const grade = (before: EngineLine[], after: EngineLine[], mv: AnalyzedMove) => {
+  const grade = (before: EngineLine[], after: EngineLine[], mv: AnalyzedMove, prevMove?: AnalyzedMove) => {
     const best = before[0];
     const evalAfter = after[0]?.score;
     if (!best || !evalAfter) return null;
-    const r = ratings[mv.color];
-    const winBefore = evalToPlayerWinPercent(best.score, mv.color, r);
-    const winAfter = evalToPlayerWinPercent(evalAfter, mv.color, r);
+
+    const winBefore = evalToPlayerWinPercent(best.score, mv.color);
+    const winAfter = evalToPlayerWinPercent(evalAfter, mv.color);
+    const winSecond = before[1] ? evalToPlayerWinPercent(before[1].score, mv.color) : undefined;
     const sharpness = computeSharpness(before, mv.color);
+    const isTop = Boolean(best.uciMove && mv.uci === best.uciMove);
+    const cpLoss = isTop
+      ? 0
+      : Math.min(500, Math.max(0, moverCp(best.score, mv.color) - moverCp(evalAfter, mv.color)));
+    const { legalMovesCount, isSimpleRecapture } = moveContext(mv, prevMove);
+
     const graded = classifyMove({
       winProbBefore: winBefore,
       winProbAfter: winAfter,
       playedUci: mv.uci,
       bestUci: best.uciMove,
       sharpness,
+      evalBefore: best.score,
+      evalAfter,
+      playerColor: mv.color,
+      cpLoss,
+      legalMovesCount,
+      isSimpleRecapture,
+      winProbSecond: winSecond,
     });
-    const stdDrop = Math.max(
-      0,
-      evalToPlayerWinPercent(best.score, mv.color) - evalToPlayerWinPercent(evalAfter, mv.color)
-    );
-    const cpLoss = Math.min(500, Math.max(0, moverCp(best.score, mv.color) - moverCp(evalAfter, mv.color)));
-    return { best, evalAfter, winBefore, winAfter, sharpness, ...graded, stdDrop, cpLoss };
+
+    return {
+      best,
+      evalAfter,
+      winBefore,
+      winAfter,
+      sharpness,
+      legalMovesCount,
+      ...graded,
+      cpLoss,
+    };
   };
 
   let prev = (await run(moves[0].fenBefore)).lines;
@@ -142,16 +189,32 @@ export async function analyzeGame(
   for (let i = 0; i < moves.length; i++) {
     if (opts.isCancelled()) return null;
     const mv = moves[i];
+    const prevMove = i > 0 ? moves[i - 1] : undefined;
+    const inBook = i < bookPlies;
     let next = terminal(mv.fenAfter, mv.color) ?? (await run(mv.fenAfter));
     if (opts.isCancelled()) return null;
 
-    let g = grade(prev, next.lines, mv);
-    if (g && opts.depth >= 10 && g.drop >= 6 && g.classification !== 'book') {
+    let g = grade(prev, next.lines, mv, prevMove);
+
+    // Re-verify non-book critical moves (boundary drops >= 3.5%, candidate great moves, or sacrifices)
+    // using matched search horizon (verifyDepth before, verifyDepth - 1 after).
+    const needsVerify =
+      g &&
+      !inBook &&
+      (g.drop >= 3.5 ||
+        g.classification === 'great' ||
+        (g.drop <= 2 &&
+          g.winBefore < 85 &&
+          g.winAfter >= 45 &&
+          isSacrifice(mv.fenBefore, mv.uci, next.lines[0]?.pv ?? [], mv.color)));
+
+    if (needsVerify && verifyDepth > opts.depth) {
       const deepBefore = (await run(mv.fenBefore, verifyDepth)).lines;
       if (opts.isCancelled()) return null;
-      const deepAfter = terminal(mv.fenAfter, mv.color) ?? (await run(mv.fenAfter, verifyDepth));
+      const deepAfter =
+        terminal(mv.fenAfter, mv.color) ?? (await run(mv.fenAfter, Math.max(10, verifyDepth - 1)));
       if (opts.isCancelled()) return null;
-      const again = grade(deepBefore, deepAfter.lines, mv);
+      const again = grade(deepBefore, deepAfter.lines, mv, prevMove);
       if (again) {
         g = again;
         prev = deepBefore;
@@ -160,34 +223,42 @@ export async function analyzeGame(
     }
 
     if (g) {
-      const { best, evalAfter, winBefore, winAfter, sharpness, drop } = g;
+      const { best, evalAfter, winBefore, winAfter, sharpness, drop, legalMovesCount } = g;
       let classification = g.classification;
       const bestUci = best.uciMove;
       const bestSan = bestUci ? uciToSan(mv.fenBefore, bestUci) : mv.san;
 
       if (
+        !inBook &&
+        legalMovesCount >= 2 &&
         (classification === 'best' || classification === 'great' || classification === 'excellent') &&
-        drop <= 2 &&
-        winBefore < 90 &&
+        drop <= 1.5 &&
+        winBefore < 85 &&
         winAfter >= 45 &&
         isSacrifice(mv.fenBefore, mv.uci, next.lines[0]?.pv ?? [], mv.color)
       ) {
         classification = 'brilliant';
       }
 
-      // Opponent just slipped and this move let them off the hook.
-      const oppDrop = moves[i - 1]?.winProbDrop ?? 0;
+      // Chess.com Miss (✕):
+      // 1) Opponent just blundered/mistook and you failed to punish (while staying equal/better), OR
+      // 2) You had a forced checkmate and missed it (while still staying equal/better).
+      const oppDrop = prevMove?.winProbDrop ?? 0;
+      const missedPunishment =
+        oppDrop >= 12 && winBefore >= 58 && drop >= 8 && winAfter >= 38;
+      const missedForcedMate =
+        isMateFor(best.score, mv.color) && !isMateFor(evalAfter, mv.color) && winAfter >= 45;
       const missed =
-        oppDrop >= 10 && winBefore >= 55 && drop > 5 && (classification === 'inaccuracy' || classification === 'mistake');
+        !inBook &&
+        (missedPunishment || missedForcedMate) &&
+        (classification === 'inaccuracy' || classification === 'mistake' || classification === 'blunder');
       if (missed) classification = 'miss';
 
-      const inBook = i < bookPlies;
-      if (
-        inBook &&
-        (classification === 'best' || classification === 'excellent' || classification === 'good' || classification === 'great')
-      ) {
+      if (inBook && drop <= 10) {
         classification = 'book';
       }
+
+      const effectiveDrop = classification === 'book' || classification === 'best' ? 0 : drop;
 
       const explanation = explainMove({
         fenBefore: mv.fenBefore,
@@ -195,7 +266,7 @@ export async function analyzeGame(
         san: mv.san,
         uci: mv.uci,
         classification,
-        drop,
+        drop: effectiveDrop,
         bestUci,
         bestSan,
         bestPv: best.pv,
@@ -212,9 +283,9 @@ export async function analyzeGame(
         classification,
         winProbBefore: winBefore,
         winProbAfter: winAfter,
-        winProbDrop: drop,
-        accuracyDrop: g.stdDrop,
-        cpLoss: g.cpLoss,
+        winProbDrop: effectiveDrop,
+        accuracyDrop: effectiveDrop,
+        cpLoss: classification === 'book' ? 0 : g.cpLoss,
         bestMoveUci: bestUci,
         bestMoveSan: bestSan,
         bestPv: best.pv.slice(0, 6),
@@ -222,9 +293,10 @@ export async function analyzeGame(
         tacticalMotif: explanation?.motif,
         sharpness,
         evalAfter,
-        reason: missed
-          ? `Your opponent had just slipped, and ${mv.san} let them off the hook. ${explanation?.reason ?? ''}`.trim()
-          : explanation?.reason,
+        reason:
+          missed && missedPunishment
+            ? `Your opponent had just slipped, and ${mv.san} missed the punishment (${bestSan}). ${explanation?.reason ?? ''}`.trim()
+            : explanation?.reason,
         tags: explanation?.tags,
       };
     }

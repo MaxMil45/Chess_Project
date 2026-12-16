@@ -4,6 +4,7 @@
  */
 import { Chess } from 'chess.js';
 import type { ActiveTab, AnalyzedMove, Color, GamePhase, MistakeTag, ReviewedGame } from '../../types/chess';
+import { evalToPlayerWinPercent } from '../../engine/moveClassifier';
 import { isError, isSerious, PHASES, TAG_LABEL } from './gameStats';
 
 // ---------- rating estimate ----------
@@ -170,6 +171,110 @@ export function collectPuzzleSources(games: ReviewedGame[], tags?: MistakeTag[])
   return out;
 }
 
+// ---------- middlegame diagnostics (Aimchess-style) ----------
+
+export interface MiddlegameDiagnostics {
+  /** Average player Win% at move 10, 20, and 30 across games that reached that move. */
+  trajectory: { move: number; avgWin: number; sample: number }[];
+  /** Games where you reached >= 72% win chance and converted to a win. */
+  capitalization: { won: number; total: number };
+  /** Games where you fell into a worse spot (20%–40% win chance) and saved a draw or win. */
+  resilience: { saved: number; total: number };
+  /** Move window where your first serious mistake (>= 12% drop) occurred in each game. */
+  firstErrorWindows: { label: string; count: number }[];
+  /** Most frequent mistake tags specifically in the middlegame. */
+  middlegameTags: [MistakeTag, number][];
+  middlegameErrorCount: number;
+}
+
+export function computeMiddlegameDiagnostics(games: ReviewedGame[]): MiddlegameDiagnostics {
+  const checkpoints = [10, 20, 30];
+  const sums = new Map<number, { total: number; count: number }>(
+    checkpoints.map((m) => [m, { total: 0, count: 0 }])
+  );
+
+  const capitalization = { won: 0, total: 0 };
+  const resilience = { saved: 0, total: 0 };
+  const windows = [
+    { label: 'Moves 1–10', min: 1, max: 10, count: 0 },
+    { label: 'Moves 11–20', min: 11, max: 20, count: 0 },
+    { label: 'Moves 21–30', min: 21, max: 30, count: 0 },
+    { label: 'Moves 31+', min: 31, max: Infinity, count: 0 },
+  ];
+  const midTags: Partial<Record<MistakeTag, number>> = {};
+  let middlegameErrorCount = 0;
+
+  for (const g of games) {
+    const mine = g.moves.filter((m) => m.color === g.userColor);
+    const winAt = (m: AnalyzedMove): number | null => {
+      if (m.winProbAfter !== undefined) return m.winProbAfter;
+      if (m.evalAfter) return evalToPlayerWinPercent(m.evalAfter, g.userColor);
+      return null;
+    };
+
+    for (const targetMove of checkpoints) {
+      const mv = mine.find((m) => Math.ceil(m.ply / 2) >= targetMove);
+      if (mv) {
+        const w = winAt(mv);
+        if (w !== null) {
+          const entry = sums.get(targetMove)!;
+          entry.total += w;
+          entry.count += 1;
+        }
+      }
+    }
+
+    let reachedWinning = false;
+    let reachedWorse = false;
+    let recordedFirstError = false;
+
+    for (const m of mine) {
+      const w = winAt(m);
+      if (w !== null) {
+        if (w >= 72) reachedWinning = true;
+        if (w >= 20 && w <= 40) reachedWorse = true;
+      }
+      if (!recordedFirstError && (m.winProbDrop ?? 0) >= 12) {
+        recordedFirstError = true;
+        const moveNum = Math.ceil(m.ply / 2);
+        const bucket = windows.find((b) => moveNum >= b.min && moveNum <= b.max);
+        if (bucket) bucket.count += 1;
+      }
+      if ((m.phase ?? 'middlegame') === 'middlegame' && isError(m)) {
+        middlegameErrorCount += 1;
+        for (const t of m.tags ?? []) {
+          midTags[t] = (midTags[t] ?? 0) + 1;
+        }
+      }
+    }
+
+    if (reachedWinning) {
+      capitalization.total += 1;
+      if (g.result === 'win') capitalization.won += 1;
+    }
+    if (reachedWorse) {
+      resilience.total += 1;
+      if (g.result !== 'loss') resilience.saved += 1;
+    }
+  }
+
+  return {
+    trajectory: checkpoints
+      .map((move) => {
+        const s = sums.get(move)!;
+        return { move, avgWin: s.count ? Math.round(s.total / s.count) : 50, sample: s.count };
+      })
+      .filter((t) => t.sample > 0),
+    capitalization,
+    resilience,
+    firstErrorWindows: windows.map(({ label, count }) => ({ label, count })),
+    middlegameTags: (Object.entries(midTags) as [MistakeTag, number][])
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 5),
+    middlegameErrorCount,
+  };
+}
+
 // ---------- training plan ----------
 
 export type PlanAction =
@@ -258,6 +363,57 @@ export function buildPlan(games: ReviewedGame[]): PlanItem[] {
     });
   }
 
+  // Middlegame positional concepts (King safety, piece activity, pawn structure, bad trades, missed plans)
+  const positionalTags: MistakeTag[] = [
+    'king-safety',
+    'piece-activity',
+    'pawn-structure',
+    'bad-trade',
+    'missed-plan',
+    'positional',
+  ];
+  const midPosCount = positionalTags.reduce((sum, t) => sum + c(t), 0);
+  if (midPosCount >= 2) {
+    const topPosTag = positionalTags
+      .map((t) => [t, c(t)] as const)
+      .sort((a, b) => b[1] - a[1])[0][0];
+    items.push({
+      id: 'middlegame-plans',
+      title: 'Build clear middlegame plans',
+      evidence: `${plural(midPosCount, 'positional slip')} across your last ${plural(n, 'game')} (most often: ${TAG_LABEL[topPosTag]}).`,
+      advice:
+        'Before moving in the middlegame, run the 5-step checklist: opponent’s threat, loose pieces, king safety, worst-placed piece, and pawn breaks.',
+      actions: [
+        { kind: 'tab', label: 'Middlegame Academy', tab: 'middlegame' },
+        {
+          kind: 'puzzles',
+          label: 'Drill my positional slips',
+          tags: positionalTags,
+          count: puzzlesFor(positionalTags),
+        },
+      ],
+      weight: midPosCount * 2.2,
+    });
+  }
+
+  // Advantage capitalization check (winning games thrown away)
+  const diag = computeMiddlegameDiagnostics(games);
+  if (diag.capitalization.total >= 2 && diag.capitalization.won / diag.capitalization.total < 0.65) {
+    const blown = diag.capitalization.total - diag.capitalization.won;
+    items.push({
+      id: 'capitalization',
+      title: 'Convert winning positions cleanly',
+      evidence: `You reached a winning position in ${plural(diag.capitalization.total, 'game')}, but let ${blown} slip away.`,
+      advice:
+        'When ahead, stop attacking wildly — trade queens/active pieces, neutralize your opponent’s counterplay, and convert patiently.',
+      actions: [
+        { kind: 'tab', label: 'Middlegame Academy', tab: 'middlegame' },
+        { kind: 'tab', label: 'Endgame Conversion', tab: 'situations' },
+      ],
+      weight: blown * 3.5,
+    });
+  }
+
   const habitCount = new Map<Habit, number>();
   for (const g of games) for (const h of detectHabits(g)) habitCount.set(h, (habitCount.get(h) ?? 0) + 1);
   const habitAdvice: Record<Habit, string> = {
@@ -301,7 +457,7 @@ export function buildPlan(games: ReviewedGame[]): PlanItem[] {
   }
   if (worst && worstRate >= 0.12) {
     const pct = Math.round(worstRate * 100);
-    const tab: ActiveTab = worst === 'opening' ? 'openings' : worst === 'endgame' ? 'pawn-races' : 'situations';
+    const tab: ActiveTab = worst === 'opening' ? 'openings' : worst === 'endgame' ? 'pawn-races' : 'middlegame';
     items.push({
       id: `phase-${worst}`,
       title: `Strengthen your ${worst}`,
@@ -311,8 +467,14 @@ export function buildPlan(games: ReviewedGame[]): PlanItem[] {
           ? 'Learn one solid setup as White and one defence as Black in the Openings courses.'
           : worst === 'endgame'
           ? 'Pawn races and king-and-pawn endings are the fastest endgame wins to learn.'
-          : 'Practise converting advantages and defending worse positions in Situations.',
-      actions: [{ kind: 'tab', label: worst === 'opening' ? 'Opening courses' : worst === 'endgame' ? 'Pawn Races' : 'Situations', tab }],
+          : 'Work through "Find the Plan" drills in Middlegame Academy, then spar key structures in Situations.',
+      actions:
+        worst === 'middlegame'
+          ? [
+              { kind: 'tab', label: 'Middlegame Academy', tab: 'middlegame' },
+              { kind: 'tab', label: 'Spar Situations', tab: 'situations' },
+            ]
+          : [{ kind: 'tab', label: worst === 'opening' ? 'Opening courses' : 'Pawn Races', tab }],
       weight: pct / 3,
     });
   }

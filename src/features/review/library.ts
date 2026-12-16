@@ -1,5 +1,6 @@
 import type { AnalyzedMove, Color, ReviewedGame } from '../../types/chess';
 import { db, requestPersistenceOnce } from '../../db/database';
+import { ANALYSIS_VERSION } from '../../engine/moveClassifier';
 import { analyzeGame, describeOpening, parseGame, type GameMeta } from './analyzeGame';
 import type { ImportedGame } from './chesscom';
 
@@ -60,6 +61,7 @@ export async function saveAnalysis(meta: GameMeta, depth: number, moves: Analyze
     opening: meta.opening ?? info.name ?? undefined,
     siteAccuracy: meta.siteAccuracy,
     depth,
+    analysisVersion: ANALYSIS_VERSION,
     analyzedAt: Date.now(),
     moves,
   };

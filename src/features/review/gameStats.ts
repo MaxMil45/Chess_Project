@@ -10,6 +10,11 @@ export const TAG_LABEL: Record<MistakeTag, string> = {
   'allowed-mate': 'Allowed a mate',
   'missed-forcing': 'Missed a check/capture',
   'time-trouble': 'Error in time trouble',
+  'king-safety': 'King safety slip',
+  'piece-activity': 'Passive piece / activity',
+  'pawn-structure': 'Pawn structure / break',
+  'bad-trade': 'Unfavorable trade',
+  'missed-plan': 'Missed middlegame plan',
   positional: 'Positional slip',
 };
 
@@ -20,7 +25,12 @@ export const TAG_TIP: Record<MistakeTag, string> = {
   'allowed-mate': 'Check your king’s safety and your opponent’s checks before each move.',
   'missed-forcing': 'Make a habit of listing checks, captures and threats for both sides.',
   'time-trouble': 'Spend less time early on easy moves so you keep a buffer late.',
-  positional: 'Review the opening principles and compare plans with the engine’s choice.',
+  'king-safety': 'Castle early and avoid pushing pawns in front of your castled king without a concrete reason.',
+  'piece-activity': 'Ask "which of my pieces is doing the least?" — put rooks on open files and centralize minor pieces.',
+  'pawn-structure': 'Avoid creating isolated or doubled pawns needlessly, and look for central pawn breaks (c4/c5/d5/e5/f4).',
+  'bad-trade': 'Don’t trade just to trade — keep your active pieces and bishop pair unless the trade clearly helps you.',
+  'missed-plan': 'Before moving, ask "what is my opponent threatening?" (prophylaxis) and compare their plan with yours.',
+  positional: 'Compare piece activity, king safety, and pawn breaks with the engine’s choice.',
 };
 
 export interface PhaseStat {
