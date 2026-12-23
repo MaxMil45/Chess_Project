@@ -140,7 +140,11 @@ export function saveRushRun(run: RushRun): { best: number; isBest: boolean } {
   const runs = loadRushRuns();
   const prevBest = Math.max(0, ...runs.filter((r) => r.mode === run.mode).map((r) => r.score));
   runs.push(run);
-  localStorage.setItem(RUSH_KEY, JSON.stringify(runs.slice(-60)));
+  try {
+    localStorage.setItem(RUSH_KEY, JSON.stringify(runs.slice(-60)));
+  } catch {
+    /* ignore storage quota or privacy-mode errors */
+  }
   return { best: Math.max(prevBest, run.score), isBest: run.score > prevBest };
 }
 

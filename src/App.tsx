@@ -1,10 +1,11 @@
-import React, { lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { SidebarNav } from './components/layout/SidebarNav';
 import { useAppStore } from './store/useAppStore';
-import { stockfishEngine } from './engine/stockfishController';
 import { db } from './db/database';
 import { DashboardView } from './features/dashboard/DashboardView';
+import { preloadWhenIdle } from './utils/loadable';
+import { GameReviewView, OpeningsHub, PlaygroundView, SettingsView, StatsView, TAB_VIEWS, TrainingHub } from './views';
 import type { ImportedGame } from './features/review/chesscom';
 import type { MistakeTag } from './types/chess';
 import { isValidTab, parseLocation, replaceRoute, type AppRoute } from './utils/navigation';
@@ -14,40 +15,28 @@ const ENGINE_TABS = new Set(['openings', 'review', 'playground']);
 /** Room code from an invite link (?room=CODE), read once at startup. */
 const INITIAL_ROOM = new URLSearchParams(window.location.search).get('room');
 
-const TrainingHub = lazy(() =>
-  import('./features/training/TrainingHub').then((m) => ({ default: m.TrainingHub }))
-);
-const OpeningsHub = lazy(() =>
-  import('./features/openings/OpeningsHub').then((m) => ({ default: m.OpeningsHub }))
-);
-const GameReviewView = lazy(() =>
-  import('./features/review/GameReviewView').then((m) => ({ default: m.GameReviewView }))
-);
-const StatsView = lazy(() =>
-  import('./features/stats/StatsView').then((m) => ({ default: m.StatsView }))
-);
-const PlaygroundView = lazy(() =>
-  import('./features/playground/PlaygroundView').then((m) => ({ default: m.PlaygroundView }))
-);
-const SettingsView = lazy(() =>
-  import('./features/settings/SettingsView').then((m) => ({ default: m.SettingsView }))
-);
-
-const ViewFallback: React.FC = () => (
-  <div className="h-full w-full flex items-center justify-center">
-    <div className="h-8 w-8 rounded-full border-2 border-[#81b64c]/30 border-t-[#81b64c] animate-spin" />
-  </div>
-);
-
 export const App: React.FC = () => {
-  const { activeTab, activeSection, setActiveTab, syncFromHistory, engineReady, setEngineReady, setNemesisDueCount } =
-    useAppStore();
+  const {
+    activeTab,
+    activeSection,
+    setActiveTab,
+    syncFromHistory,
+    engineReady,
+    engineError,
+    setEngineReady,
+    setEngineError,
+    setNemesisDueCount,
+  } = useAppStore();
+  const [pendingRoom, setPendingRoom] = useState<string | null>(() => INITIAL_ROOM);
   const [jumpSituationId, setJumpSituationId] = useState<string | null>(null);
   const [jumpPawnRaceId, setJumpPawnRaceId] = useState<string | null>(null);
   const [jumpCourse, setJumpCourse] = useState<{ name: string; nonce: number } | null>(null);
   const [jumpNemesis, setJumpNemesis] = useState<{ tag: MistakeTag | null; nonce: number } | null>(null);
   const [jumpReviewPane, setJumpReviewPane] = useState<{ pane: 'game' | 'progress'; nonce: number } | null>(null);
   const [jumpReviewGame, setJumpReviewGame] = useState<{ game: ImportedGame; nonce: number } | null>(null);
+
+  // Stable, because child effects depend on it.
+  const handleEngineReady = useCallback(() => setEngineReady(true), [setEngineReady]);
 
   const refreshNemesisCount = useCallback(async () => {
     const now = Date.now();
@@ -58,6 +47,11 @@ export const App: React.FC = () => {
   useEffect(() => {
     refreshNemesisCount();
   }, [refreshNemesisCount]);
+
+  // Once the first screen is up, fetch the other tabs so opening one never waits for the network.
+  // An engine that is still downloading goes first.
+  const engineLoading = ENGINE_TABS.has(activeTab) && !engineReady && !engineError;
+  useEffect(() => (engineLoading ? undefined : preloadWhenIdle(TAB_VIEWS)), [engineLoading]);
 
   // Anchor the initial route in browser history and restore sections on Back/Forward.
   useEffect(() => {
@@ -78,14 +72,19 @@ export const App: React.FC = () => {
   }, [syncFromHistory]);
 
   useEffect(() => {
+    if (activeTab !== 'review') setJumpReviewGame(null);
+  }, [activeTab]);
+
+  useEffect(() => {
     if (engineReady || !ENGINE_TABS.has(activeTab)) return;
-    stockfishEngine
-      .init()
+    import('./engine/stockfishController')
+      .then((m) => m.stockfishEngine.init())
       .then(() => setEngineReady(true))
       .catch((err) => {
         console.error('Failed to boot local Stockfish 19 WASM:', err);
+        setEngineError(err instanceof Error ? err.message : 'Stockfish engine failed to start.');
       });
-  }, [activeTab, engineReady, setEngineReady]);
+  }, [activeTab, engineReady, setEngineReady, setEngineError]);
 
   const handleJumpToSituation = (drillId: string) => {
     setJumpSituationId(drillId);
@@ -122,7 +121,6 @@ export const App: React.FC = () => {
       <SidebarNav />
       <main className="flex-1 min-w-0 min-h-0 h-full overflow-hidden">
         <ErrorBoundary key={activeTab} label={activeTab}>
-          <Suspense fallback={<ViewFallback />}>
             {activeTab === 'dashboard' && (
               <DashboardView
                 onJumpToSituation={handleJumpToSituation}
@@ -139,15 +137,24 @@ export const App: React.FC = () => {
                 initialPawnRaceId={jumpPawnRaceId}
                 initialNemesis={jumpNemesis}
                 onNemesisUpdated={refreshNemesisCount}
-                onEngineReady={() => setEngineReady(true)}
+                onEngineReady={handleEngineReady}
                 onJumpToSituation={handleJumpToSituation}
               />
             )}
             {activeTab === 'openings' && (
-              <OpeningsHub onNemesisUpdated={refreshNemesisCount} initialCourse={jumpCourse} />
+              <OpeningsHub
+                onNemesisUpdated={refreshNemesisCount}
+                initialCourse={jumpCourse}
+                onReviewGame={handleReviewGame}
+              />
             )}
             {activeTab === 'playground' && (
-              <PlaygroundView initialRoom={INITIAL_ROOM} onPracticeOpening={() => setActiveTab('openings', null)} />
+              <PlaygroundView
+                initialRoom={pendingRoom}
+                onConsumeInitialRoom={() => setPendingRoom(null)}
+                onPracticeOpening={() => setActiveTab('openings', null)}
+                onReviewGame={handleReviewGame}
+              />
             )}
             {activeTab === 'review' && (
               <GameReviewView
@@ -163,7 +170,6 @@ export const App: React.FC = () => {
             {activeTab === 'settings' && (
               <SettingsView onDataChanged={refreshNemesisCount} />
             )}
-          </Suspense>
         </ErrorBoundary>
       </main>
     </div>

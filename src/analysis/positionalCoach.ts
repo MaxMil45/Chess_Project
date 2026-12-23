@@ -243,7 +243,7 @@ export function diagnosePositionalMistake(input: PositionalInput): PositionalDia
       tag: 'missed-plan',
       reason: isQueenTrade
         ? `You are already ahead — ${bestSan} trades queens to shut down counterplay and cruise into a winning endgame. ${playedSan} keeps unnecessary complications alive.${oppReplyText}`
-        : `When ahead in material, look to simplify: ${bestSan} reduces your opponent's counterplay cleanly, whereas ${playedSan} lets them stay active.${oppReplyText}`,
+        : `When you are clearly ahead, look to simplify: ${bestSan} reduces your opponent's counterplay cleanly, whereas ${playedSan} lets them stay active.${oppReplyText}`,
     };
   }
 
@@ -306,7 +306,7 @@ export function diagnosePositionalMistake(input: PositionalInput): PositionalDia
   ) {
     return {
       tag: 'piece-activity',
-      reason: `Finish developing before starting side plans: ${bestSan} brings your ${PIECE_NAME[best.piece]} off the back rank into the game, while ${playedSan} moved an already-active piece.${oppReplyText}`,
+      reason: `Finish developing before starting side plans: ${bestSan} brings your ${PIECE_NAME[best.piece]} off the back rank into the game, while ${playedSan} ${played.piece === 'p' ? 'spends a move on a pawn' : 'moves a piece that was already out'}${pawnSuffix}.${oppReplyText}`,
     };
   }
 

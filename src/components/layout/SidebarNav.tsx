@@ -10,6 +10,7 @@ import {
   Gamepad2,
 } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
+import { GameReviewView, OpeningsHub, PlaygroundView, SettingsView, StatsView, TrainingHub } from '../../views';
 import type { ActiveTab } from '../../types/chess';
 
 const NAV_ITEMS: {
@@ -27,31 +28,19 @@ const NAV_ITEMS: {
   { id: 'settings', label: 'Settings', icon: Settings },
 ];
 
-function preloadTab(tab: ActiveTab): void {
-  switch (tab) {
-    case 'train':
-      void import('../../features/training/TrainingHub');
-      break;
-    case 'openings':
-      void import('../../features/openings/OpeningsHub');
-      break;
-    case 'review':
-      void import('../../features/review/GameReviewView');
-      break;
-    case 'stats':
-      void import('../../features/stats/StatsView');
-      break;
-    case 'settings':
-      void import('../../features/settings/SettingsView');
-      break;
-    case 'playground':
-      void import('../../features/playground/PlaygroundView');
-      break;
-  }
-}
+const TAB_VIEW: Partial<Record<ActiveTab, { preload: () => Promise<unknown> }>> = {
+  train: TrainingHub,
+  openings: OpeningsHub,
+  review: GameReviewView,
+  stats: StatsView,
+  settings: SettingsView,
+  playground: PlaygroundView,
+};
+
+const preloadTab = (tab: ActiveTab) => void TAB_VIEW[tab]?.preload().catch(() => {});
 
 export const SidebarNav: React.FC = () => {
-  const { activeTab, activeSection, setActiveTab, engineReady, nemesisDueCount } = useAppStore();
+  const { activeTab, activeSection, setActiveTab, engineReady, engineError, nemesisDueCount } = useAppStore();
   const trainEngineSection = activeTab === 'train' && (
     ['middlegame', 'situations', 'pawn-races', 'nemesis'].includes(activeSection?.split(':')[0] ?? '') ||
     ['motifs', 'mistakes'].includes(activeSection?.split(':')[1] ?? '')
@@ -60,12 +49,13 @@ export const SidebarNav: React.FC = () => {
     ['openings', 'review', 'playground'].includes(activeTab) || trainEngineSection;
 
   return (
-    <aside className="w-full h-[calc(3.85rem+env(safe-area-inset-bottom))] md:h-full md:w-[82px] shrink-0 bg-[#1e1d1a] border-t md:border-t-0 md:border-r border-white/[0.07] flex flex-row md:flex-col items-center px-1 md:px-0 py-1 md:py-3 pb-[env(safe-area-inset-bottom)] md:pb-3 select-none">
+    <aside className="w-full h-[calc(3.85rem+env(safe-area-inset-bottom))] md:h-full md:w-[82px] shrink-0 bg-[#1e1d1a] border-t md:border-t-0 md:border-r border-white/[0.07] flex flex-row md:flex-col items-center px-1 md:px-0 pt-1 md:py-3 pb-[max(0.25rem,env(safe-area-inset-bottom))] md:pb-3 select-none z-20">
       {/* Brand Mark */}
       <button
         onClick={() => setActiveTab('dashboard')}
+        aria-label="KnightForge Home"
         className="hidden md:flex mb-5 flex-col items-center gap-1 group cursor-pointer"
-        title="KnightForge — Local Zero-AI Chess Dojo"
+        title="KnightForge"
       >
         <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#81b64c] to-[#5d8b31] flex items-center justify-center shadow-lg shadow-[#81b64c]/20 group-hover:scale-105 transition">
           <span className="text-2xl leading-none text-[#161512] font-black">♞</span>
@@ -98,7 +88,10 @@ export const SidebarNav: React.FC = () => {
               }`}
             >
               {active && (
-                <span className="absolute left-0 top-2.5 bottom-2.5 hidden md:block w-1 rounded-r-full bg-[#81b64c]" />
+                <>
+                  <span className="absolute top-0 left-3 right-3 md:hidden h-0.5 rounded-b-full bg-[#81b64c]" />
+                  <span className="absolute left-0 top-2.5 bottom-2.5 hidden md:block w-1 rounded-r-full bg-[#81b64c]" />
+                </>
               )}
               <div className="relative">
                 <Icon className={`w-5 h-5 ${active ? 'text-[#81b64c]' : ''}`} />
@@ -108,7 +101,7 @@ export const SidebarNav: React.FC = () => {
                   </span>
                 )}
               </div>
-              <span className="text-[9px] md:text-[10px] font-semibold tracking-tight truncate max-w-full">
+              <span className="text-[10px] md:text-[11px] font-semibold tracking-tight truncate max-w-full">
                 <span className="md:hidden">{item.mobileLabel ?? item.label}</span>
                 <span className="hidden md:inline">{item.label}</span>
               </span>
@@ -121,24 +114,36 @@ export const SidebarNav: React.FC = () => {
       <div
         className="hidden md:flex mt-auto pt-3 flex-col items-center gap-1 text-[9px] font-mono text-zinc-400"
         title={
-          engineReady
+          engineError
+            ? `Stockfish engine error: ${engineError}`
+            : engineReady
             ? 'Stockfish 19 WASM ready in a local Web Worker'
             : activeTab === 'train' && !trainEngineSection
-              ? 'Stockfish starts when you open Situations, Pawn Races, Nemesis, or Motifs'
+              ? 'Stockfish starts when you open Situations, Pawn Races, Motifs or My Mistakes'
             : engineNeeded
               ? 'Starting the local Stockfish engine...'
               : 'Stockfish loads when you open an analysis or training view'
         }
       >
         <div className="relative flex items-center justify-center w-8 h-8 rounded-lg bg-[#262522] border border-white/[0.06]">
-          <Cpu className={`w-4 h-4 ${engineReady ? 'text-[#81b64c]' : engineNeeded ? 'text-amber-400 animate-pulse' : 'text-zinc-500'}`} />
+          <Cpu
+            className={`w-4 h-4 ${
+              engineError
+                ? 'text-rose-400'
+                : engineReady
+                ? 'text-[#81b64c]'
+                : engineNeeded
+                ? 'text-amber-400 animate-pulse'
+                : 'text-zinc-500'
+            }`}
+          />
           <span
             className={`absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full ${
-              engineReady ? 'bg-[#81b64c]' : engineNeeded ? 'bg-amber-400' : 'bg-zinc-500'
+              engineError ? 'bg-rose-500' : engineReady ? 'bg-[#81b64c]' : engineNeeded ? 'bg-amber-400' : 'bg-zinc-500'
             }`}
           />
         </div>
-        <span>SF 19</span>
+        <span>{engineError ? 'ERR' : 'SF 19'}</span>
       </div>
     </aside>
   );

@@ -9,15 +9,8 @@ interface EvalBarProps {
 }
 
 export const EvalBar: React.FC<EvalBarProps> = ({ score, orientation, hidden = false }) => {
-  if (hidden) {
-    return (
-      <div className="w-7 h-full rounded-md bg-[#262421] border border-white/5 flex items-center justify-center">
-        <span className="text-[10px] font-bold text-zinc-500 [writing-mode:vertical-rl] tracking-widest uppercase">
-          HIDDEN
-        </span>
-      </div>
-    );
-  }
+  // Take no room when hidden: the board can use it.
+  if (hidden) return null;
 
   const whitePct = score ? evalToWhiteWinPercent(score) : 50;
   const clampedPct = Math.max(4, Math.min(96, whitePct));
@@ -29,7 +22,12 @@ export const EvalBar: React.FC<EvalBarProps> = ({ score, orientation, hidden = f
 
   return (
     <div
-      className="relative w-7 h-full rounded-md overflow-hidden bg-[#2b2926] ring-1 ring-white/10 select-none flex flex-col justify-between shrink-0"
+      role="meter"
+      aria-label={`Stockfish evaluation: ${label}`}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={Math.round(whitePct)}
+      className="relative w-3.5 sm:w-7 h-full rounded-md overflow-hidden bg-[#2b2926] ring-1 ring-white/10 select-none flex flex-col justify-between shrink-0"
       title={`Stockfish 19 Eval: ${label}`}
     >
       {bottomWhite ? (
@@ -57,7 +55,7 @@ export const EvalBar: React.FC<EvalBarProps> = ({ score, orientation, hidden = f
       )}
 
       <span
-        className={`absolute inset-x-0 text-center text-[10px] font-extrabold font-mono leading-none px-0.5 ${
+        className={`hidden sm:block absolute inset-x-0 text-center text-[9px] sm:text-[10px] font-extrabold font-mono leading-none px-0.5 ${
           whiteWinning
             ? bottomWhite
               ? 'bottom-1.5 text-[#1b1a17]'

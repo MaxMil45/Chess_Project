@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { shortcutBlocked } from '../../utils/shortcuts';
 import { Chess } from 'chess.js';
 import {
   ArrowLeft,
@@ -148,7 +149,7 @@ export const LessonsTab: React.FC<{
       }
       setPreparing(true);
       try {
-        const prepared = await extendShortDeck(tree, target);
+        const prepared = await extendShortDeck(tree, target, 10, () => id !== preparationId.current);
         if (id === preparationId.current) setDeck(prepared);
         return prepared;
       } catch (error) {
@@ -159,6 +160,13 @@ export const LessonsTab: React.FC<{
       }
     },
     [tree]
+  );
+
+  useEffect(
+    () => () => {
+      preparationId.current += 1;
+    },
+    []
   );
 
   useEffect(() => {
@@ -277,12 +285,12 @@ export const LessonsTab: React.FC<{
 
 const Checklist: React.FC<{ items: ChecklistItem[]; title?: string }> = ({ items, title = 'Still to bring out' }) => (
   <div>
-    <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-500 mb-1.5">{title}</div>
+    <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-500 mb-1.5">{title}</div>
     <div className="flex flex-wrap gap-1.5">
       {items.map((it) => (
         <span
           key={it.label}
-          className={`px-2 py-1 rounded-md text-[11px] font-semibold flex items-center gap-1 border ${
+          className={`px-2 py-1 rounded-md text-xs font-semibold flex items-center gap-1 border ${
             it.done
               ? 'bg-[#81b64c]/10 border-[#81b64c]/30 text-[#9ad163]'
               : 'bg-[#262522] border-white/[0.08] text-zinc-300'
@@ -318,7 +326,7 @@ const Shell: React.FC<{
         )}
         <div className="min-w-0">
           <h2 className="text-base font-extrabold text-white truncate">{title}</h2>
-          {subtitle && <p className="text-[11px] text-zinc-400 truncate">{subtitle}</p>}
+          {subtitle && <p className="text-xs text-zinc-400 truncate">{subtitle}</p>}
         </div>
       </div>
       )}
@@ -355,11 +363,14 @@ const Btn: React.FC<{
   primary?: boolean;
   disabled?: boolean;
   title?: string;
-}> = ({ onClick, children, primary, disabled, title }) => (
+  ariaLabel?: string;
+}> = ({ onClick, children, primary, disabled, title, ariaLabel }) => (
   <button
+    type="button"
     onClick={onClick}
     disabled={disabled}
     title={title}
+    aria-label={ariaLabel}
     className={`px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-default ${
       primary ? 'bg-[#81b64c] hover:bg-[#8fc455] text-[#161512]' : 'bg-[#262522] hover:bg-[#33312d] text-zinc-100'
     }`}
@@ -377,7 +388,7 @@ const TagPill: React.FC<{ tag: VariationLine['tag'] }> = ({ tag }) => {
       : tag === 'Refutation'
       ? 'bg-rose-500/15 text-rose-300 border-rose-500/30'
       : 'bg-sky-500/15 text-sky-300 border-sky-500/25';
-  return <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${cls}`}>{tag}</span>;
+  return <span className={`px-1.5 py-0.5 rounded text-[11px] font-bold border ${cls}`}>{tag}</span>;
 };
 
 // ─────────────────────────────── picker & explorer ───────────────────────────────
@@ -388,7 +399,7 @@ const HumanBar: React.FC<{ m: HumanMove; color: Color }> = ({ m, color }) => {
   const theirs = color === 'w' ? m.black : m.white;
   return (
     <div className="mt-2" title="Real players at this rating">
-      <div className="flex items-center justify-between text-[10px] text-zinc-400 mb-1">
+      <div className="flex items-center justify-between text-[11px] text-zinc-400 mb-1">
         <span>
           <b className="text-sky-300">{m.pct.toFixed(m.pct < 10 ? 1 : 0)}%</b> of players choose this
         </span>
@@ -508,8 +519,7 @@ const PickPane: React.FC<{
   // Arrow keys ← / → / Home / End to step back and forth through explored moves!
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (target?.closest('input, textarea, select, [contenteditable="true"]')) return;
+      if (shortcutBlocked(e)) return;
       if (e.key === 'ArrowLeft') {
         if (cursor > 0) {
           setCursor(cursor - 1);
@@ -552,17 +562,16 @@ const PickPane: React.FC<{
     return map;
   }, [human]);
 
-  const cards = useMemo(
-    () =>
-      shown.map((k) => {
-        const ex = explainBookMove(fen, k.uci);
-        return { k, ex };
-      }),
-    [shown, fen]
-  );
-  if (!myTurn && humanBy.size > 0) {
-    cards.sort((a, b) => (humanBy.get(b.k.uci)?.pct ?? -1) - (humanBy.get(a.k.uci)?.pct ?? -1));
-  }
+  const cards = useMemo(() => {
+    const list = shown.map((k) => {
+      const ex = explainBookMove(fen, k.uci);
+      return { k, ex };
+    });
+    if (!myTurn && humanBy.size > 0) {
+      return [...list].sort((a, b) => (humanBy.get(b.k.uci)?.pct ?? -1) - (humanBy.get(a.k.uci)?.pct ?? -1));
+    }
+    return list;
+  }, [shown, fen, myTurn, humanBy]);
 
   const handleBoardMove = (from: string, to: string, promotion?: string) => {
     const ch = new Chess(fen);
@@ -590,7 +599,7 @@ const PickPane: React.FC<{
 
           {/* Non-destructive step controls */}
           <div className="flex flex-wrap items-center gap-1.5">
-            <Btn onClick={() => setCursor(0)} disabled={cursor === 0} title="Start (Home)">
+            <Btn onClick={() => setCursor(0)} disabled={cursor === 0} title="Start (Home)" ariaLabel="Go to start">
               <ChevronsLeft className="w-4 h-4" />
             </Btn>
             <Btn onClick={() => setCursor(Math.max(0, cursor - 1))} disabled={cursor === 0} title="Back (←)">
@@ -600,10 +609,11 @@ const PickPane: React.FC<{
               onClick={() => setCursor(Math.min(history.length, cursor + 1))}
               disabled={cursor >= history.length}
               title="Forward (→)"
+              ariaLabel="Step forward"
             >
               <ChevronRight className="w-4 h-4" />
             </Btn>
-            <Btn onClick={() => setCursor(history.length)} disabled={cursor >= history.length} title="End (End)">
+            <Btn onClick={() => setCursor(history.length)} disabled={cursor >= history.length} title="End (End)" ariaLabel="Go to end">
               <ChevronsRight className="w-4 h-4" />
             </Btn>
             <Btn onClick={onResetExplore} disabled={history.length === 0}>
@@ -617,7 +627,7 @@ const PickPane: React.FC<{
                 <button
                   key={s.ply}
                   onClick={() => setCursor(s.ply)}
-                  className={`px-1.5 py-0.5 rounded text-[11px] font-mono cursor-pointer transition ${
+                  className={`px-1.5 py-0.5 rounded text-xs font-mono cursor-pointer transition ${
                     s.ply === cursor
                       ? 'bg-[#81b64c] text-[#161512] font-bold'
                       : s.ply > cursor
@@ -635,7 +645,7 @@ const PickPane: React.FC<{
           {currentOpening && (
             <div className="rounded-xl bg-[#81b64c]/10 border border-[#81b64c]/30 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
               <div className="min-w-0">
-                <div className="text-[10px] font-bold uppercase tracking-wider text-[#9ad163]">{currentOpening.e}</div>
+                <div className="text-[11px] font-bold uppercase tracking-wider text-[#9ad163]">{currentOpening.e}</div>
                 <div className="text-xs font-extrabold text-white truncate">{currentOpening.n}</div>
               </div>
               <div className="flex gap-1.5">
@@ -687,7 +697,7 @@ const PickPane: React.FC<{
                   className="w-full text-left rounded-xl px-3 py-2.5 bg-[#161512] hover:bg-[#252420] border border-white/[0.06] flex items-start gap-2.5 cursor-pointer transition"
                 >
                   <span
-                    className={`mt-0.5 px-1.5 py-0.5 rounded text-[10px] font-extrabold shrink-0 ${
+                    className={`mt-0.5 px-1.5 py-0.5 rounded text-[11px] font-extrabold shrink-0 ${
                       hit.color === 'w' ? 'bg-zinc-100 text-[#161512]' : 'bg-[#2a2925] text-zinc-100 border border-white/15'
                     }`}
                   >
@@ -696,15 +706,15 @@ const PickPane: React.FC<{
                   <div className="min-w-0 flex-1 space-y-0.5">
                     <div className="flex items-center gap-1.5 flex-wrap">
                       <span className="text-xs font-extrabold text-white truncate">{hit.name}</span>
-                      <span className="font-mono text-[10px] text-zinc-500">{hit.eco}</span>
+                      <span className="font-mono text-[11px] text-zinc-500">{hit.eco}</span>
                       {hit.hasPlaybook && (
-                        <span className="px-1.5 py-0.5 rounded-full bg-[#81b64c]/20 text-[#9ad163] text-[9px] font-extrabold flex items-center gap-0.5">
+                        <span className="px-1.5 py-0.5 rounded-full bg-[#81b64c]/20 text-[#9ad163] text-[11px] font-extrabold flex items-center gap-0.5">
                           <Bot className="w-2.5 h-2.5" /> Playbook
                         </span>
                       )}
                     </div>
-                    <p className="text-[11px] text-zinc-400 line-clamp-1">{hit.whyPlay}</p>
-                    {hit.reason && <div className="text-[10px] text-[#9ad163] truncate">{hit.reason}</div>}
+                    <p className="text-xs text-zinc-400 line-clamp-1">{hit.whyPlay}</p>
+                    {hit.reason && <div className="text-[11px] text-[#9ad163] truncate">{hit.reason}</div>}
                   </div>
                   <ChevronRight className="w-4 h-4 text-zinc-500 shrink-0 mt-1" />
                 </button>
@@ -713,7 +723,7 @@ const PickPane: React.FC<{
           </div>
         ) : (
           <div className="space-y-1.5">
-            <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-500 flex items-center gap-1.5">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-500 flex items-center gap-1.5">
               <Sparkles className="w-3 h-3 text-[#81b64c]" /> Coach Playbooks (Full Variations + Traps)
             </div>
             <div className="flex flex-wrap gap-1.5">
@@ -729,7 +739,7 @@ const PickPane: React.FC<{
                     }`}
                   />
                   {pb.name}
-                  <span className="text-[10px] font-mono text-[#9ad163]">{pb.variations.length}</span>
+                  <span className="text-[11px] font-mono text-[#9ad163]">{pb.variations.length}</span>
                 </button>
               ))}
             </div>
@@ -740,7 +750,7 @@ const PickPane: React.FC<{
       {/* Color toggle & explorer header */}
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">I play</span>
+          <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-500">I play</span>
           {(['w', 'b'] as const).map((c) => (
             <button
               key={c}
@@ -753,7 +763,7 @@ const PickPane: React.FC<{
             </button>
           ))}
         </div>
-        <span className="text-[10px] text-zinc-500 hidden sm:inline">
+        <span className="text-[11px] text-zinc-500 hidden sm:inline">
           Use <kbd className="px-1 py-0.5 rounded bg-[#262522] text-zinc-300 font-mono">←</kbd>{' '}
           <kbd className="px-1 py-0.5 rounded bg-[#262522] text-zinc-300 font-mono">→</kbd> to step moves
         </span>
@@ -762,14 +772,14 @@ const PickPane: React.FC<{
       <div className="rounded-2xl bg-[#1e1d1a] border border-[#81b64c]/25 p-3.5 space-y-2.5">
         <div>
           <div className="text-xs font-extrabold text-white">Openings for {sideName(color)} from this position</div>
-          <p className="text-[10px] text-zinc-400 mt-0.5">
+          <p className="text-[11px] text-zinc-400 mt-0.5">
             {myTurn
               ? 'Choose a move for your side and see which named openings it can lead into.'
               : `The opponent moves first in this position; these are the ${sideName(color)} replies that lead into known openings.`}
           </p>
         </div>
         {recommendations.length === 0 ? (
-          <p className="text-[11px] text-zinc-500">No named opening found from this position in the book. Try a move on the board or step back one move.</p>
+          <p className="text-xs text-zinc-500">No named opening found from this position in the book. Try a move on the board or step back one move.</p>
         ) : (
           <div className="grid sm:grid-cols-2 gap-2">
             {recommendations.map((recommendation) => {
@@ -782,13 +792,13 @@ const PickPane: React.FC<{
                   className="text-left rounded-xl bg-[#161512] hover:bg-[#252420] border border-white/[0.07] p-3 cursor-pointer transition"
                 >
                   <div className="flex items-center gap-2">
-                    <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-[#81b64c]/15 text-[#9ad163]">{recommendation.firstMove}</span>
+                    <span className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-[#81b64c]/15 text-[#9ad163]">{recommendation.firstMove}</span>
                     <span className="text-xs font-bold text-white truncate flex-1">{recommendation.name}</span>
                     <ChevronRight className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
                   </div>
-                  <p className="mt-1.5 text-[10px] text-zinc-400 line-clamp-2">{info.whyPlay}</p>
-                  <div className="mt-1.5 text-[10px] text-zinc-500 font-mono truncate">{formatLinePreview(fullPath, 10)}</div>
-                  <div className="mt-2 text-[10px] font-bold text-[#9ad163]">Play it out with Coach from move 1</div>
+                  <p className="mt-1.5 text-[11px] text-zinc-400 line-clamp-2">{info.whyPlay}</p>
+                  <div className="mt-1.5 text-[11px] text-zinc-500 font-mono truncate">{formatLinePreview(fullPath, 10)}</div>
+                  <div className="mt-2 text-[11px] font-bold text-[#9ad163]">Play it out with Coach from move 1</div>
                 </button>
               );
             })}
@@ -799,7 +809,7 @@ const PickPane: React.FC<{
       {myTurn && activePath.length > 0 && <Checklist items={developmentChecklist(fen, color)} />}
 
       {/* Lichess Human Explorer bracket selector */}
-      <div className="rounded-xl bg-[#1a1917] border border-white/[0.06] px-3 py-2 flex flex-wrap items-center gap-2 text-[11px]">
+      <div className="rounded-xl bg-[#1a1917] border border-white/[0.06] px-3 py-2 flex flex-wrap items-center gap-2 text-xs">
         <span className="font-bold text-zinc-300 flex items-center gap-1.5">
           <Users className="w-3.5 h-3.5 text-sky-400" /> Real players rated
         </span>
@@ -809,7 +819,7 @@ const PickPane: React.FC<{
             setBracket(e.target.value);
             setBracketId(e.target.value);
           }}
-          className="bg-[#262522] border border-white/[0.08] rounded-md px-2 py-1 text-[11px] outline-none cursor-pointer"
+          className="bg-[#262522] border border-white/[0.08] rounded-md px-2 py-1 text-xs outline-none cursor-pointer"
         >
           {BRACKETS.map((b) => (
             <option key={b.id} value={b.id}>
@@ -847,55 +857,56 @@ const PickPane: React.FC<{
             return (
               <div
                 key={k.uci}
-                onClick={() => onPlayExploreMove(k.uci)}
-                className={`rounded-xl border px-3.5 py-3 cursor-pointer transition ${
+                className={`rounded-xl border px-3.5 py-3 transition ${
                   best
                     ? 'bg-[#81b64c]/[0.07] border-[#81b64c]/40 hover:bg-[#81b64c]/[0.12]'
                     : 'bg-[#1e1d1a] border-white/[0.07] hover:bg-[#252420]'
                 } ${dubious ? 'opacity-80' : ''}`}
               >
-                <div className="flex items-center gap-2.5">
-                  <span className="font-mono font-extrabold text-sm text-white w-14 shrink-0">{ex.san}</span>
-                  <div className="min-w-0 flex-1">
-                    <div className="text-xs font-bold text-zinc-100 truncate">
-                      {k.name ? k.name.n : ex.headline || 'Book move'}
+                <button
+                  type="button"
+                  onClick={() => onPlayExploreMove(k.uci)}
+                  className="w-full text-left cursor-pointer"
+                >
+                  <div className="flex items-center gap-2.5">
+                    <span className="font-mono font-extrabold text-sm text-white w-14 shrink-0">{ex.san}</span>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-xs font-bold text-zinc-100 truncate">
+                        {k.name ? k.name.n : ex.headline || 'Book move'}
+                      </div>
+                      {k.name && ex.headline && <div className="text-[11px] text-zinc-500">{ex.headline}</div>}
                     </div>
-                    {k.name && ex.headline && <div className="text-[10px] text-zinc-500">{ex.headline}</div>}
+                    {best && (
+                      <span className="text-[11px] font-extrabold text-[#9ad163] bg-[#81b64c]/15 px-1.5 py-0.5 rounded">
+                        Best
+                      </span>
+                    )}
+                    {dubious && (
+                      <span className="text-[11px] font-bold text-amber-300 bg-amber-500/10 px-1.5 py-0.5 rounded">
+                        Risky / Gambit
+                      </span>
+                    )}
+                    {myTurn && (
+                      <span className="text-[11px] font-semibold shrink-0" style={{ color: v.color }}>
+                        {v.text}
+                      </span>
+                    )}
+                    <ChevronRight className="w-4 h-4 text-zinc-500 shrink-0" />
                   </div>
-                  {best && (
-                    <span className="text-[10px] font-extrabold text-[#9ad163] bg-[#81b64c]/15 px-1.5 py-0.5 rounded">
-                      Best
-                    </span>
+                  {ex.text && <p className="mt-1.5 text-xs text-zinc-400 leading-relaxed">{ex.text}</p>}
+                  {humanBy.get(k.uci) && <HumanBar m={humanBy.get(k.uci)!} color={color} />}
+                  {info && (
+                    <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-zinc-400 bg-[#161512]/80 rounded-lg px-2.5 py-1.5 border border-white/[0.04]">
+                      <span className="font-semibold text-[#9ad163]">{info.style}</span>
+                    </div>
                   )}
-                  {dubious && (
-                    <span className="text-[10px] font-bold text-amber-300 bg-amber-500/10 px-1.5 py-0.5 rounded">
-                      Risky / Gambit
-                    </span>
+                  {!myTurn && (
+                    <div className="mt-2 h-1 rounded-full bg-[#2b2a26] overflow-hidden" title="How much theory follows">
+                      <div className="h-full bg-sky-400/60" style={{ width: `${Math.max(6, (k.size / maxSize) * 100)}%` }} />
+                    </div>
                   )}
-                  {myTurn && (
-                    <span className="text-[10px] font-semibold shrink-0" style={{ color: v.color }}>
-                      {v.text}
-                    </span>
-                  )}
-                  <ChevronRight className="w-4 h-4 text-zinc-500 shrink-0" />
-                </div>
-                {ex.text && <p className="mt-1.5 text-[11px] text-zinc-400 leading-relaxed">{ex.text}</p>}
-                {humanBy.get(k.uci) && <HumanBar m={humanBy.get(k.uci)!} color={color} />}
-                {info && (
-                  <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-zinc-400 bg-[#161512]/80 rounded-lg px-2.5 py-1.5 border border-white/[0.04]">
-                    <span className="font-mono text-zinc-300">
-                      W {info.wdl[0]}% · D {info.wdl[1]}% · B {info.wdl[2]}%
-                    </span>
-                    <span className="text-zinc-500">·</span>
-                    <span className="font-semibold text-[#9ad163]">{info.style}</span>
-                  </div>
-                )}
-                {!myTurn && (
-                  <div className="mt-2 h-1 rounded-full bg-[#2b2a26] overflow-hidden" title="How much theory follows">
-                    <div className="h-full bg-sky-400/60" style={{ width: `${Math.max(6, (k.size / maxSize) * 100)}%` }} />
-                  </div>
-                )}
-                <div className="mt-2.5 flex flex-wrap gap-2" onClick={(e) => e.stopPropagation()}>
+                </button>
+                <div className="mt-2.5 flex flex-wrap gap-2">
                   <Btn primary onClick={() => onOpenDeck([...activePath, k.uci], color, k.name?.n)}>
                     <Layers className="w-3.5 h-3.5" /> Learn variations
                   </Btn>
@@ -955,7 +966,7 @@ const DeckPane: React.FC<{
                 <TagPill tag={previewVar.tag} />
                 <span className="font-bold text-white truncate">{previewVar.title}</span>
               </div>
-              <div className="text-[11px] font-mono text-zinc-300 pt-1">{formatLinePreview(previewVar.ucis, 16)}</div>
+              <div className="text-xs font-mono text-zinc-300 pt-1">{formatLinePreview(previewVar.ucis, 16)}</div>
             </div>
           )}
         </div>
@@ -970,11 +981,11 @@ const DeckPane: React.FC<{
       <div className="rounded-2xl bg-[#1e1d1a] border border-white/[0.08] p-4 space-y-3">
         <div>
           <div className="text-sm font-extrabold text-white">Learn the main lines, one at a time</div>
-          <p className="text-[11px] text-zinc-400 leading-relaxed">
+          <p className="text-xs text-zinc-400 leading-relaxed">
             Each lesson walks through a full line from move 1 with the coach explaining every move. Then drill it until it turns green.
           </p>
         </div>
-        <div className="flex items-center justify-between text-[11px] text-zinc-400">
+        <div className="flex items-center justify-between text-xs text-zinc-400">
           <span>
             {masteredCount} of {deck.variations.length} lines mastered
           </span>
@@ -1001,7 +1012,7 @@ const DeckPane: React.FC<{
             </Btn>
           )}
         </div>
-        <p className="text-[11px] text-zinc-500">
+        <p className="text-xs text-zinc-500">
           Lessons follow single lines. To see what to do against <em>every</em> reply, use the{' '}
           <button onClick={onReplyMap} className="text-[#9ad163] font-bold hover:underline cursor-pointer">
             Reply map
@@ -1011,7 +1022,7 @@ const DeckPane: React.FC<{
       </div>
 
       <div className="space-y-2">
-        <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">
+        <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-500">
           Lessons ({deck.variations.length}) · most common first
         </div>
         {orderedVariations.map((v, idx) => {
@@ -1026,16 +1037,16 @@ const DeckPane: React.FC<{
               }`}
             >
               <div className="flex flex-wrap items-center gap-2">
-                <span className="w-5 h-5 rounded-full bg-[#2a2925] text-[10px] font-extrabold text-zinc-300 flex items-center justify-center">
+                <span className="w-5 h-5 rounded-full bg-[#2a2925] text-[11px] font-extrabold text-zinc-300 flex items-center justify-center">
                   {idx + 1}
                 </span>
                 <TagPill tag={v.tag} />
                 {v.source === 'engine' && (
-                  <span className="px-1.5 py-0.5 rounded bg-violet-500/15 text-violet-300 text-[9px] font-extrabold uppercase">Suggested</span>
+                  <span className="px-1.5 py-0.5 rounded bg-violet-500/15 text-violet-300 text-[11px] font-extrabold uppercase">Suggested</span>
                 )}
                 <span className="text-xs font-extrabold text-white flex-1 min-w-0 truncate">{v.title}</span>
                 <span
-                  className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold shrink-0 ${
+                  className={`px-2 py-0.5 rounded-full text-[11px] font-extrabold shrink-0 ${
                     status === 'mastered'
                       ? 'bg-[#81b64c]/20 text-[#9ad163]'
                       : status === 'learning'
@@ -1046,8 +1057,8 @@ const DeckPane: React.FC<{
                   {status === 'mastered' ? 'Mastered ✓' : status === 'learning' ? 'Learning' : 'New'}
                 </span>
               </div>
-              <p className="mt-1.5 text-[11px] text-zinc-400 leading-relaxed">{v.subtitle}</p>
-              <div className="mt-1.5 text-[11px] font-mono text-zinc-500 truncate">{formatLinePreview(v.ucis, 12)}</div>
+              <p className="mt-1.5 text-xs text-zinc-400 leading-relaxed">{v.subtitle}</p>
+              <div className="mt-1.5 text-xs font-mono text-zinc-500 truncate">{formatLinePreview(v.ucis, 12)}</div>
               <div className="mt-2.5 flex flex-wrap items-center gap-2">
                 <Btn primary={status === 'new'} onClick={() => onStudy(deck.variations.findIndex((o) => o.id === v.id))} disabled={preparing}>
                   <BookOpen className="w-3.5 h-3.5" /> Study with coach
@@ -1055,7 +1066,7 @@ const DeckPane: React.FC<{
                 <Btn primary={status === 'learning'} onClick={() => onDrillOne(v)} disabled={preparing}>
                   <Target className="w-3.5 h-3.5" /> Drill this line
                 </Btn>
-                {v.branchPly && <span className="ml-auto text-[10px] text-zinc-500">Branches on move {Math.ceil(v.branchPly / 2)}</span>}
+                {v.branchPly && <span className="ml-auto text-[11px] text-zinc-500">Branches on move {Math.ceil(v.branchPly / 2)}</span>}
               </div>
             </div>
           );
@@ -1116,8 +1127,7 @@ const LessonPane: React.FC<{
   // Full desktop keyboard controls: ← / → / Space / Home / End!
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (target?.closest('input, textarea, select, [contenteditable="true"]')) return;
+      if (shortcutBlocked(e)) return;
       if (e.key === 'ArrowLeft') {
         stepTo(idx - 1);
         e.preventDefault();
@@ -1161,7 +1171,7 @@ const LessonPane: React.FC<{
             customArrows={arrows}
           />
           <div className="flex flex-wrap items-center gap-1.5">
-            <Btn onClick={() => stepTo(0)} disabled={idx === 0} title="Start (Home)">
+            <Btn onClick={() => stepTo(0)} disabled={idx === 0} title="Start (Home)" ariaLabel="Go to start">
               <ChevronsLeft className="w-4 h-4" />
             </Btn>
             <Btn onClick={() => stepTo(idx - 1)} disabled={idx === 0} title="Previous move (←)">
@@ -1170,14 +1180,14 @@ const LessonPane: React.FC<{
             <Btn primary onClick={() => stepTo(idx + 1)} disabled={done} title="Next move (→ or Space)">
               Next move <ChevronRight className="w-4 h-4" />
             </Btn>
-            <Btn onClick={() => stepTo(steps.length)} disabled={done} title="End (End)">
+            <Btn onClick={() => stepTo(steps.length)} disabled={done} title="End (End)" ariaLabel="Go to end">
               <ChevronsRight className="w-4 h-4" />
             </Btn>
             <Btn onClick={() => setShowArrows((v) => !v)}>
               <Sparkles className="w-3.5 h-3.5" /> Arrows: {showArrows ? 'ON' : 'OFF'}
             </Btn>
           </div>
-          <p className="text-[10px] text-zinc-500">
+          <p className="text-[11px] text-zinc-500">
             Desktop shortcuts: <kbd className="px-1 py-0.5 rounded bg-[#262522] text-zinc-300 font-mono">←</kbd>{' '}
             <kbd className="px-1 py-0.5 rounded bg-[#262522] text-zinc-300 font-mono">→</kbd> or{' '}
             <kbd className="px-1 py-0.5 rounded bg-[#262522] text-zinc-300 font-mono">Space</kbd> to walk the line.
@@ -1192,11 +1202,11 @@ const LessonPane: React.FC<{
             <Bot className="w-4 h-4 text-[#9ad163]" />
           </div>
           <div className="min-w-0 flex-1">
-            <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">Opening Coach</div>
+            <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">Opening Coach</div>
             {cur ? (
               <div className="flex items-center gap-2">
                 <span
-                  className={`text-[10px] font-extrabold uppercase px-1.5 py-0.5 rounded ${
+                  className={`text-[11px] font-extrabold uppercase px-1.5 py-0.5 rounded ${
                     cur.mine ? 'bg-[#81b64c]/20 text-[#9ad163]' : 'bg-sky-500/15 text-sky-300'
                   }`}
                 >
@@ -1223,7 +1233,7 @@ const LessonPane: React.FC<{
 
         {cur && cur.alternatives.length > 0 && (
           <div className="pt-2 border-t border-white/[0.06]">
-            <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-500 mb-1">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-500 mb-1">
               {cur.mine ? 'Other book moves here' : 'Other opponent replies here'}
             </div>
             <div className="flex flex-wrap gap-1.5">
@@ -1232,7 +1242,7 @@ const LessonPane: React.FC<{
                   key={a.uci}
                     onClick={() => onTryAlternative(a.uci, cur.ply)}
                     title="Try this move and follow the resulting line"
-                  className={`px-2 py-0.5 rounded-md text-[11px] font-mono border ${
+                  className={`px-2 py-0.5 rounded-md text-xs font-mono border ${
                     a.delta < -SOUND_TOLERANCE_CP
                         ? 'border-amber-500/25 text-amber-300/80 hover:bg-amber-500/10'
                         : 'border-white/[0.08] text-zinc-300 hover:bg-white/5'
@@ -1243,7 +1253,7 @@ const LessonPane: React.FC<{
                   </button>
               ))}
             </div>
-              <p className="mt-2 text-[10px] text-zinc-500">Choose a reply to branch this lesson and see what follows.</p>
+              <p className="mt-2 text-[11px] text-zinc-500">Choose a reply to branch this lesson and see what follows.</p>
           </div>
         )}
       </div>
@@ -1277,13 +1287,13 @@ const LessonPane: React.FC<{
 
       {/* Clickable move strip */}
       <div className="rounded-xl bg-[#1e1d1a] border border-white/[0.07] p-3.5">
-        <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-500 mb-2">
+        <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-500 mb-2">
           Line moves (click any move or use ← →)
         </div>
         <div className="flex flex-wrap gap-1">
           <button
             onClick={() => stepTo(0)}
-            className={`px-1.5 py-0.5 rounded text-[11px] font-semibold cursor-pointer ${
+            className={`px-1.5 py-0.5 rounded text-xs font-semibold cursor-pointer ${
               idx === 0 ? 'bg-[#81b64c] text-[#161512]' : 'text-zinc-400 hover:bg-white/5'
             }`}
           >
@@ -1293,7 +1303,7 @@ const LessonPane: React.FC<{
             <button
               key={i}
               onClick={() => stepTo(i + 1)}
-              className={`px-1.5 py-0.5 rounded text-[11px] font-mono cursor-pointer ${
+              className={`px-1.5 py-0.5 rounded text-xs font-mono cursor-pointer ${
                 i === idx - 1 ? 'bg-[#81b64c] text-[#161512] font-bold' : 'text-zinc-300 hover:bg-[#2a2925]'
               }`}
             >

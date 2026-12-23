@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { shortcutBlocked } from '../../utils/shortcuts';
 import { Chess } from 'chess.js';
 import {
   RotateCcw,
@@ -36,8 +37,11 @@ import {
 import { ChessBoardStage, type BoardArrow } from '../../components/board/ChessBoardStage';
 import { EvalBar } from '../../components/board/EvalBar';
 import { MoveListPanel } from '../../components/board/MoveListPanel';
+import { MobileTopBar, ResponsiveSidebar } from '../../components/layout/MobileDrawer';
 import { computeMaterialDiff, formatClock, playMoveSound, uciToSan, tryMove } from '../../utils/chessHelpers';
 import { soundFX } from '../../utils/sound';
+import { coachMistake, type MistakeCoaching } from '../../analysis/mistakeCoach';
+import { MistakeNote } from '../../components/training/MistakeNote';
 import { addNemesisMistake, db, recordDrillAttempt } from '../../db/database';
 import { analyzeBoardVision } from '../../analysis/boardVision';
 import { detectImmediateThreats } from '../../analysis/tacticalMotifs';
@@ -90,6 +94,7 @@ export const SituationsView: React.FC<SituationsViewProps> = ({
   } | null>(null);
   const [hintArrow, setHintArrow] = useState<BoardArrow | null>(null);
   const [gameOver, setGameOver] = useState(false);
+  const [mistake, setMistake] = useState<{ played: string; best: string; coaching: MistakeCoaching | null } | null>(null);
 
   // Live Anti-Blunder Coach Mode (threat arrows + second-chance blunder pause)
   const [coachMode, setCoachMode] = useState(false);
@@ -107,12 +112,21 @@ export const SituationsView: React.FC<SituationsViewProps> = ({
 
   // Custom FEN creator modal
   const [showCustomModal, setShowCustomModal] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [customTitle, setCustomTitle] = useState('');
   const [customFen, setCustomFen] = useState('');
   const [customGoal, setCustomGoal] = useState<'win' | 'draw' | 'survive'>('win');
   const [customError, setCustomError] = useState('');
 
   const sessionTokenRef = useRef(0);
+
+  useEffect(
+    () => () => {
+      sessionTokenRef.current += 1;
+      stockfishEngine.stop();
+    },
+    []
+  );
 
   // Load custom drills & tier progress from IndexedDB
   const refreshDb = useCallback(async () => {
@@ -143,6 +157,7 @@ export const SituationsView: React.FC<SituationsViewProps> = ({
       setViewPly(0);
       setHintArrow(null);
       setPendingBlunder(null);
+      setMistake(null);
       setGameOver(false);
       setBotThinking(false);
       setStatusBanner({
@@ -161,12 +176,14 @@ export const SituationsView: React.FC<SituationsViewProps> = ({
       setClockRunning(Boolean(cfg.timeSeconds));
 
       // Initial background eval
-      const initialEval = await stockfishEngine.analyze({
-        fen: targetDrill.fen,
-        depth: 12,
-        multipv: 2,
-      });
+      const initialEval = await stockfishEngine
+        .analyze({ fen: targetDrill.fen, depth: 12, multipv: 2 })
+        .catch(() => null);
       if (token !== sessionTokenRef.current) return;
+      if (!initialEval) {
+        setStatusBanner({ type: 'error', text: 'Stockfish did not start. Choose Start again to try once more.' });
+        return;
+      }
       if (initialEval.lines[0]) {
         setEvalScore(initialEval.lines[0].score);
         setSharpness(computeSharpness(initialEval.lines, targetDrill.playerColor));
@@ -179,34 +196,43 @@ export const SituationsView: React.FC<SituationsViewProps> = ({
     startDrill(drill, tier);
   }, [drill, tier, startDrill]);
 
-  // Clock ticker for Clutch Tier 4
+  // Disable training aids automatically in Clutch Tier 4 where toggles are replaced by the clock
+  useEffect(() => {
+    if (tierConfig.timeSeconds) {
+      setCoachMode(false);
+      setShowBoardVision(false);
+      setShowPawnGeometry(false);
+    }
+  }, [tierConfig.timeSeconds, setShowBoardVision, setShowPawnGeometry]);
+
+  // Clock ticker for Clutch Tier 4 (no side effects inside state updater)
   useEffect(() => {
     if (!clockRunning || gameOver || !tierConfig.timeSeconds) return;
     const turn = fen.split(' ')[1];
     if (turn !== drill.playerColor) return;
 
     const timer = window.setInterval(() => {
-      setPlayerClock((prev) => {
-        if (prev <= 0.1) {
-          setClockRunning(false);
-          setGameOver(true);
-          soundFX.playError();
-          setStatusBanner({
-            type: 'error',
-            text: 'Flagged on time! Retry Clutch Tier to master execution under pressure.',
-          });
-          return 0;
-        }
-        return prev - 0.1;
-      });
+      setPlayerClock((prev) => Math.max(0, +(prev - 0.1).toFixed(1)));
     }, 100);
     return () => window.clearInterval(timer);
   }, [clockRunning, gameOver, tierConfig.timeSeconds, fen, drill.playerColor]);
 
+  useEffect(() => {
+    if (clockRunning && !gameOver && tierConfig.timeSeconds && playerClock <= 0) {
+      setClockRunning(false);
+      setGameOver(true);
+      soundFX.playError();
+      setStatusBanner({
+        type: 'error',
+        text: 'Out of time. Start again and try to move faster on the easy moves.',
+      });
+    }
+  }, [clockRunning, gameOver, tierConfig.timeSeconds, playerClock]);
+
   // Keyboard navigation for move list
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (shortcutBlocked(e)) return;
       if (e.key === 'ArrowLeft') setViewPly((p) => Math.max(0, p - 1));
       if (e.key === 'ArrowRight') setViewPly((p) => Math.min(moves.length, p + 1));
       if (e.key.toLowerCase() === 'f') setOrientation((o) => (o === 'white' ? 'black' : 'white'));
@@ -234,7 +260,7 @@ export const SituationsView: React.FC<SituationsViewProps> = ({
           soundFX.playSuccess();
           setStatusBanner({
             type: 'success',
-            text: `Checkmate! Tier ${currentTier} (${MASTERY_TIERS[currentTier - 1].name}) mastered!`,
+            text: `Checkmate! Level ${currentTier} (${MASTERY_TIERS[currentTier - 1].name}) done.`,
           });
           await recordDrillAttempt({
             drillId: currentDrill.id,
@@ -247,7 +273,7 @@ export const SituationsView: React.FC<SituationsViewProps> = ({
           soundFX.playError();
           setStatusBanner({
             type: 'error',
-            text: 'Checkmated! Rewind to a critical move or hit Retry.',
+            text: 'Checkmated. Go back to a move in the list and play on from there, or start again.',
           });
           await recordDrillAttempt({
             drillId: currentDrill.id,
@@ -265,7 +291,7 @@ export const SituationsView: React.FC<SituationsViewProps> = ({
           soundFX.playSuccess();
           setStatusBanner({
             type: 'success',
-            text: `Fortress held! Draw achieved — Tier ${currentTier} mastered!`,
+            text: `Fortress held! Draw achieved. Level ${currentTier} done.`,
           });
           await recordDrillAttempt({
             drillId: currentDrill.id,
@@ -278,7 +304,7 @@ export const SituationsView: React.FC<SituationsViewProps> = ({
           soundFX.playError();
           setStatusBanner({
             type: 'warning',
-            text: 'Game drawn! You needed a win here—rewind to see where the advantage slipped.',
+            text: 'A draw, but this position was winning. Go back through the moves to see where it slipped.',
           });
         }
         return true;
@@ -291,13 +317,13 @@ export const SituationsView: React.FC<SituationsViewProps> = ({
         score
       ) {
         const winPct = evalToPlayerWinPercent(score, playerCol);
-        if (winPct >= 25) {
+        if (winPct >= (currentDrill.surviveWinPct ?? 25)) {
           setGameOver(true);
           setClockRunning(false);
           soundFX.playSuccess();
           setStatusBanner({
             type: 'success',
-            text: `Survived ${totalPlayerMoves} moves with solid counterplay! Tier ${currentTier} mastered!`,
+            text: `Survived ${totalPlayerMoves} moves and still in the game. Level ${currentTier} done.`,
           });
           await recordDrillAttempt({
             drillId: currentDrill.id,
@@ -319,7 +345,7 @@ export const SituationsView: React.FC<SituationsViewProps> = ({
           soundFX.playSuccess();
           setStatusBanner({
             type: 'success',
-            text: `Draw fortress proven over 12 moves (${formatEvalScore(score)})! Tier ${currentTier} mastered!`,
+            text: `Draw fortress proven over 12 moves (${formatEvalScore(score)}). Level ${currentTier} done.`,
           });
           await recordDrillAttempt({
             drillId: currentDrill.id,
@@ -354,6 +380,8 @@ export const SituationsView: React.FC<SituationsViewProps> = ({
     const fenAfter = chess.fen();
     playMoveSound(mv, chess.inCheck());
     setHintArrow(null);
+    setMistake(null);
+    setStatusBanner(null);
 
     if (tierConfig.timeSeconds && tierConfig.incrementSeconds) {
       setPlayerClock((c) => c + tierConfig.incrementSeconds);
@@ -377,6 +405,22 @@ export const SituationsView: React.FC<SituationsViewProps> = ({
     const token = sessionTokenRef.current;
     setBotThinking(true);
 
+    try {
+      await judgeAndReply(chess, nextMoves, uci, mv.san, token);
+    } catch {
+      if (token !== sessionTokenRef.current) return;
+      // Put the move back so the player can simply play it again.
+      setFen(fenBefore);
+      setMoves(moves);
+      setViewPly(moves.length);
+      setBotThinking(false);
+      setStatusBanner({ type: 'error', text: 'Stockfish stopped answering, so your move was taken back. Play it again.' });
+    }
+  };
+
+  const judgeAndReply = async (chess: Chess, nextMoves: AnalyzedMove[], uci: string, san: string, token: number) => {
+    const newPly = nextMoves.length;
+    const { fenBefore, fenAfter } = nextMoves[newPly - 1];
     // 1. Evaluate position BEFORE player's move (MultiPV=2) and AFTER to classify accurately
     const preAnalysis = await stockfishEngine.analyze({
       fen: fenBefore,
@@ -430,17 +474,30 @@ export const SituationsView: React.FC<SituationsViewProps> = ({
         )
       );
 
-      // Auto-capture into Nemesis Deck if win% dropped >= 12%!
+      // Auto-capture into My Mistakes if win% dropped >= 12%!
       if (drop >= 12 && bestUci !== uci) {
+        const bestPv = preAnalysis.lines[0].pv.slice(0, 6);
+        const replyPv = postAnalysis.lines[0].pv.slice(0, 6);
+        const coaching = coachMistake({
+          fen: fenBefore,
+          playedUci: uci,
+          bestUci,
+          bestPv,
+          replyPv,
+          evalBefore: preAnalysis.lines[0].score,
+          evalAfter: postAnalysis.lines[0].score,
+        });
         await addNemesisMistake({
           fen: fenBefore,
           playerColor: drill.playerColor,
           bestMoveUci: bestUci,
           bestMoveSan: bestSan,
-          yourBadMoveSan: mv.san,
+          yourBadMoveSan: san,
           yourBadMoveUci: uci,
-          bestPv: preAnalysis.lines[0].pv.slice(0, 6),
-          replyPv: postAnalysis.lines[0].pv.slice(0, 6),
+          bestPv,
+          replyPv,
+          why: coaching?.why,
+          tags: coaching?.tags,
           winProbDrop: drop,
           sourceModule: 'situations',
           sourceTitle: drill.title,
@@ -458,29 +515,27 @@ export const SituationsView: React.FC<SituationsViewProps> = ({
           setBotThinking(false);
           setPendingBlunder({
             fenBefore,
-            san: mv.san,
+            san,
             drop: Math.round(drop),
             threatHint,
             proceed: () => {
               setPendingBlunder(null);
-              void continueAfterPlayerMove(chess, latestScore, nextMoves, fenAfter, newPly, token);
+              setMistake({ played: san, best: bestSan, coaching });
+              continueAfterPlayerMove(chess, latestScore, nextMoves, fenAfter, newPly, token).catch(() => {
+                if (token !== sessionTokenRef.current) return;
+                setBotThinking(false);
+                setStatusBanner({ type: 'error', text: 'Stockfish stopped answering. Choose Start again.' });
+              });
             },
-          });
-          setStatusBanner({
-            type: 'warning',
-            text: `Coach Shield: ${mv.san} drops ${Math.round(drop)}% win chance (${threatHint}). Take it back and look again!`,
           });
           return;
         }
 
-        setStatusBanner({
-          type: 'warning',
-          text: `${mv.san} dropped ${Math.round(drop)}% win chance (Best: ${bestSan}) — Auto-saved to your Nemesis Deck!`,
-        });
+        setMistake({ played: san, best: bestSan, coaching });
       } else if (classification === 'great') {
         setStatusBanner({
           type: 'success',
-          text: `Great Only-Move ${mv.san}! Navigated a knife-edge position (${sharp}% gap).`,
+          text: `${san} was the only good move. Well found.`,
         });
       }
     }
@@ -538,7 +593,7 @@ export const SituationsView: React.FC<SituationsViewProps> = ({
         if (botRes.swindleReason && tierConfig.botStyle === 'swindler') {
           setStatusBanner({
             type: 'info',
-            text: `Swindler played ${bMove.san} — ${botRes.swindleReason}`,
+            text: `Swindler played ${bMove.san}. ${botRes.swindleReason}`,
           });
         }
 
@@ -562,30 +617,39 @@ export const SituationsView: React.FC<SituationsViewProps> = ({
       }
     }
 
-    setBotThinking(false);
+    if (token === sessionTokenRef.current) setBotThinking(false);
   };
 
   const handleRequestHint = async () => {
+    if (botThinking) return;
     if (!tierConfig.allowHints && !gameOver) {
       setStatusBanner({
         type: 'warning',
-        text: 'Hints are locked in Tier 2–4! Switch to Tier 1 (Learn) or finish the game.',
+        text: 'Hints are only available on the Learn level, or after the game.',
       });
       return;
     }
-    const res = await stockfishEngine.analyze({ fen: displayedFen, depth: 14, multipv: 1 });
-    if (res.bestMove) {
-      const san = uciToSan(displayedFen, res.bestMove);
-      setHintArrow({
-        from: res.bestMove.slice(0, 2),
-        to: res.bestMove.slice(2, 4),
-        color: '#81b64c',
-        label: '★',
-      });
-      setStatusBanner({
-        type: 'info',
-        text: `Stockfish 19 recommends ${san} (${formatEvalScore(res.lines[0]?.score ?? null)})`,
-      });
+    const token = sessionTokenRef.current;
+    try {
+      const res = await stockfishEngine.analyze({ fen: displayedFen, depth: 14, multipv: 1 });
+      if (token !== sessionTokenRef.current) return;
+      if (res.bestMove) {
+        const san = uciToSan(displayedFen, res.bestMove);
+        setHintArrow({
+          from: res.bestMove.slice(0, 2),
+          to: res.bestMove.slice(2, 4),
+          color: '#81b64c',
+          label: '★',
+        });
+        setStatusBanner({
+          type: 'info',
+          text: `Stockfish plays ${san} (${formatEvalScore(res.lines[0]?.score ?? null)})`,
+        });
+      }
+    } catch {
+      if (token === sessionTokenRef.current) {
+        setStatusBanner({ type: 'error', text: 'Could not compute a hint right now.' });
+      }
     }
   };
 
@@ -601,7 +665,7 @@ export const SituationsView: React.FC<SituationsViewProps> = ({
     setHintArrow(null);
     setStatusBanner({
       type: 'info',
-      text: `Rewound to move ${Math.ceil(viewPly / 2) || 1} — try a cleaner continuation!`,
+      text: `Rewound to move ${Math.ceil(viewPly / 2) || 1}. Try something else here.`,
     });
   };
 
@@ -697,16 +761,39 @@ export const SituationsView: React.FC<SituationsViewProps> = ({
   );
 
   return (
-    <div className="h-full flex overflow-hidden">
-      {/* Left Scenario Selector Drawer */}
-      <div className="w-[270px] xl:w-[295px] shrink-0 bg-[#1d1c19] border-r border-white/[0.07] flex flex-col">
-        <div className="p-3.5 border-b border-white/[0.07] flex items-center justify-between">
-          <div>
-            <h2 className="text-sm font-bold text-white tracking-tight">Situations</h2>
-            <p className="text-[11px] text-zinc-400">Spar specific chess positions</p>
-          </div>
+    <div className="h-full flex flex-col lg:flex-row overflow-y-auto lg:overflow-hidden relative">
+      <MobileTopBar
+        buttonLabel="Drills"
+        title={drill.title}
+        subtitle={`Level ${tier} · ${tierConfig.name} (${tierConfig.elo})`}
+        onOpen={() => setDrawerOpen(true)}
+        rightSlot={
           <button
             onClick={() => setShowCustomModal(true)}
+            className="flex items-center gap-1 px-2 py-1 rounded-lg bg-[#81b64c] text-[#161512] font-bold text-xs cursor-pointer"
+          >
+            <Plus className="w-3 h-3" /> FEN
+          </button>
+        }
+      />
+
+      {/* Left Scenario Selector Drawer */}
+      <ResponsiveSidebar
+        open={drawerOpen}
+        onClose={() => setDrawerOpen(false)}
+        title="Situations"
+        desktopWidthClass="lg:w-[270px] xl:w-[295px]"
+      >
+        <div className="p-3.5 border-b border-white/[0.07] flex items-center justify-between">
+          <div>
+            <h2 className="hidden lg:block text-sm font-bold text-white tracking-tight">Situations</h2>
+            <p className="text-xs text-zinc-400">Play out typical positions</p>
+          </div>
+          <button
+            onClick={() => {
+              setDrawerOpen(false);
+              setShowCustomModal(true);
+            }}
             className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#81b64c] hover:bg-[#95c961] text-[#161512] font-bold text-xs transition cursor-pointer"
             title="Create custom FEN sparring drill"
           >
@@ -720,7 +807,7 @@ export const SituationsView: React.FC<SituationsViewProps> = ({
             <button
               key={cat}
               onClick={() => setCategoryFilter(cat)}
-              className={`px-2 py-0.5 rounded-md text-[10px] font-semibold transition cursor-pointer ${
+              className={`px-2 py-0.5 rounded-md text-[11px] font-semibold transition cursor-pointer ${
                 categoryFilter === cat
                   ? 'bg-[#81b64c]/20 text-[#9ad163] ring-1 ring-[#81b64c]/40'
                   : 'bg-[#262522] text-zinc-400 hover:text-zinc-200'
@@ -739,7 +826,10 @@ export const SituationsView: React.FC<SituationsViewProps> = ({
             return (
               <button
                 key={d.id}
-                onClick={() => setSelectedId(d.id)}
+                onClick={() => {
+                  setSelectedId(d.id);
+                  setDrawerOpen(false);
+                }}
                 className={`w-full text-left p-2.5 rounded-xl border transition cursor-pointer ${
                   active
                     ? 'bg-[#2a2925] border-[#81b64c]/60 shadow-sm'
@@ -751,7 +841,7 @@ export const SituationsView: React.FC<SituationsViewProps> = ({
                     {d.title}
                   </span>
                   <span
-                    className={`shrink-0 text-[9px] font-bold uppercase px-1.5 py-0.5 rounded ${
+                    className={`shrink-0 text-[11px] font-bold uppercase px-1.5 py-0.5 rounded ${
                       d.goal === 'win'
                         ? 'bg-emerald-500/15 text-emerald-400'
                         : d.goal === 'draw'
@@ -762,7 +852,7 @@ export const SituationsView: React.FC<SituationsViewProps> = ({
                     {d.goal}
                   </span>
                 </div>
-                <div className="mt-1.5 flex items-center justify-between text-[10px] text-zinc-400">
+                <div className="mt-1.5 flex items-center justify-between text-[11px] text-zinc-400">
                   <span>{d.structureTag}</span>
                   <div className="flex items-center gap-0.5" title="Mastery Tiers completed">
                     {([1, 2, 3, 4] as MasteryTier[]).map((t) => (
@@ -779,11 +869,11 @@ export const SituationsView: React.FC<SituationsViewProps> = ({
             );
           })}
         </div>
-      </div>
+      </ResponsiveSidebar>
 
       {/* Center Board Stage */}
-      <div className="flex-1 flex flex-col items-center justify-center p-4 min-w-0 bg-[#161512]">
-        <div className="w-full max-w-[min(74vh,640px)] flex flex-col gap-2">
+      <div className="shrink-0 lg:flex-1 flex flex-col items-center lg:justify-center p-2.5 sm:p-4 min-w-0 bg-[#161512]">
+        <div className="w-full max-w-[min(62dvh,560px)] lg:max-w-[min(74vh,640px)] flex flex-col gap-2">
           {/* Opponent Bar */}
           <div className="flex items-center justify-between px-1">
             <div className="flex items-center gap-2.5">
@@ -796,15 +886,15 @@ export const SituationsView: React.FC<SituationsViewProps> = ({
                     Stockfish 19 • {tierConfig.name} ({tierConfig.elo})
                   </span>
                   {botThinking && (
-                    <span className="text-[10px] font-mono text-[#81b64c] animate-pulse">
-                      calculating...
+                    <span className="text-[11px] font-mono text-[#81b64c] animate-pulse">
+                      thinking…
                     </span>
                   )}
                 </div>
-                <div className="text-[10px] text-zinc-400">
+                <div className="text-[11px] text-zinc-400">
                   {tierConfig.botStyle === 'swindler'
-                    ? 'Practical Swindler Mode (MultiPV tension seeker)'
-                    : 'Standard Strength Engine'}
+                    ? 'Looks for tricks'
+                    : 'Plays at a set strength'}
                 </div>
               </div>
             </div>
@@ -820,7 +910,7 @@ export const SituationsView: React.FC<SituationsViewProps> = ({
           </div>
 
           {/* Eval Bar + Board */}
-          <div className="flex gap-2.5 items-stretch">
+          <div className="flex gap-1.5 sm:gap-2.5 items-stretch">
             <div className="self-stretch flex">
               <EvalBar
                 score={evalScore}
@@ -828,7 +918,7 @@ export const SituationsView: React.FC<SituationsViewProps> = ({
                 hidden={!showEvalBar && !gameOver}
               />
             </div>
-            <div className="flex-1">
+            <div className="flex-1 min-w-0">
               <ChessBoardStage
                 fen={displayedFen}
                 orientation={orientation}
@@ -845,7 +935,7 @@ export const SituationsView: React.FC<SituationsViewProps> = ({
           </div>
 
           {/* Player Bar */}
-          <div className="flex items-center justify-between px-1">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-1">
             <div className="flex items-center gap-2.5">
               <div className="w-8 h-8 rounded-lg bg-[#81b64c]/20 border border-[#81b64c]/40 flex items-center justify-center text-xs font-extrabold text-[#9ad163]">
                 YOU
@@ -854,20 +944,20 @@ export const SituationsView: React.FC<SituationsViewProps> = ({
                 <div className="text-xs font-bold text-white flex items-center gap-2">
                   <span>Playing {drill.playerColor === 'w' ? 'White' : 'Black'}</span>
                   {sessionAccuracy !== null && (
-                    <span className="px-1.5 py-0.5 rounded bg-[#81b64c]/20 text-[#9ad163] text-[10px] font-mono font-bold">
+                    <span className="px-1.5 py-0.5 rounded bg-[#81b64c]/20 text-[#9ad163] text-[11px] font-mono font-bold">
                       {sessionAccuracy}% Acc
                     </span>
                   )}
                   {sharpness >= 12 && (
                     <span
-                      className="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 text-[10px] font-semibold"
+                      className="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 text-[11px] font-semibold"
                       title="Knife-Edge Index: large win% gap between best move and 2nd-best move"
                     >
                       Knife-Edge ({sharpness}%)
                     </span>
                   )}
                 </div>
-                <div className="text-[10px] text-zinc-400">
+                <div className="text-[11px] text-zinc-400">
                   {orientation === 'white'
                     ? material.diff > 0
                       ? `Material +${material.diff}`
@@ -892,10 +982,11 @@ export const SituationsView: React.FC<SituationsViewProps> = ({
                 {formatClock(playerClock)}
               </div>
             ) : (
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <button
+                  aria-pressed={showEvalBar}
                   onClick={() => setShowEvalBar(!showEvalBar)}
-                  className={`px-2 py-1 rounded-md text-[11px] font-semibold border transition cursor-pointer ${
+                  className={`px-2 py-1 rounded-md text-xs font-semibold border transition cursor-pointer ${
                     showEvalBar
                       ? 'bg-[#2b2926] border-white/15 text-zinc-200'
                       : 'bg-transparent border-white/5 text-zinc-500'
@@ -904,8 +995,9 @@ export const SituationsView: React.FC<SituationsViewProps> = ({
                   Eval Bar
                 </button>
                 <button
+                  aria-pressed={coachMode}
                   onClick={() => setCoachMode((v) => !v)}
-                  className={`flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold border transition cursor-pointer ${
+                  className={`flex items-center gap-1 px-2 py-1 rounded-md text-xs font-semibold border transition cursor-pointer ${
                     coachMode
                       ? 'bg-amber-500/20 border-amber-500/50 text-amber-200'
                       : 'bg-[#262522] border-white/10 text-zinc-400 hover:text-zinc-200'
@@ -915,8 +1007,9 @@ export const SituationsView: React.FC<SituationsViewProps> = ({
                   <Shield className="w-3.5 h-3.5" /> Coach
                 </button>
                 <button
+                  aria-pressed={showBoardVision}
                   onClick={() => setShowBoardVision(!showBoardVision)}
-                  className={`flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold border transition cursor-pointer ${
+                  className={`flex items-center gap-1 px-2 py-1 rounded-md text-xs font-semibold border transition cursor-pointer ${
                     showBoardVision
                       ? 'bg-rose-500/20 border-rose-500/50 text-rose-300'
                       : 'bg-[#262522] border-white/10 text-zinc-400 hover:text-zinc-200'
@@ -926,8 +1019,9 @@ export const SituationsView: React.FC<SituationsViewProps> = ({
                   <Eye className="w-3.5 h-3.5" /> X-Ray
                 </button>
                 <button
+                  aria-pressed={showPawnGeometry}
                   onClick={() => setShowPawnGeometry(!showPawnGeometry)}
-                  className={`flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold border transition cursor-pointer ${
+                  className={`flex items-center gap-1 px-2 py-1 rounded-md text-xs font-semibold border transition cursor-pointer ${
                     showPawnGeometry
                       ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300'
                       : 'bg-[#262522] border-white/10 text-zinc-400 hover:text-zinc-200'
@@ -943,77 +1037,15 @@ export const SituationsView: React.FC<SituationsViewProps> = ({
       </div>
 
       {/* Right Control & Move Panel */}
-      <div className="w-[340px] xl:w-[375px] shrink-0 bg-[#1e1d1a] border-l border-white/[0.07] flex flex-col">
-        {/* Escalating Pressure Ladder Selector */}
-        <div className="p-3.5 border-b border-white/[0.07]">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-400 flex items-center gap-1.5">
-              <Trophy className="w-3.5 h-3.5 text-[#81b64c]" /> Escalating Pressure Ladder
-            </span>
-          </div>
-          <div className="grid grid-cols-4 gap-1.5">
-            {MASTERY_TIERS.map((t) => {
-              const done = (progressMap[drill.id] ?? []).includes(t.tier);
-              const active = tier === t.tier;
-              return (
-                <button
-                  key={t.tier}
-                  onClick={() => setTier(t.tier)}
-                  className={`py-1.5 px-1 rounded-lg border text-center transition cursor-pointer ${
-                    active
-                      ? 'bg-[#81b64c]/20 border-[#81b64c] text-white'
-                      : 'bg-[#252420] border-white/[0.06] text-zinc-400 hover:text-zinc-200'
-                  }`}
-                >
-                  <div className="text-[10px] font-bold flex items-center justify-center gap-1">
-                    <span>T{t.tier}</span>
-                    {done && <CheckCircle2 className="w-3 h-3 text-[#81b64c]" />}
-                  </div>
-                  <div className="text-[10px] opacity-80 truncate">{t.name}</div>
-                </button>
-              );
-            })}
-          </div>
-          <p className="mt-2 text-[11px] text-zinc-400">{tierConfig.description}</p>
-        </div>
-
-        {/* Drill Briefing & Strategic Plan */}
-        <div className="p-3.5 border-b border-white/[0.07] bg-[#22211d]">
-          <div className="text-xs font-bold text-white mb-1">{drill.title}</div>
-          <p className="text-[11px] text-zinc-300 leading-relaxed">{drill.description}</p>
-          <ul className="mt-2 space-y-1">
-            {drill.planPoints.map((pt, i) => (
-              <li key={i} className="text-[11px] text-zinc-400 flex gap-1.5">
-                <span className="text-[#81b64c] font-bold">•</span>
-                <span>{pt}</span>
-              </li>
-            ))}
-          </ul>
-          {visionSummary && (
-            <div className="mt-2.5 p-2 rounded-lg bg-rose-500/10 border border-rose-500/25 text-[11px] text-rose-200">
-              <div className="font-bold flex items-center gap-1 mb-0.5">
-                <Shield className="w-3 h-3" /> X-Ray Diagnostics
-              </div>
-              <div>
-                Loose pieces:{' '}
-                {visionSummary.loosePieces.length > 0
-                  ? visionSummary.loosePieces.map((l) => l.square).join(', ')
-                  : 'None'}
-                {' • '}Pawn Islands: W {visionSummary.whitePawnIslands} / B{' '}
-                {visionSummary.blackPawnIslands}
-              </div>
-            </div>
-          )}
-        </div>
-
+      <div className="w-full lg:w-[340px] xl:w-[375px] shrink-0 bg-[#1e1d1a] border-t lg:border-t-0 lg:border-l border-white/[0.07] flex flex-col lg:min-h-0">
         {/* Status Feedback Banner */}
         {pendingBlunder && (
           <div className="px-3.5 py-2.5 bg-amber-500/15 border-b border-amber-500/35 space-y-2">
             <div className="text-xs font-bold text-amber-200 flex items-center gap-1.5">
               <Shield className="w-4 h-4 shrink-0" />
-              Coach Shield: {pendingBlunder.san} drops {pendingBlunder.drop}%!
+              {pendingBlunder.san} loses {pendingBlunder.drop}% of your winning chances
             </div>
-            <p className="text-[11px] text-amber-100/90">{pendingBlunder.threatHint}.</p>
+            <p className="text-xs text-amber-100/90">{pendingBlunder.threatHint}.</p>
             <div className="grid grid-cols-2 gap-1.5">
               <button
                 onClick={() => {
@@ -1022,30 +1054,42 @@ export const SituationsView: React.FC<SituationsViewProps> = ({
                   setFen(prevFen);
                   setMoves((prev) => prev.slice(0, -1));
                   setViewPly((p) => Math.max(0, p - 1));
-                  setStatusBanner({ type: 'info', text: 'Move taken back — find a safer move!' });
+                  setStatusBanner({ type: 'info', text: 'Move taken back. Look for a safer one.' });
                 }}
-                className="py-1.5 rounded-lg bg-[#81b64c] hover:bg-[#95c961] text-[#161512] text-[11px] font-extrabold cursor-pointer"
+                className="py-1.5 rounded-lg bg-[#81b64c] hover:bg-[#95c961] text-[#161512] text-xs font-extrabold cursor-pointer"
               >
-                Take Back & Rethink
+                Take it back
               </button>
               <button
                 onClick={pendingBlunder.proceed}
-                className="py-1.5 rounded-lg bg-[#2c2a26] hover:bg-[#383631] text-zinc-200 text-[11px] font-bold cursor-pointer"
+                className="py-1.5 rounded-lg bg-[#2c2a26] hover:bg-[#383631] text-zinc-200 text-xs font-bold cursor-pointer"
               >
-                Play Anyway
+                Play it anyway
               </button>
             </div>
           </div>
         )}
         {liveThreats.length > 0 && !pendingBlunder && (
-          <div className="px-3.5 py-2 bg-rose-500/10 border-b border-rose-500/25 text-[11px] text-rose-200 flex items-center gap-2">
+          <div className="px-3.5 py-2 bg-rose-500/10 border-b border-rose-500/25 text-xs text-rose-200 flex items-center gap-2">
             <Shield className="w-3.5 h-3.5 shrink-0 text-rose-400" />
             <span>Coach: {liveThreats[0].text}!</span>
           </div>
         )}
+        {mistake && !pendingBlunder && (
+          <div className="p-3.5 border-b border-white/[0.07]">
+            <MistakeNote
+              played={mistake.played}
+              best={mistake.best}
+              why={mistake.coaching?.why}
+              nextTime={mistake.coaching?.nextTime}
+              saved
+            />
+          </div>
+        )}
         {statusBanner && (
           <div
-            className={`px-3.5 py-2.5 text-xs font-medium border-b border-white/[0.06] flex items-start gap-2 ${
+            role="status"
+            className={`px-3.5 py-2.5 text-[13px] font-medium border-b border-white/[0.06] flex items-start gap-2 ${
               statusBanner.type === 'success'
                 ? 'bg-emerald-500/15 text-emerald-300'
                 : statusBanner.type === 'error'
@@ -1064,17 +1108,101 @@ export const SituationsView: React.FC<SituationsViewProps> = ({
           </div>
         )}
 
+        {/* Escalating Pressure Ladder Selector */}
+        <div className="p-3.5 border-b border-white/[0.07]">
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-xs font-bold uppercase tracking-wider text-zinc-400 flex items-center gap-1.5">
+              <Trophy className="w-3.5 h-3.5 text-[#81b64c]" /> Level
+            </span>
+          </div>
+          <div className="grid grid-cols-4 gap-1.5">
+            {MASTERY_TIERS.map((t) => {
+              const done = (progressMap[drill.id] ?? []).includes(t.tier);
+              const active = tier === t.tier;
+              return (
+                <button
+                  key={t.tier}
+                  onClick={() => setTier(t.tier)}
+                  className={`py-1.5 px-1 rounded-lg border text-center transition cursor-pointer ${
+                    active
+                      ? 'bg-[#81b64c]/20 border-[#81b64c] text-white'
+                      : 'bg-[#252420] border-white/[0.06] text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  <div className="text-[11px] font-bold flex items-center justify-center gap-1">
+                    <span>{t.tier}</span>
+                    {done && <CheckCircle2 className="w-3 h-3 text-[#81b64c]" />}
+                  </div>
+                  <div className="text-[11px] opacity-80 truncate">{t.name}</div>
+                </button>
+              );
+            })}
+          </div>
+          <p className="mt-2 text-xs text-zinc-400">{tierConfig.description}</p>
+        </div>
+
+        {/* Drill Briefing & Strategic Plan */}
+        <div className="p-3.5 border-b border-white/[0.07] bg-[#22211d]">
+          <div className="text-xs font-bold text-white mb-1">{drill.title}</div>
+          <p className="text-xs text-zinc-300 leading-relaxed">{drill.description}</p>
+          <ul className="mt-2 space-y-1">
+            {drill.planPoints.map((pt, i) => (
+              <li key={i} className="text-xs text-zinc-400 flex gap-1.5">
+                <span className="text-[#81b64c] font-bold">•</span>
+                <span>{pt}</span>
+              </li>
+            ))}
+          </ul>
+          {visionSummary && (
+            <div className="mt-2.5 p-2 rounded-lg bg-rose-500/10 border border-rose-500/25 text-xs text-rose-200">
+              <div className="font-bold flex items-center gap-1 mb-0.5">
+                <Shield className="w-3 h-3" /> X-Ray
+              </div>
+              <div>
+                Loose pieces:{' '}
+                {visionSummary.loosePieces.length > 0
+                  ? visionSummary.loosePieces.map((l) => l.square).join(', ')
+                  : 'None'}
+                {' • '}Pawn Islands: W {visionSummary.whitePawnIslands} / B{' '}
+                {visionSummary.blackPawnIslands}
+              </div>
+            </div>
+          )}
+        </div>
+
         {/* Interactive Move List */}
-        <MoveListPanel moves={moves} activePly={viewPly} onSelectPly={setViewPly} />
+        <MoveListPanel moves={moves} activePly={viewPly} onSelectPly={setViewPly} className="max-h-52 lg:max-h-none" />
 
         {/* Action Controls Footer */}
         <div className="p-3 border-t border-white/[0.07] bg-[#22211d] space-y-2">
+          {gameOver && (
+            <div className="grid grid-cols-2 gap-2">
+              {tier < 4 && (
+                <button
+                  onClick={() => setTier((t) => Math.min(4, t + 1) as MasteryTier)}
+                  className="py-2 rounded-lg bg-[#81b64c] hover:bg-[#95c961] text-[#161512] text-xs font-extrabold cursor-pointer"
+                >
+                  Try level {tier + 1}
+                </button>
+              )}
+              <button
+                onClick={() => {
+                  const idx = filteredDrills.findIndex((d) => d.id === drill.id);
+                  const next = filteredDrills[(idx + 1) % Math.max(1, filteredDrills.length)];
+                  if (next) setSelectedId(next.id);
+                }}
+                className={`${tier < 4 ? '' : 'col-span-2 '}py-2 rounded-lg bg-[#2c2a26] hover:bg-[#383631] text-zinc-100 text-xs font-bold cursor-pointer`}
+              >
+                Next situation
+              </button>
+            </div>
+          )}
           {viewPly < moves.length && (
             <button
               onClick={handleRewindToHere}
               className="w-full py-2 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-200 text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer"
             >
-              <Undo2 className="w-3.5 h-3.5" /> Rewind & Branch From Move {Math.ceil(viewPly / 2) || 1}
+              <Undo2 className="w-3.5 h-3.5" /> Play on from move {Math.ceil(viewPly / 2) || 1}
             </button>
           )}
           <div className="grid grid-cols-3 gap-2">
@@ -1094,7 +1222,7 @@ export const SituationsView: React.FC<SituationsViewProps> = ({
               onClick={() => startDrill(drill, tier)}
               className="py-2 rounded-lg bg-[#81b64c] hover:bg-[#95c961] text-[#161512] text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer"
             >
-              <RotateCcw className="w-3.5 h-3.5" /> Retry
+              <RotateCcw className="w-3.5 h-3.5" /> Start again
             </button>
           </div>
         </div>
@@ -1102,12 +1230,25 @@ export const SituationsView: React.FC<SituationsViewProps> = ({
 
       {/* Custom FEN Modal */}
       {showCustomModal && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="w-full max-w-md rounded-2xl bg-[#22211d] border border-white/15 p-5 shadow-2xl">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="custom-situation-title"
+          onClick={() => setShowCustomModal(false)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') setShowCustomModal(false);
+          }}
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl bg-[#22211d] border border-white/15 p-5 shadow-2xl"
+          >
             <div className="flex items-center justify-between mb-4">
-              <h3 className="text-base font-bold text-white">Create Custom Situation</h3>
+              <h3 id="custom-situation-title" className="text-base font-bold text-white">Create Custom Situation</h3>
               <button
                 onClick={() => setShowCustomModal(false)}
+                aria-label="Close modal"
                 className="text-zinc-400 hover:text-white cursor-pointer"
               >
                 <X className="w-5 h-5" />
@@ -1115,10 +1256,12 @@ export const SituationsView: React.FC<SituationsViewProps> = ({
             </div>
             <div className="space-y-3">
               <div>
-                <label className="block text-xs font-semibold text-zinc-300 mb-1">
+                <label htmlFor="custom-sit-title" className="block text-xs font-semibold text-zinc-300 mb-1">
                   Scenario Title
                 </label>
                 <input
+                  id="custom-sit-title"
+                  autoFocus
                   value={customTitle}
                   onChange={(e) => setCustomTitle(e.target.value)}
                   placeholder="e.g. Convert my Queen Endgame from today"
@@ -1126,10 +1269,11 @@ export const SituationsView: React.FC<SituationsViewProps> = ({
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-zinc-300 mb-1">
+                <label htmlFor="custom-sit-fen" className="block text-xs font-semibold text-zinc-300 mb-1">
                   FEN String (side to move becomes your color)
                 </label>
                 <textarea
+                  id="custom-sit-fen"
                   value={customFen}
                   onChange={(e) => setCustomFen(e.target.value)}
                   rows={2}

@@ -17,7 +17,8 @@ export interface OpeningInfo {
   style: OpeningStyle;
   difficulty: 'Beginner' | 'Intermediate' | 'Advanced';
   /** Representative master/club database win-draw-loss % (White / Draw / Black), sums to 100. */
-  wdl: [number, number, number];
+  /** Rough figures with no recorded source: not shown anywhere. */
+  wdl?: [number, number, number];
   /** Famous GMs / World Champions known for championing this opening. */
   famousPlayers: string[];
   tagline: string;
@@ -749,7 +750,7 @@ function deriveFallbackWhy(family: string, pgn: string, isBlack: boolean, isGamb
     return {
       whyPlay: `Aim a fianchettoed bishop across the long diagonal in ${family}, controlling the center from afar while keeping your king super safe.`,
       keyGoals: [
-        { label: 'Long-diagonal sniper bishop', detail: 'Your fianchettoed bishop exerts pressure across the entire board from move 3 onward.' },
+        { label: 'Long-diagonal sniper bishop', detail: 'Your fianchettoed bishop controls a long diagonal through the center.' },
         { label: 'Safe, castled king shelter', detail: 'The fianchetto pawns build a sturdy fortress around your castled king.' },
         { label: 'Counterstrike the center', detail: 'Wait for your opponent to overcommit, then strike with a timely central pawn break.' },
       ],
@@ -767,7 +768,7 @@ function deriveFallbackWhy(family: string, pgn: string, isBlack: boolean, isGamb
           : 'Put immediate pressure on central squares while steering away from opponents’ prep.',
       },
       { label: 'Fast development & king safety', detail: 'Bring knights and bishops out toward active squares and castle early.' },
-      { label: 'Surprise factor', detail: 'Opponents unfamiliar with this setup often misplace pieces in the first 6 moves.' },
+      { label: 'Surprise factor', detail: 'It is played less often, so your opponent may have to think for themselves early.' },
     ],
   };
 }
@@ -785,7 +786,7 @@ const BY_NAME = new Map<string, RawOpeningInfo>(DATA.map((d) => [d.name.toLowerC
 
 /**
  * Returns rich encyclopedia metadata for any opening name (exact lookup + clean deterministic fallback
- * derived from engine eval & move patterns so all courses show why to play them, key goals, and stats).
+ * derived from move patterns so all courses show why to play them and their key goals).
  */
 export function getOpeningInfo(
   name: string,
@@ -825,13 +826,6 @@ export function getOpeningInfo(
     ? 'White 1.d4'
     : 'White Flank';
 
-  // Estimate realistic W/D/L split from engine centipawns
-  const cp = Math.max(-150, Math.min(150, fallback?.evalCp ?? 25));
-  const drawPct = isGambit ? 20 : 28;
-  const whiteShare = Math.round(((100 - drawPct) * (50 + cp * 0.12)) / 100);
-  const wPct = Math.max(20, Math.min(60, whiteShare));
-  const bPct = 100 - drawPct - wPct;
-
   const custom = WHY_MAP[family.toLowerCase()];
   const whyBlock = custom ?? deriveFallbackWhy(family, pgn, isBlack, isGambit);
 
@@ -840,12 +834,7 @@ export function getOpeningInfo(
     role,
     style: isGambit ? 'Gambit' : isDefense ? 'Tactical' : 'Positional',
     difficulty: isGambit ? 'Intermediate' : 'Intermediate',
-    wdl: [wPct, drawPct, bPct],
-    famousPlayers: isGambit
-      ? ['Mikhail Tal', 'Hikaru Nakamura']
-      : startsE4
-      ? ['Magnus Carlsen', 'Fabiano Caruana']
-      : ['Vladimir Kramnik', 'Ding Liren'],
+    famousPlayers: [],
     tagline: whyBlock.whyPlay,
     whyPlay: whyBlock.whyPlay,
     keyGoals: whyBlock.keyGoals,

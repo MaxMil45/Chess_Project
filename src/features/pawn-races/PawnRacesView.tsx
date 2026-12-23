@@ -2,8 +2,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Chess } from 'chess.js';
 import {
   Compass,
-  Lock,
-  Unlock,
   RotateCcw,
   Lightbulb,
   CheckCircle2,
@@ -33,9 +31,17 @@ import {
 import { ChessBoardStage, type BoardArrow } from '../../components/board/ChessBoardStage';
 import { EvalBar } from '../../components/board/EvalBar';
 import { MoveListPanel } from '../../components/board/MoveListPanel';
+import { MobileTopBar, ResponsiveSidebar } from '../../components/layout/MobileDrawer';
 import { playMoveSound, uciToSan, tryMove } from '../../utils/chessHelpers';
 import { soundFX } from '../../utils/sound';
+import { MistakeNote } from '../../components/training/MistakeNote';
 import { addNemesisMistake, db, recordDrillAttempt } from '../../db/database';
+
+const OUTCOME_TEXT: Record<PawnRaceOutcome, string> = {
+  'white-wins': 'White wins',
+  draw: 'it is a draw',
+  'black-wins': 'Black wins',
+};
 
 interface PawnRacesViewProps {
   initialPuzzleId?: string | null;
@@ -69,7 +75,9 @@ export const PawnRacesView: React.FC<PawnRacesViewProps> = ({
   const [moves, setMoves] = useState<AnalyzedMove[]>([]);
   const [viewPly, setViewPly] = useState(0);
   const [evalScore, setEvalScore] = useState<EvalScore | null>(null);
-  const [showGeometry, setShowGeometry] = useState(true);
+  const [showGeometry, setShowGeometry] = useState(false);
+  const [mistake, setMistake] = useState<{ played: string; best: string; why: string } | null>(null);
+  const [predictions, setPredictions] = useState({ right: 0, total: 0 });
   const [botThinking, setBotThinking] = useState(false);
   const [solved, setSolved] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -79,14 +87,24 @@ export const PawnRacesView: React.FC<PawnRacesViewProps> = ({
     text: string;
   } | null>(null);
 
-  // Novel Feature: Calculation Lock-In Mode!
+  // Predict the result before the board unlocks.
   const [calcLockEnabled, setCalcLockEnabled] = useState(true);
   const [calcUnlocked, setCalcUnlocked] = useState(false);
   const [predictedOutcome, setPredictedOutcome] = useState<PawnRaceOutcome | null>(null);
   const [ghostStartSquare, setGhostStartSquare] = useState<string | null>(null);
   const [ghostMoves, setGhostMoves] = useState<{ from: string; to: string }[]>([]);
+  const [drawerOpen, setDrawerOpen] = useState(false);
 
   const sessionTokenRef = useRef(0);
+  const activeCalcLock = calcLockEnabled && !calcUnlocked;
+
+  useEffect(
+    () => () => {
+      sessionTokenRef.current += 1;
+      stockfishEngine.stop();
+    },
+    []
+  );
 
   const loadSolved = useCallback(async () => {
     const rows = await db.drillProgress.where('module').equals('pawn-races').toArray();
@@ -107,17 +125,13 @@ export const PawnRacesView: React.FC<PawnRacesViewProps> = ({
     setBotThinking(false);
     setSolved(false);
     setFailed(false);
+    setMistake(null);
     setHintArrow(null);
     setCalcUnlocked(false);
     setPredictedOutcome(null);
     setGhostStartSquare(null);
     setGhostMoves([]);
-    setFeedback({
-      type: 'info',
-      text: `Objective: ${target.goal === 'win' ? 'Win the pawn race' : 'Hold the draw'} as ${
-        target.playerColor === 'w' ? 'White' : 'Black'
-      }.`,
-    });
+    setFeedback(null);
   }, []);
 
   useEffect(() => {
@@ -144,28 +158,27 @@ export const PawnRacesView: React.FC<PawnRacesViewProps> = ({
     if (!predictedOutcome) {
       setFeedback({
         type: 'warning',
-        text: 'Select who wins (or Draw) first before unlocking the board!',
+        text: 'Choose a result first.',
       });
       return;
     }
     const rightPrediction = predictedOutcome === puzzle.expectedOutcome;
     setCalcUnlocked(true);
     setGhostStartSquare(null);
+    setPredictions((n) => ({ right: n.right + (rightPrediction ? 1 : 0), total: n.total + 1 }));
+    const task = `${puzzle.goal === 'win' ? 'Win' : 'Hold the draw'} as ${puzzle.playerColor === 'w' ? 'White' : 'Black'}.`;
 
     if (rightPrediction) {
       soundFX.playSuccess();
       setFeedback({
         type: 'success',
-        text: `Spot-on evaluation! Now execute your calculated line on the board.`,
+        text: `Right: ${OUTCOME_TEXT[puzzle.expectedOutcome]}. Now prove it on the board. ${task}`,
       });
     } else {
       soundFX.playError();
       setFeedback({
         type: 'warning',
-        text: `Recheck the tempos! True evaluation is "${puzzle.expectedOutcome.replace(
-          '-',
-          ' '
-        )}". Board unlocked — play it out to see why!`,
+        text: `Not quite: with best play ${OUTCOME_TEXT[puzzle.expectedOutcome]}. Play it out to see why. ${task}`,
       });
     }
   };
@@ -195,12 +208,13 @@ export const PawnRacesView: React.FC<PawnRacesViewProps> = ({
     const token = sessionTokenRef.current;
     setBotThinking(true);
 
-    // Evaluate with Stockfish 19 depth 14 for pure K+P accuracy
-    const preEval = await stockfishEngine.analyze({ fen: fenBefore, depth: 14, multipv: 2 });
-    if (token !== sessionTokenRef.current) return;
+    try {
+      // Evaluate with Stockfish 19 depth 14 for pure K+P accuracy
+      const preEval = await stockfishEngine.analyze({ fen: fenBefore, depth: 14, multipv: 2 });
+      if (token !== sessionTokenRef.current) return;
 
-    const postEval = await stockfishEngine.analyze({ fen: fenAfter, depth: 14, multipv: 1 });
-    if (token !== sessionTokenRef.current) return;
+      const postEval = await stockfishEngine.analyze({ fen: fenAfter, depth: 14, multipv: 1 });
+      if (token !== sessionTokenRef.current) return;
 
     const scoreAfter = postEval.lines[0]?.score ?? null;
     if (scoreAfter) setEvalScore(scoreAfter);
@@ -241,22 +255,26 @@ export const PawnRacesView: React.FC<PawnRacesViewProps> = ({
       if (blewWin || blewDraw) {
         soundFX.playError();
         setFailed(true);
-        setHintArrow({
-          from: bestUci.slice(0, 2),
-          to: bestUci.slice(2, 4),
-          color: '#81b64c',
-          label: '★',
-        });
         setFeedback({
           type: 'error',
-          text: `Tempo lost! ${mv.san} threw away the ${puzzle.goal} (Best was ${bestSan}). Saved to Nemesis Deck!`,
+          text: `${mv.san} threw away the ${puzzle.goal}.`,
         });
+        const bestPv = preEval.lines[0].pv.slice(0, 6);
+        const replyPv = postEval.lines[0].pv.slice(0, 6);
+        const outcome = winAfter < 25 ? 'a loss' : 'a draw';
+        const reply = replyPv[0] ? ` Your opponent answers ${uciToSan(fenAfter, replyPv[0])}.` : '';
+        const why = `${mv.san} turns a ${puzzle.goal} into ${outcome}.${reply}`;
+        setMistake({ played: mv.san, best: bestSan, why });
         await addNemesisMistake({
           fen: fenBefore,
           playerColor: puzzle.playerColor,
           bestMoveUci: bestUci,
           bestMoveSan: bestSan,
           yourBadMoveSan: mv.san,
+          yourBadMoveUci: uci,
+          bestPv,
+          replyPv,
+          why: `${why} ${puzzle.tempoLesson}`,
           winProbDrop: drop,
           sourceModule: 'pawn-races',
           sourceTitle: puzzle.title,
@@ -281,7 +299,7 @@ export const PawnRacesView: React.FC<PawnRacesViewProps> = ({
         setSolved(true);
         setFeedback({
           type: 'success',
-          text: `Puzzle Solved! ${puzzle.explanation}`,
+          text: `Solved. ${puzzle.explanation}`,
         });
         await recordDrillAttempt({
           drillId: puzzle.id,
@@ -294,78 +312,106 @@ export const PawnRacesView: React.FC<PawnRacesViewProps> = ({
       }
     }
 
-    // Stockfish plays optimal defensive reply!
-    const reply = await stockfishEngine.analyze({ fen: fenAfter, depth: 14, multipv: 1 });
-    if (token !== sessionTokenRef.current) return;
+      // Reuse depth-14 postEval.bestMove instead of running a duplicate depth-14 search!
+      const replyBestMove = postEval.bestMove ?? postEval.lines[0]?.uciMove ?? null;
+      if (replyBestMove) {
+        const botChess = new Chess(fenAfter);
+        const bFrom = replyBestMove.slice(0, 2);
+        const bTo = replyBestMove.slice(2, 4);
+        const bPromo = replyBestMove.length === 5 ? (replyBestMove[4] as any) : undefined;
+        const bMove = tryMove(botChess, bFrom, bTo, bPromo);
+        if (bMove) {
+          playMoveSound(bMove, botChess.inCheck());
+          const bFen = botChess.fen();
+          const bPly = newPly + 1;
+          setFen(bFen);
+          setMoves((prev) => [
+            ...prev,
+            {
+              ply: bPly,
+              san: bMove.san,
+              uci: replyBestMove,
+              fenBefore: fenAfter,
+              fenAfter: bFen,
+              color: bMove.color,
+            },
+          ]);
+          setViewPly(bPly);
 
-    if (reply.bestMove) {
-      const botChess = new Chess(fenAfter);
-      const bFrom = reply.bestMove.slice(0, 2);
-      const bTo = reply.bestMove.slice(2, 4);
-      const bPromo = reply.bestMove.length === 5 ? (reply.bestMove[4] as any) : undefined;
-      const bMove = tryMove(botChess, bFrom, bTo, bPromo);
-      if (bMove) {
-        playMoveSound(bMove, botChess.inCheck());
-        const bFen = botChess.fen();
-        const bPly = newPly + 1;
-        setFen(bFen);
-        setMoves((prev) => [
-          ...prev,
-          {
-            ply: bPly,
-            san: bMove.san,
-            uci: reply.bestMove!,
-            fenBefore: fenAfter,
-            fenAfter: bFen,
-            color: bMove.color,
-          },
-        ]);
-        setViewPly(bPly);
-
-        if (botChess.isDraw() && puzzle.goal === 'draw') {
-          soundFX.playSuccess();
-          setSolved(true);
-          setFeedback({ type: 'success', text: `Draw secured! ${puzzle.explanation}` });
-          await recordDrillAttempt({ drillId: puzzle.id, module: 'pawn-races', solved: true });
-          loadSolved();
+          if (botChess.isDraw() && puzzle.goal === 'draw') {
+            soundFX.playSuccess();
+            setSolved(true);
+            setFeedback({ type: 'success', text: `Draw held. ${puzzle.explanation}` });
+            await recordDrillAttempt({ drillId: puzzle.id, module: 'pawn-races', solved: true });
+            loadSolved();
+          }
         }
       }
+    } catch {
+      if (token === sessionTokenRef.current) {
+        setFeedback({ type: 'error', text: 'Stockfish could not evaluate this move right now. Choose Start again.' });
+      }
+    } finally {
+      if (token === sessionTokenRef.current) setBotThinking(false);
     }
-
-    setBotThinking(false);
   };
 
   const handleHint = async () => {
-    const res = await stockfishEngine.analyze({ fen: displayedFen, depth: 15, multipv: 1 });
-    if (res.bestMove) {
-      const san = uciToSan(displayedFen, res.bestMove);
-      setHintArrow({
-        from: res.bestMove.slice(0, 2),
-        to: res.bestMove.slice(2, 4),
-        color: '#81b64c',
-        label: '★',
-      });
-      setFeedback({
-        type: 'info',
-        text: `Hint: ${puzzle.hintText} (Engine best: ${san})`,
-      });
+    if (botThinking || generating || activeCalcLock) return;
+    const token = sessionTokenRef.current;
+    try {
+      const res = await stockfishEngine.analyze({ fen: displayedFen, depth: 15, multipv: 1 });
+      if (token !== sessionTokenRef.current) return;
+      if (res.bestMove) {
+        const san = uciToSan(displayedFen, res.bestMove);
+        setHintArrow({
+          from: res.bestMove.slice(0, 2),
+          to: res.bestMove.slice(2, 4),
+          color: '#81b64c',
+          label: '★',
+        });
+        setFeedback({
+          type: 'info',
+          text: `${puzzle.hintText} Try ${san}.`,
+        });
+      }
+    } catch {
+      if (token === sessionTokenRef.current) {
+        setFeedback({ type: 'error', text: 'Could not compute a hint right now.' });
+      }
     }
   };
 
   const handleGenerateFresh = async () => {
     if (generating) return;
+    const token = ++sessionTokenRef.current;
     setGenerating(true);
     setFeedback({
       type: 'info',
-      text: 'Generating & verifying a fresh sharp pawn race with Stockfish 19...',
+      text: 'Making a new pawn race and checking it with Stockfish…',
     });
     try {
-      const fresh = await generateVerifiedPawnRace();
+      const fresh = await generateVerifiedPawnRace(() => token !== sessionTokenRef.current);
+      if (token !== sessionTokenRef.current) return;
+      if (!fresh) {
+        setFeedback({ type: 'warning', text: 'No good position turned up this time. Try again.' });
+        return;
+      }
       setGeneratedPuzzles((prev) => [fresh, ...prev.slice(0, 9)]);
       setSelectedId(fresh.id);
+    } catch {
+      if (token === sessionTokenRef.current) {
+        setFeedback({ type: 'error', text: 'Stockfish is not available, so a new race could not be checked. Try again.' });
+      }
     } finally {
-      setGenerating(false);
+      if (token === sessionTokenRef.current) setGenerating(false);
     }
+  };
+
+  /** Back to the start. The result is known by now, so there is nothing left to predict. */
+  const restart = () => {
+    resetPuzzle(puzzle);
+    if (calcUnlocked) setCalcUnlocked(true);
   };
 
   const handleNextPuzzle = () => {
@@ -374,7 +420,6 @@ export const PawnRacesView: React.FC<PawnRacesViewProps> = ({
     setSelectedId(next.id);
   };
 
-  const activeCalcLock = calcLockEnabled && !calcUnlocked;
   const inspectedMove = viewPly > 0 ? moves[viewPly - 1] : null;
   const tempoDiffArrows: BoardArrow[] = useMemo(() => {
     if (
@@ -418,23 +463,47 @@ export const PawnRacesView: React.FC<PawnRacesViewProps> = ({
       : null;
 
   return (
-    <div className="h-full flex overflow-hidden">
+    <div className="h-full flex flex-col lg:flex-row overflow-y-auto lg:overflow-hidden relative">
+      <MobileTopBar
+        buttonLabel="Studies"
+        title={puzzle.title}
+        subtitle={`${puzzle.category} · ${solvedIds.size}/${PAWN_RACE_PUZZLES.length} solved`}
+        onOpen={() => setDrawerOpen(true)}
+        rightSlot={
+          <button
+            onClick={handleGenerateFresh}
+            disabled={generating}
+            className="px-2 py-1 rounded-lg bg-[#81b64c] disabled:opacity-60 text-[#161512] font-extrabold text-xs flex items-center gap-1 cursor-pointer"
+          >
+            <Shuffle className={`w-3 h-3 ${generating ? 'animate-spin' : ''}`} /> Fresh
+          </button>
+        }
+      />
+
       {/* Left Puzzle Pack Drawer */}
-      <div className="w-[270px] xl:w-[295px] shrink-0 bg-[#1d1c19] border-r border-white/[0.07] flex flex-col">
+      <ResponsiveSidebar
+        open={drawerOpen}
+        onClose={() => setDrawerOpen(false)}
+        title="Pawn Races"
+        desktopWidthClass="lg:w-[270px] xl:w-[295px]"
+      >
         <div className="p-3.5 border-b border-white/[0.07] space-y-2.5">
           <div>
-            <h2 className="text-sm font-bold text-white tracking-tight">Pawn Race Lab</h2>
-            <p className="text-[11px] text-zinc-400">
-              {solvedIds.size} / {PAWN_RACE_PUZZLES.length} curated + infinite generator
+            <h2 className="hidden lg:block text-sm font-bold text-white tracking-tight">Pawn Races</h2>
+            <p className="text-xs text-zinc-400">
+              {solvedIds.size} / {PAWN_RACE_PUZZLES.length} studies solved
             </p>
           </div>
           <button
-            onClick={handleGenerateFresh}
+            onClick={() => {
+              setDrawerOpen(false);
+              void handleGenerateFresh();
+            }}
             disabled={generating}
             className="w-full py-2 px-3 rounded-xl bg-[#81b64c] hover:bg-[#95c961] disabled:opacity-60 text-[#161512] font-extrabold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer"
           >
             <Shuffle className={`w-3.5 h-3.5 ${generating ? 'animate-spin' : ''}`} />
-            {generating ? 'Verifying w/ Stockfish 19...' : 'Generate Fresh Pawn Race'}
+            {generating ? 'Checking with Stockfish…' : 'New random race'}
           </button>
         </div>
 
@@ -445,7 +514,10 @@ export const PawnRacesView: React.FC<PawnRacesViewProps> = ({
             return (
               <button
                 key={p.id}
-                onClick={() => setSelectedId(p.id)}
+                onClick={() => {
+                  setSelectedId(p.id);
+                  setDrawerOpen(false);
+                }}
                 className={`w-full text-left p-2.5 rounded-xl border transition cursor-pointer ${
                   active
                     ? 'bg-[#2a2925] border-[#81b64c]/60'
@@ -459,55 +531,49 @@ export const PawnRacesView: React.FC<PawnRacesViewProps> = ({
                   {isSolved ? (
                     <CheckCircle2 className="w-4 h-4 text-[#81b64c] shrink-0" />
                   ) : (
-                    <span className="text-[10px] font-mono text-zinc-500">
+                    <span className="text-[11px] font-mono text-zinc-500">
                       {'★'.repeat(p.difficulty)}
                     </span>
                   )}
                 </div>
-                <div className="mt-1 flex items-center justify-between text-[10px] text-zinc-400">
+                <div className="mt-1 flex items-center justify-between text-[11px] text-zinc-400">
                   <span>{p.category}</span>
-                  <span className="uppercase font-bold text-zinc-500">{p.goal}</span>
+                  <span className="uppercase font-bold text-zinc-500">{isSolved ? p.goal : ''}</span>
                 </div>
               </button>
             );
           })}
         </div>
-      </div>
+      </ResponsiveSidebar>
 
       {/* Center Stage */}
-      <div className="flex-1 flex flex-col items-center justify-center p-4 min-w-0 bg-[#161512]">
-        <div className="w-full max-w-[min(74vh,640px)] flex flex-col gap-2.5">
-          {/* Live Pawn Geometry & Race Tempo HUD */}
-          <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#21201d] border border-white/[0.07]">
-            <div className="flex items-center gap-3 text-xs">
-              <span className="font-bold text-white flex items-center gap-1.5">
-                <Compass className="w-4 h-4 text-emerald-400" />
-                Race HUD
-              </span>
-              <span className="text-zinc-300 font-mono text-[11px]">
-                W: {geo.fastestWhiteTempo !== null ? `${geo.fastestWhiteTempo}t` : '—'} | B:{' '}
-                {geo.fastestBlackTempo !== null ? `${geo.fastestBlackTempo}t` : '—'}
-              </span>
-              {geo.opposition && geo.opposition.type !== 'none' && (
-                <span className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[10px] font-bold">
-                  {geo.opposition.type} opp ({geo.opposition.holder === 'w' ? 'White' : 'Black'})
-                </span>
-              )}
-            </div>
-            <button
-              onClick={() => setShowGeometry((s) => !s)}
-              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
-                showGeometry
-                  ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40'
-                  : 'bg-[#2a2925] text-zinc-400'
-              }`}
-            >
-              {showGeometry ? 'Rule of Square: ON' : 'Rule of Square: OFF'}
-            </button>
+      <div className="shrink-0 lg:flex-1 flex flex-col items-center lg:justify-center p-2.5 sm:p-4 min-w-0 bg-[#161512]">
+        <div className="w-full max-w-[min(62dvh,560px)] lg:max-w-[min(74vh,640px)] flex flex-col gap-2 sm:gap-2.5">
+          <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#21201d] border border-white/[0.07]" role="status">
+            <span className="text-[13px] font-bold text-white">
+              {activeCalcLock
+                ? `${puzzle.playerColor === 'w' ? 'White' : 'Black'} to move. Who wins?`
+                : botThinking
+                ? 'Stockfish is thinking…'
+                : solved
+                ? 'Solved'
+                : `${puzzle.goal === 'win' ? 'Win' : 'Hold the draw'} as ${puzzle.playerColor === 'w' ? 'White' : 'Black'}`}
+            </span>
+            {!activeCalcLock && (
+              <button
+                aria-pressed={showGeometry}
+                onClick={() => setShowGeometry((s) => !s)}
+                className={`px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer flex items-center gap-1.5 ${
+                  showGeometry ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40' : 'bg-[#2a2925] text-zinc-300'
+                }`}
+              >
+                <Compass className="w-3.5 h-3.5" /> Show the count
+              </button>
+            )}
           </div>
 
           {/* Eval + Board */}
-          <div className="flex gap-2.5 items-stretch">
+          <div className="flex gap-1.5 sm:gap-2.5 items-stretch">
             <div className="self-stretch flex">
               <EvalBar
                 score={evalScore}
@@ -515,7 +581,7 @@ export const PawnRacesView: React.FC<PawnRacesViewProps> = ({
                 hidden={!showEvalBar || activeCalcLock}
               />
             </div>
-            <div className="flex-1">
+            <div className="flex-1 min-w-0">
               <ChessBoardStage
                 fen={displayedFen}
                 orientation={puzzle.playerColor === 'w' ? 'white' : 'black'}
@@ -524,7 +590,7 @@ export const PawnRacesView: React.FC<PawnRacesViewProps> = ({
                 allowedColor={puzzle.playerColor}
                 lastMove={lastMovePair}
                 onMove={handlePlayerMove}
-                showPawnGeometry={showGeometry}
+                showPawnGeometry={showGeometry && !activeCalcLock}
                 customArrows={boardArrows}
                 highlightedSquares={
                   ghostStartSquare ? [{ square: ghostStartSquare, color: '#38bdf8' }] : []
@@ -535,99 +601,121 @@ export const PawnRacesView: React.FC<PawnRacesViewProps> = ({
             </div>
           </div>
 
-          <div className="text-[11px] text-zinc-400 px-1 flex items-center justify-between">
-            <span>{geo.raceSummary}</span>
-            <span className="font-mono text-zinc-500">
-              {evalScore && !activeCalcLock ? `SF19: ${formatEvalScore(evalScore)}` : ''}
-            </span>
-          </div>
+          {!activeCalcLock && (showGeometry || evalScore) && (
+            <div className="text-xs text-zinc-400 px-1 flex items-center justify-between gap-2">
+              <span>
+                {showGeometry &&
+                  `Moves to queen: White ${geo.fastestWhiteTempo ?? '–'}, Black ${geo.fastestBlackTempo ?? '–'}, if the kings stay out of it.`}
+              </span>
+              <span className="font-mono shrink-0">{evalScore ? formatEvalScore(evalScore) : ''}</span>
+            </div>
+          )}
         </div>
       </div>
 
       {/* Right Control Panel */}
-      <div className="w-[345px] xl:w-[380px] shrink-0 bg-[#1e1d1a] border-l border-white/[0.07] flex flex-col">
-        {/* Calculation Lock-In Card (Novel Feature!) */}
-        <div className="p-3.5 border-b border-white/[0.07] bg-[#23221e]">
-          <div className="flex items-center justify-between mb-2">
-            <div className="flex items-center gap-1.5 text-xs font-bold text-white">
-              {activeCalcLock ? (
-                <Lock className="w-3.5 h-3.5 text-sky-400" />
-              ) : (
-                <Unlock className="w-3.5 h-3.5 text-[#81b64c]" />
+      <div className="w-full lg:w-[345px] xl:w-[380px] shrink-0 bg-[#1e1d1a] border-t lg:border-t-0 lg:border-l border-white/[0.07] flex flex-col lg:min-h-0">
+        {activeCalcLock ? (
+          <div className="p-3.5 border-b border-white/[0.07] bg-[#23221e] space-y-3">
+            <div>
+              <h2 className="text-base font-extrabold text-white">Predict the result</h2>
+              <p className="text-[13px] text-zinc-300 leading-relaxed mt-1">
+                Count it out in your head before touching a pawn. To mark a planned move, tap the square it starts on,
+                then the square it goes to.
+              </p>
+            </div>
+            <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="Your prediction">
+              {(
+                [
+                  { id: 'white-wins', label: 'White wins' },
+                  { id: 'draw', label: 'Draw' },
+                  { id: 'black-wins', label: 'Black wins' },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  aria-pressed={predictedOutcome === opt.id}
+                  onClick={() => setPredictedOutcome(opt.id)}
+                  className={`py-2.5 rounded-lg text-[13px] font-bold border transition cursor-pointer ${
+                    predictedOutcome === opt.id
+                      ? 'bg-[#81b64c]/25 border-[#81b64c] text-white'
+                      : 'bg-[#181714] border-white/10 text-zinc-300 hover:text-white'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+            <div className="flex items-center gap-2">
+              {ghostMoves.length > 0 && (
+                <button
+                  onClick={() => setGhostMoves([])}
+                  className="px-3 py-2.5 rounded-xl bg-[#2c2a26] hover:bg-[#383631] text-zinc-200 text-[13px] flex items-center gap-1 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" /> Clear arrows
+                </button>
               )}
-              <span>Calculation Lock-In</span>
+              <button
+                onClick={handleCommitCalculation}
+                disabled={!predictedOutcome}
+                className="flex-1 py-2.5 rounded-xl bg-[#81b64c] hover:bg-[#95c961] disabled:opacity-40 text-[#161512] font-extrabold text-sm transition cursor-pointer"
+              >
+                Check my answer
+              </button>
             </div>
             <button
               onClick={() => {
-                setCalcLockEnabled((v) => !v);
-                setCalcUnlocked(false);
+                setCalcLockEnabled(false);
                 setGhostMoves([]);
               }}
-              className={`text-[10px] font-bold px-2 py-0.5 rounded-full cursor-pointer ${
-                calcLockEnabled
-                  ? 'bg-sky-500/20 text-sky-300'
-                  : 'bg-zinc-700 text-zinc-300'
-              }`}
+              className="text-xs text-zinc-400 hover:text-white underline underline-offset-2 cursor-pointer"
             >
-              {calcLockEnabled ? 'ACTIVE' : 'OFF'}
+              Skip predicting and just play
             </button>
           </div>
-
-          {activeCalcLock ? (
-            <div className="space-y-2.5">
-              <p className="text-[11px] text-zinc-300 leading-relaxed">
-                Calculate <strong>before</strong> moving! Click two squares on the board to draw numbered ghost arrows for your planned line, predict the outcome, then commit.
-              </p>
-              <div className="grid grid-cols-3 gap-1.5">
-                {(
-                  [
-                    { id: 'white-wins', label: 'White Wins' },
-                    { id: 'draw', label: 'Draw' },
-                    { id: 'black-wins', label: 'Black Wins' },
-                  ] as const
-                ).map((opt) => (
-                  <button
-                    key={opt.id}
-                    onClick={() => setPredictedOutcome(opt.id)}
-                    className={`py-1.5 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
-                      predictedOutcome === opt.id
-                        ? 'bg-sky-500/25 border-sky-400 text-white'
-                        : 'bg-[#181714] border-white/10 text-zinc-400 hover:text-zinc-200'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-              <div className="flex items-center gap-2">
-                {ghostMoves.length > 0 && (
-                  <button
-                    onClick={() => setGhostMoves([])}
-                    className="px-2.5 py-2 rounded-lg bg-[#2c2a26] hover:bg-[#383631] text-zinc-300 text-xs flex items-center gap-1 cursor-pointer"
-                    title="Clear planned arrows"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" /> {ghostMoves.length}
-                  </button>
-                )}
+        ) : (
+          (predictions.total > 0 || !calcLockEnabled) && (
+            <div className="px-3.5 py-2 border-b border-white/[0.07] flex items-center justify-between text-xs text-zinc-400">
+              <span>{predictions.total > 0 ? `Predictions right: ${predictions.right} of ${predictions.total}` : 'Predicting is off'}</span>
+              {!calcLockEnabled && (
                 <button
-                  onClick={handleCommitCalculation}
-                  className="flex-1 py-2 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-xs transition cursor-pointer"
+                  onClick={() => {
+                    setCalcLockEnabled(true);
+                    resetPuzzle(puzzle);
+                  }}
+                  className="text-[#9ad163] font-bold cursor-pointer"
                 >
-                  Commit Calculation & Unlock Board
+                  Predict first
                 </button>
-              </div>
+              )}
             </div>
-          ) : (
-            <div className="text-[11px] text-zinc-400">
-              Board unlocked — prove your line cleanly against Stockfish 19!
-            </div>
-          )}
-        </div>
+          )
+        )}
+
+        {mistake && (
+          <div className="p-3.5 border-b border-white/[0.07]">
+            <MistakeNote
+              played={mistake.played}
+              best={mistake.best}
+              why={mistake.why}
+              nextTime={puzzle.tempoLesson}
+              saved
+            >
+              <button
+                onClick={restart}
+                className="w-full py-2.5 rounded-xl bg-[#81b64c] hover:bg-[#95c961] text-[#161512] text-sm font-extrabold cursor-pointer"
+              >
+                Try again
+              </button>
+            </MistakeNote>
+          </div>
+        )}
 
         {/* Feedback Banner */}
-        {feedback && (
+        {feedback && !mistake && (
           <div
-            className={`px-3.5 py-2.5 text-xs border-b border-white/[0.06] flex items-start gap-2 ${
+            role="status"
+            className={`px-3.5 py-2.5 text-[13px] border-b border-white/[0.06] flex items-start gap-2 ${
               feedback.type === 'success'
                 ? 'bg-emerald-500/15 text-emerald-200'
                 : feedback.type === 'error'
@@ -647,17 +735,17 @@ export const PawnRacesView: React.FC<PawnRacesViewProps> = ({
         )}
 
         {/* Tempo Lesson Card (revealed on solve or failure) */}
-        {(solved || failed) && (
+        {solved && (
           <div className="p-3.5 border-b border-white/[0.07] bg-[#252420]">
-            <div className="text-[10px] font-bold uppercase tracking-wider text-amber-400 mb-1">
-              Tempo Principle
+            <div className="text-xs font-bold text-amber-300 mb-1">
+              Remember
             </div>
-            <p className="text-xs text-zinc-200 leading-relaxed">{puzzle.tempoLesson}</p>
+            <p className="text-[13px] text-zinc-200 leading-relaxed">{puzzle.tempoLesson}</p>
           </div>
         )}
 
         {/* Move History */}
-        <MoveListPanel moves={moves} activePly={viewPly} onSelectPly={setViewPly} />
+        <MoveListPanel moves={moves} activePly={viewPly} onSelectPly={setViewPly} className="max-h-52 lg:max-h-none" />
 
         {/* Footer Controls */}
         <div className="p-3 border-t border-white/[0.07] bg-[#22211d] space-y-2">
@@ -666,21 +754,22 @@ export const PawnRacesView: React.FC<PawnRacesViewProps> = ({
               onClick={handleNextPuzzle}
               className="w-full py-2.5 rounded-xl bg-[#81b64c] hover:bg-[#95c961] text-[#161512] font-bold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer"
             >
-              Next Pawn Race Study <ArrowRight className="w-4 h-4" />
+              Next pawn race <ArrowRight className="w-4 h-4" />
             </button>
           )}
           <div className="grid grid-cols-2 gap-2">
             <button
               onClick={handleHint}
-              className="py-2 rounded-lg bg-[#2c2a26] hover:bg-[#383631] text-zinc-200 text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer"
+              disabled={activeCalcLock || botThinking || solved || failed}
+              className="disabled:opacity-40 py-2 rounded-lg bg-[#2c2a26] hover:bg-[#383631] text-zinc-200 text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer"
             >
               <Lightbulb className="w-3.5 h-3.5 text-amber-400" /> Hint
             </button>
             <button
-              onClick={() => resetPuzzle(puzzle)}
+              onClick={restart}
               className="py-2 rounded-lg bg-[#2c2a26] hover:bg-[#383631] text-zinc-200 text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer"
             >
-              <RotateCcw className="w-3.5 h-3.5" /> Retry
+              <RotateCcw className="w-3.5 h-3.5" /> Start again
             </button>
           </div>
         </div>

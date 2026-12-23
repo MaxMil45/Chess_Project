@@ -38,7 +38,7 @@ export const UpdaterCard: React.FC = () => {
       <div>
         <h2 className="text-sm font-bold text-white">App Updates</h2>
         <p className="text-xs text-zinc-400">
-          The only network request KnightForge ever makes — and only when you press the button.
+          Update checks only run when you press this button (optional Chess.com/Lichess sync and Play rooms make their own requests when used).
         </p>
         {msg && <p className="text-xs text-[#9ad163] pt-1.5">{msg}</p>}
       </div>

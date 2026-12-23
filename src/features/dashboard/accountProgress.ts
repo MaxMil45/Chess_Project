@@ -7,7 +7,6 @@ import type { DefaultAccount } from '../../store/useAppStore';
 import { fetchRecentGames, validUsername, type ImportedGame } from '../review/chesscom';
 import { fetchLichessGames, validLichessUsername } from '../review/lichess';
 import { fetchStats, type ChessComStats } from '../stats/statsApi';
-import { resolveCourseName } from '../../analysis/openingAdvisor';
 
 export interface RatingDelta {
   key: string;
@@ -49,6 +48,7 @@ export interface ProgressionUpdate {
 }
 
 const SESSION_WINDOW_MS = 15 * 60 * 1000; // Keep the same "since last visit" baseline for 15m of tab-switching
+const CACHE_TTL_MS = 2 * 60 * 1000; // Auto-check for newly played games when returning to Home after 2m
 const cache = new Map<string, ProgressionUpdate>();
 
 const snapKey = (a: DefaultAccount) => `kf-account-snap:${a.site}:${a.username.toLowerCase()}`;
@@ -116,8 +116,13 @@ async function fetchLiveRatings(
   }
 
   // Lichess public profile endpoint
-  const res = await fetch(`https://lichess.org/api/user/${encodeURIComponent(account.username)}`, {
+  const lichessName = account.username.trim();
+  if (!validLichessUsername(lichessName)) {
+    throw new Error('Enter a valid Lichess username.');
+  }
+  const res = await fetch(`https://lichess.org/api/user/${encodeURIComponent(lichessName)}`, {
     signal,
+    cache: 'no-store',
     headers: { Accept: 'application/json' },
   });
   if (!res.ok) throw new Error(res.status === 404 ? 'Lichess player not found.' : `Lichess error (${res.status}).`);
@@ -153,14 +158,21 @@ export async function fetchAccountProgression(
   opts: { force?: boolean; signal?: AbortSignal } = {}
 ): Promise<ProgressionUpdate> {
   const key = snapKey(account);
-  if (!opts.force && cache.has(key)) return cache.get(key)!;
+  const cached = cache.get(key);
+  if (!opts.force && cached && Date.now() - cached.fetchedAt < CACHE_TTL_MS) return cached;
 
-  const [ratingInfo, recentGames] = await Promise.all([
-    fetchLiveRatings(account, opts.signal),
-    account.site === 'lichess'
-      ? fetchLichessGames(account.username, { limit: 25, signal: opts.signal })
-      : fetchRecentGames(account.username, { limit: 25, signal: opts.signal }),
-  ]);
+  let ratingInfo: Awaited<ReturnType<typeof fetchLiveRatings>>;
+  let recentGames: ImportedGame[];
+  if (account.site === 'chesscom') {
+    // Chess.com allows unlimited serial requests but rate-limits parallel bursts (429).
+    ratingInfo = await fetchLiveRatings(account, opts.signal);
+    recentGames = await fetchRecentGames(account.username, { limit: 25, signal: opts.signal });
+  } else {
+    [ratingInfo, recentGames] = await Promise.all([
+      fetchLiveRatings(account, opts.signal),
+      fetchLichessGames(account.username, { limit: 25, signal: opts.signal }),
+    ]);
+  }
 
   const now = Date.now();
   const newestGameTime = recentGames[0]?.endTime ?? 0;
@@ -224,6 +236,7 @@ export async function fetchAccountProgression(
 
   // Detect any opening that caused 2+ losses in the recent window
   const lossByOpening = new Map<string, number>();
+  const { resolveCourseName } = await import('../../analysis/openingAdvisor');
   for (const g of sampleForSummary) {
     if (g.result === 'loss' && g.opening) {
       const name = resolveCourseName(g.opening);

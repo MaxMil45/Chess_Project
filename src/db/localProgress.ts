@@ -1,0 +1,103 @@
+/**
+ * Progress and preferences that live in localStorage rather than IndexedDB. They travel with the
+ * backup file so moving to another device keeps rush bests and opening mastery too.
+ * The Lichess token is a credential and must never be added here.
+ */
+type Merge = (local: unknown, incoming: unknown) => unknown;
+
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+
+const mergeRushRuns: Merge = (local, incoming) => {
+  const valid = (v: unknown) =>
+    Array.isArray(v)
+      ? v.filter((r) => isObject(r) && typeof r.mode === 'string' && typeof r.score === 'number' && typeof r.at === 'number')
+      : [];
+  const byKey = new Map<string, Record<string, unknown>>();
+  for (const run of [...valid(incoming), ...valid(local)] as Record<string, unknown>[]) {
+    byKey.set(`${run.mode}|${run.at}|${run.score}`, run);
+  }
+  const runs = [...byKey.values()].sort((a, b) => num(a.at) - num(b.at));
+  // Only the latest runs are kept, so make sure a personal best is never one of the dropped ones.
+  const recent = runs.slice(-60);
+  const best = new Map<unknown, Record<string, unknown>>();
+  for (const run of runs) if (num(run.score) > num(best.get(run.mode)?.score)) best.set(run.mode, run);
+  return [...[...best.values()].filter((run) => !recent.includes(run)), ...recent].slice(-63);
+};
+
+const mergeMastery: Merge = (local, incoming) => {
+  const out: Record<string, unknown> = isObject(local) ? { ...local } : {};
+  if (!isObject(incoming)) return out;
+  for (const [id, row] of Object.entries(incoming)) {
+    if (!isObject(row) || id === '__proto__') continue;
+    const mine = out[id];
+    if (!isObject(mine) || num(row.lastPracticedAt) > num(mine.lastPracticedAt)) out[id] = row;
+  }
+  return out;
+};
+
+const mergeCounts: Merge = (local, incoming) => {
+  const out: Record<string, unknown> = isObject(local) ? { ...local } : {};
+  if (!isObject(incoming)) return out;
+  for (const [k, v] of Object.entries(incoming)) {
+    if (k !== '__proto__' && typeof v === 'number') out[k] = Math.max(num(out[k]), v);
+  }
+  return out;
+};
+
+const JSON_KEYS: Record<string, Merge> = {
+  'kf-rush-runs': mergeRushRuns,
+  'kf-opening-variation-mastery-v1': mergeMastery,
+  'kf-opening-visits': mergeCounts,
+};
+
+/** Plain settings: restored only when this device has no value of its own. */
+const PREFERENCE_KEYS = [
+  'kf-default-account',
+  'kf-chesscom-user',
+  'kf-lichess-user',
+  'kf-board-theme',
+  'kf-sound',
+  'kf-human-bracket',
+  'kf-player-name',
+];
+
+function parse(raw: string | null): unknown {
+  try {
+    return raw === null ? null : JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
+export function exportLocalProgress(): Record<string, string> {
+  const out: Record<string, string> = {};
+  try {
+    for (const key of [...Object.keys(JSON_KEYS), ...PREFERENCE_KEYS]) {
+      const raw = localStorage.getItem(key);
+      if (raw !== null) out[key] = raw;
+    }
+  } catch {
+    /* storage blocked: the rest of the backup is still useful */
+  }
+  return out;
+}
+
+export function importLocalProgress(value: unknown): void {
+  if (!isObject(value)) return;
+  try {
+    for (const [key, merge] of Object.entries(JSON_KEYS)) {
+      const raw = value[key];
+      if (typeof raw !== 'string' || raw.length > 2_000_000) continue;
+      const incoming = parse(raw);
+      if (incoming === null) continue;
+      localStorage.setItem(key, JSON.stringify(merge(parse(localStorage.getItem(key)), incoming)));
+    }
+    for (const key of PREFERENCE_KEYS) {
+      const raw = value[key];
+      if (typeof raw === 'string' && raw.length <= 500 && localStorage.getItem(key) === null) localStorage.setItem(key, raw);
+    }
+  } catch {
+    /* storage blocked or full: the database part of the restore already succeeded */
+  }
+}

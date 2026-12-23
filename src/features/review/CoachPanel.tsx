@@ -1,5 +1,5 @@
 import React from 'react';
-import { Flame, Lightbulb, Target } from 'lucide-react';
+import { BookmarkPlus, Lightbulb, Target } from 'lucide-react';
 import type { AnalyzedMove, Color, MistakeTag } from '../../types/chess';
 import { getClassificationMeta } from '../../engine/moveClassifier';
 import { PHASES, TAG_LABEL, TAG_TIP, type GameSummary, turningPoint } from './gameStats';
@@ -36,8 +36,8 @@ export const CoachPanel: React.FC<Props> = ({
   return (
     <div className="flex-1 overflow-y-auto p-3 space-y-3 bg-[#1c1b18]">
       {turning && (
-        <div className="rounded-xl bg-rose-500/10 border border-rose-500/25 p-2.5 text-[11px] text-rose-100 leading-snug">
-          <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-rose-300 mb-1">
+        <div className="rounded-xl bg-rose-500/10 border border-rose-500/25 p-2.5 text-xs text-rose-100 leading-snug">
+          <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-rose-300 mb-1">
             <Target className="w-3.5 h-3.5" /> Turning point
           </div>
           {turning}
@@ -45,8 +45,8 @@ export const CoachPanel: React.FC<Props> = ({
       )}
 
       {opening && (opening.name || leftBook) && (
-        <div className="rounded-xl bg-[#22211d] border border-white/[0.06] p-2.5 text-[11px] text-zinc-300 leading-snug">
-          <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 mb-1">Opening</div>
+        <div className="rounded-xl bg-[#22211d] border border-white/[0.06] p-2.5 text-xs text-zinc-300 leading-snug">
+          <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400 mb-1">Opening</div>
           {opening.name && <div className="text-zinc-100 font-semibold">{opening.name}</div>}
           {leftBook ? (
             <div>
@@ -60,16 +60,16 @@ export const CoachPanel: React.FC<Props> = ({
       )}
 
       <div className="rounded-xl bg-[#22211d] border border-white/[0.06] p-2.5 space-y-1.5">
-        <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">By phase (your moves)</div>
+        <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">By phase (your moves)</div>
         {PHASES.map((p) => {
           const s = summary.phases[p];
           if (s.moves === 0) return null;
           return (
-            <div key={p} className="flex items-center justify-between text-[11px]">
+            <div key={p} className="flex items-center justify-between text-xs">
               <span className="capitalize text-zinc-300">
                 {p}
                 {summary.weakestPhase === p && s.errors > 0 && (
-                  <span className="ml-1.5 px-1 rounded bg-amber-500/20 text-amber-300 text-[9px] font-bold">
+                  <span className="ml-1.5 px-1 rounded bg-amber-500/20 text-amber-300 text-[11px] font-bold">
                     WORK ON
                   </span>
                 )}
@@ -84,11 +84,11 @@ export const CoachPanel: React.FC<Props> = ({
 
       {topTags.length > 0 && (
         <div className="rounded-xl bg-[#22211d] border border-white/[0.06] p-2.5 space-y-1.5">
-          <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+          <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-zinc-400">
             <Lightbulb className="w-3.5 h-3.5 text-amber-400" /> What to work on
           </div>
           {topTags.map(([t, n]) => (
-            <div key={t} className="text-[11px] leading-snug">
+            <div key={t} className="text-xs leading-snug">
               <span className="text-zinc-100 font-semibold">
                 {TAG_LABEL[t]} ×{n}
               </span>
@@ -100,7 +100,7 @@ export const CoachPanel: React.FC<Props> = ({
 
       {summary.keyMoments.length > 0 ? (
         <div className="space-y-1.5">
-          <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+          <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
             Key moments (click to view)
           </div>
           {summary.keyMoments.map((m) => {
@@ -116,20 +116,20 @@ export const CoachPanel: React.FC<Props> = ({
                     {Math.ceil(m.ply / 2)}
                     {m.color === 'w' ? '.' : '...'} {m.san}
                   </span>
-                  <span className="text-[10px] font-bold px-1 rounded" style={{ color: meta.color, backgroundColor: meta.bg }}>
+                  <span className="text-[11px] font-bold px-1 rounded" style={{ color: meta.color, backgroundColor: meta.bg }}>
                     {meta.label}
                   </span>
-                  <span className="ml-auto text-[10px] text-zinc-500 font-mono">
+                  <span className="ml-auto text-[11px] text-zinc-500 font-mono">
                     -{Math.round(m.winProbDrop ?? 0)}%
                   </span>
                 </div>
-                {m.reason && <p className="mt-1 text-[11px] text-zinc-400 leading-snug">{m.reason}</p>}
+                {m.reason && <p className="mt-1 text-xs text-zinc-400 leading-snug">{m.reason}</p>}
               </button>
             );
           })}
         </div>
       ) : (
-        <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/25 p-2.5 text-[11px] text-emerald-200">
+        <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/25 p-2.5 text-xs text-emerald-200">
           No significant mistakes on your side. Very clean game.
         </div>
       )}
@@ -138,15 +138,15 @@ export const CoachPanel: React.FC<Props> = ({
         <button
           onClick={onMakePuzzles}
           disabled={puzzleCount === 0}
-          className="w-full py-2.5 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 disabled:opacity-40 border border-rose-500/40 text-rose-200 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+          className="w-full py-2.5 rounded-xl bg-[#2c2a26] hover:bg-[#383631] disabled:opacity-40 text-zinc-100 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
         >
-          <Flame className="w-4 h-4 text-rose-400" />
+          <BookmarkPlus className="w-4 h-4 text-[#81b64c]" />
           {puzzleCount > 0
-            ? `Turn ${puzzleCount} mistake${puzzleCount === 1 ? '' : 's'} into puzzles`
+            ? `Save ${puzzleCount} mistake${puzzleCount === 1 ? '' : 's'} to My Mistakes`
             : 'No mistakes to practise'}
         </button>
         {notice && (
-          <div className="text-[11px] text-emerald-300 leading-snug">
+          <div className="text-xs text-emerald-300 leading-snug">
             {notice}{' '}
             <button onClick={onPractice} className="underline text-sky-300 cursor-pointer">
               Practise now

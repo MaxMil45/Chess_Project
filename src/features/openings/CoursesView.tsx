@@ -143,9 +143,15 @@ export const CoursesView: React.FC<Props> = ({ active, initialCourse, onOpen, on
   // Load locally cached Chess.com archive games for the user's default account.
   useEffect(() => {
     let cancelled = false;
+    let storedChessCom = '';
+    try {
+      storedChessCom = localStorage.getItem('kf-chesscom-user') || '';
+    } catch {
+      /* ignore storage errors */
+    }
     const savedUser = (
       (defaultAccount?.site === 'chesscom' ? defaultAccount.username : '') ||
-      localStorage.getItem('kf-chesscom-user') ||
+      storedChessCom ||
       ''
     )
       .trim()
@@ -314,7 +320,7 @@ export const CoursesView: React.FC<Props> = ({ active, initialCourse, onOpen, on
 
   return (
     <div className="h-full overflow-y-auto bg-[#161512] text-[#e8e6e1]">
-      <div className="max-w-[1100px] mx-auto p-5 lg:p-7 space-y-7">
+      <div className="max-w-[1100px] mx-auto p-3.5 sm:p-5 lg:p-7 space-y-5 sm:space-y-7">
         {/* Header + Search + Prominent White vs Black Switcher */}
         <div className="space-y-4">
           <div className="flex flex-wrap items-end gap-4">
@@ -345,38 +351,43 @@ export const CoursesView: React.FC<Props> = ({ active, initialCourse, onOpen, on
           </div>
 
           {/* Big Binary Side Switcher + Refinement Pills */}
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="inline-flex rounded-xl bg-[#1d1c19] border border-white/[0.08] p-1 gap-1">
+          <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
+            <div className="grid grid-cols-3 sm:inline-flex w-full sm:w-auto rounded-xl bg-[#1d1c19] border border-white/[0.08] p-1 gap-1">
               <button
                 onClick={() => setSideFilter('all')}
-                className={`px-3.5 py-1.5 rounded-lg text-xs font-extrabold cursor-pointer transition ${
+                className={`px-2 sm:px-3.5 py-1.5 rounded-lg text-xs sm:text-xs font-extrabold cursor-pointer transition text-center ${
                   sideFilter === 'all' ? 'bg-[#81b64c] text-[#161512]' : 'text-zinc-400 hover:text-zinc-200'
                 }`}
               >
-                All Openings
+                <span className="sm:hidden">All</span>
+                <span className="hidden sm:inline">All Openings</span>
               </button>
               <button
                 onClick={() => {
                   setSideFilter('w');
                   if (subFilter === 'vs-e4' || subFilter === 'vs-d4') setSubFilter('all');
                 }}
-                className={`px-3.5 py-1.5 rounded-lg text-xs font-extrabold flex items-center gap-1.5 cursor-pointer transition ${
+                className={`px-2 sm:px-3.5 py-1.5 rounded-lg text-xs sm:text-xs font-extrabold flex items-center justify-center gap-1 sm:gap-1.5 cursor-pointer transition ${
                   sideFilter === 'w'
                     ? 'bg-zinc-100 text-[#161512] shadow-sm'
                     : 'text-zinc-300 hover:bg-white/[0.05]'
                 }`}
               >
-                <span className="text-sm leading-none">♔</span> Play as White
+                <span className="text-sm leading-none">♔</span>
+                <span className="sm:hidden">White</span>
+                <span className="hidden sm:inline">Play as White</span>
               </button>
               <button
                 onClick={() => setSideFilter('b')}
-                className={`px-3.5 py-1.5 rounded-lg text-xs font-extrabold flex items-center gap-1.5 cursor-pointer transition ${
+                className={`px-2 sm:px-3.5 py-1.5 rounded-lg text-xs sm:text-xs font-extrabold flex items-center justify-center gap-1 sm:gap-1.5 cursor-pointer transition ${
                   sideFilter === 'b'
                     ? 'bg-[#2f2e2a] text-white ring-1 ring-white/30'
                     : 'text-zinc-300 hover:bg-white/[0.05]'
                 }`}
               >
-                <span className="text-sm leading-none">♚</span> Play as Black
+                <span className="text-sm leading-none">♚</span>
+                <span className="sm:hidden">Black</span>
+                <span className="hidden sm:inline">Play as Black</span>
               </button>
             </div>
 
@@ -398,7 +409,7 @@ export const CoursesView: React.FC<Props> = ({ active, initialCourse, onOpen, on
                 <button
                   key={pill.id}
                   onClick={() => setSubFilter(pill.id)}
-                  className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                  className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
                     subFilter === pill.id
                       ? 'bg-[#81b64c]/20 text-[#9ad163] border border-[#81b64c]/40'
                       : 'bg-[#1d1c19] text-zinc-400 hover:text-zinc-200 border border-white/[0.07]'
@@ -424,13 +435,13 @@ export const CoursesView: React.FC<Props> = ({ active, initialCourse, onOpen, on
                   <div className="text-sm font-extrabold text-white">
                     {due.total} position{due.total === 1 ? '' : 's'} due for review
                   </div>
-                  <div className="text-[11px] text-zinc-300">Quick practice in {due.top.deck.name} keeps it fresh.</div>
+                  <div className="text-xs text-zinc-300">Quick practice in {due.top.deck.name} keeps it fresh.</div>
                 </div>
               </button>
             ) : (
               <div className="rounded-2xl bg-[#1d1c19] border border-white/[0.07] p-4 flex items-center gap-3">
                 <CheckCircle2 className="w-5 h-5 text-[#81b64c] shrink-0" />
-                <div className="text-[11px] text-zinc-400">
+                <div className="text-xs text-zinc-400">
                   <div className="text-sm font-extrabold text-white">Nothing due right now</div>
                   Pick an opening below and work through its learning path.
                 </div>
@@ -443,7 +454,7 @@ export const CoursesView: React.FC<Props> = ({ active, initialCourse, onOpen, on
               <Compass className="w-5 h-5 text-[#81b64c] shrink-0" />
               <div className="min-w-0">
                 <div className="text-sm font-extrabold text-white">Not sure of the name? Explore by moves</div>
-                <div className="text-[11px] text-zinc-400">Play the moves on a board and see which opening you reach.</div>
+                <div className="text-xs text-zinc-400">Play the moves on a board and see which opening you reach.</div>
               </div>
             </button>
           </div>
@@ -457,19 +468,19 @@ export const CoursesView: React.FC<Props> = ({ active, initialCourse, onOpen, on
                 <div className="flex items-center gap-2">
                   <Sparkles className="w-4 h-4 text-[#81b64c]" />
                   <h2 className="text-sm font-extrabold text-white">Recommended for you</h2>
-                  <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[#262522] text-zinc-300">
+                  <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[#262522] text-zinc-300">
                     {advisor.playerStyle} profile · {advisor.sourceLabel}
                   </span>
                 </div>
                 {advisor.blackDiagnosis?.isReactionary && (
-                  <span className="text-[10px] font-bold px-2.5 py-1 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-300 flex items-center gap-1">
+                  <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-300 flex items-center gap-1">
                     <AlertTriangle className="w-3 h-3" /> Reactionary as Black — starter kit suggested
                   </span>
                 )}
               </div>
 
               {(advisor.strengths.length > 0 || advisor.weaknesses.length > 0) && (
-                <div className="grid sm:grid-cols-2 gap-2.5 text-[11px]">
+                <div className="grid sm:grid-cols-2 gap-2.5 text-xs">
                   {advisor.strengths[0] && (
                     <div className="rounded-xl bg-[#161512] border border-emerald-500/20 px-3 py-2 flex items-start gap-2">
                       <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
@@ -505,12 +516,12 @@ export const CoursesView: React.FC<Props> = ({ active, initialCourse, onOpen, on
                     >
                       <div className="flex items-center justify-between gap-1">
                         <ColorBadge color={rec.color} compact />
-                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#81b64c]/15 text-[#9ad163] truncate">
+                        <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#81b64c]/15 text-[#9ad163] truncate">
                           {rec.badge}
                         </span>
                       </div>
                       <div className="text-sm font-extrabold text-white leading-snug">{rec.courseName}</div>
-                      <p className="text-[11px] text-zinc-400 leading-snug line-clamp-2">{rec.reason}</p>
+                      <p className="text-xs text-zinc-400 leading-snug line-clamp-2">{rec.reason}</p>
                     </button>
                   );
                 })}
@@ -541,13 +552,14 @@ export const CoursesView: React.FC<Props> = ({ active, initialCourse, onOpen, on
                       <ColorBadge color={s.color} compact />
                       <div className="min-w-0 flex-1">
                         <div className="text-sm font-bold text-white leading-snug truncate">{s.name}</div>
-                        <div className="text-[10px] text-zinc-500">
+                        <div className="text-[11px] text-zinc-500">
                           {s.lines.length} drill lines{p && p.total > 0 && ` · faced ${p.done}/${p.total}`}
                         </div>
                       </div>
                       <button
                         onClick={() => void removeSaved(s.id)}
                         title="Remove from my openings"
+                        aria-label={`Remove ${s.name} from my openings`}
                         className="text-zinc-500 hover:text-rose-300 cursor-pointer"
                       >
                         <X className="w-4 h-4" />
@@ -556,19 +568,19 @@ export const CoursesView: React.FC<Props> = ({ active, initialCourse, onOpen, on
                     <div className="flex gap-1.5">
                       <button
                         onClick={() => onOpen({ name: s.name, ucis: s.saved.ucis, color: s.color, tab: 'overview' })}
-                        className="flex-1 py-1.5 rounded-lg bg-[#81b64c] hover:bg-[#8fc455] text-[#161512] text-[11px] font-extrabold flex items-center justify-center gap-1 cursor-pointer"
+                        className="flex-1 py-1.5 rounded-lg bg-[#81b64c] hover:bg-[#8fc455] text-[#161512] text-xs font-extrabold flex items-center justify-center gap-1 cursor-pointer"
                       >
                         <BookOpen className="w-3 h-3" /> Continue
                       </button>
                       <button
                         onClick={() => onOpen({ name: s.name, ucis: s.saved.ucis, color: s.color, tab: 'drill' })}
-                        className="flex-1 py-1.5 rounded-lg bg-[#2c2a26] hover:bg-[#383631] text-zinc-100 text-[11px] font-semibold flex items-center justify-center gap-1 cursor-pointer"
+                        className="flex-1 py-1.5 rounded-lg bg-[#2c2a26] hover:bg-[#383631] text-zinc-100 text-xs font-semibold flex items-center justify-center gap-1 cursor-pointer"
                       >
                         <Zap className="w-3 h-3 text-amber-400" /> Practise
                       </button>
                       <button
                         onClick={() => onOpen({ name: s.name, ucis: s.saved.ucis, color: s.color, tab: 'play' })}
-                        className="flex-1 py-1.5 rounded-lg bg-[#2c2a26] hover:bg-[#383631] text-zinc-100 text-[11px] font-semibold flex items-center justify-center gap-1 cursor-pointer"
+                        className="flex-1 py-1.5 rounded-lg bg-[#2c2a26] hover:bg-[#383631] text-zinc-100 text-xs font-semibold flex items-center justify-center gap-1 cursor-pointer"
                       >
                         <Play className="w-3 h-3 fill-current" /> Play
                       </button>
@@ -674,7 +686,7 @@ export const CoursesView: React.FC<Props> = ({ active, initialCourse, onOpen, on
 const ColorBadge: React.FC<{ color: Color; label?: string; compact?: boolean }> = ({ color, label, compact }) => (
   <span
     className={`inline-flex items-center gap-1 rounded-full font-extrabold shrink-0 ${
-      compact ? 'px-2 py-0.5 text-[10px]' : 'px-2.5 py-0.5 text-[11px]'
+      compact ? 'px-2 py-0.5 text-[11px]' : 'px-2.5 py-0.5 text-xs'
     } ${
       color === 'w'
         ? 'bg-zinc-100 text-[#161512]'
@@ -695,29 +707,14 @@ const VariationTag: React.FC<{ tag: VariationLine['tag'] }> = ({ tag }) => {
       : tag === 'Refutation'
       ? 'bg-rose-500/15 text-rose-300 border-rose-500/30'
       : 'bg-sky-500/15 text-sky-300 border-sky-500/25';
-  return <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${cls}`}>{tag}</span>;
+  return <span className={`px-1.5 py-0.5 rounded text-[11px] font-bold border ${cls}`}>{tag}</span>;
 };
 
 const SectionTitle: React.FC<{ title: string; hint?: string; icon?: React.ReactNode }> = ({ title, hint, icon }) => (
   <div className="flex items-baseline gap-2 flex-wrap">
     {icon}
     <h2 className="text-sm font-extrabold text-white">{title}</h2>
-    {hint && <span className="text-[11px] text-zinc-500">{hint}</span>}
-  </div>
-);
-
-const MasterWdlBar: React.FC<{ wdl: [number, number, number]; compact?: boolean }> = ({ wdl, compact }) => (
-  <div className="space-y-1">
-    <div className="flex h-1.5 rounded-full overflow-hidden bg-[#2b2a26]">
-      <div className="bg-zinc-200" style={{ width: `${wdl[0]}%` }} title={`White wins ${wdl[0]}%`} />
-      <div className="bg-zinc-500" style={{ width: `${wdl[1]}%` }} title={`Draws ${wdl[1]}%`} />
-      <div className="bg-zinc-800" style={{ width: `${wdl[2]}%` }} title={`Black wins ${wdl[2]}%`} />
-    </div>
-    <div className={`flex justify-between font-mono text-zinc-500 ${compact ? 'text-[9px]' : 'text-[10px]'}`}>
-      <span>W {wdl[0]}%</span>
-      <span>D {wdl[1]}%</span>
-      <span>B {wdl[2]}%</span>
-    </div>
+    {hint && <span className="text-xs text-zinc-500">{hint}</span>}
   </div>
 );
 
@@ -759,12 +756,12 @@ const CourseCard: React.FC<{
               compact
             />
             {playbookMastery && (
-              <span className="text-[9px] font-extrabold px-1.5 py-0.5 rounded-full bg-[#81b64c]/20 text-[#9ad163] flex items-center gap-0.5">
+              <span className="text-[11px] font-extrabold px-1.5 py-0.5 rounded-full bg-[#81b64c]/20 text-[#9ad163] flex items-center gap-0.5">
                 <Bot className="w-2.5 h-2.5" /> Coach
               </span>
             )}
           </div>
-          <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded border ${STYLE_BADGE[info.style]}`}>
+          <span className={`text-[11px] font-bold px-1.5 py-0.5 rounded border ${STYLE_BADGE[info.style]}`}>
             {info.style}
           </span>
         </div>
@@ -775,18 +772,18 @@ const CourseCard: React.FC<{
             <div className="text-sm font-extrabold text-white leading-snug group-hover:text-[#9ad163] transition">
               {course.name}
             </div>
-            <span className="text-[10px] font-mono text-zinc-600 shrink-0">{course.eco}</span>
+            <span className="text-[11px] font-mono text-zinc-600 shrink-0">{course.eco}</span>
           </div>
-          <div className="text-[10px] font-mono text-zinc-500 truncate mt-0.5">{compactMoves(course.entry.p)}</div>
+          <div className="text-[11px] font-mono text-zinc-500 truncate mt-0.5">{compactMoves(course.entry.p)}</div>
         </div>
 
-        <p className="text-[11px] text-zinc-300 leading-snug line-clamp-2">{info.whyPlay}</p>
+        <p className="text-xs text-zinc-300 leading-snug line-clamp-2">{info.whyPlay}</p>
 
         {/* Bottom: Mastery bar (for playbooks) or WDL + footer */}
         <div className="mt-auto space-y-2 pt-1">
           {playbookMastery ? (
             <div className="space-y-1">
-              <div className="flex justify-between text-[10px]">
+              <div className="flex justify-between text-[11px]">
                 <span className="text-zinc-400 font-semibold">Variation mastery</span>
                 <span className="font-mono font-bold text-[#9ad163]">
                   {playbookMastery.mastered}/{playbookMastery.total}
@@ -802,14 +799,12 @@ const CourseCard: React.FC<{
                 />
               </div>
             </div>
-          ) : (
-            <MasterWdlBar wdl={info.wdl} compact />
-          )}
+          ) : null}
 
-          <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-white/[0.05] text-[10px] text-zinc-500">
+          <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-white/[0.05] text-[11px] text-zinc-500">
             <span>{info.difficulty}</span>
             {personalScore !== null && personal ? (
-              <span className={`px-1.5 py-0.5 rounded border font-mono font-bold text-[9px] ${personalTone}`}>
+              <span className={`px-1.5 py-0.5 rounded border font-mono font-bold text-[11px] ${personalTone}`}>
                 You: {personalScore}% ({personal.total.games}g)
               </span>
             ) : (
@@ -820,7 +815,7 @@ const CourseCard: React.FC<{
           </div>
         </div>
 
-        {via && <div className="text-[10px] text-[#9ad163] truncate">Match: {via}</div>}
+        {via && <div className="text-[11px] text-[#9ad163] truncate">Match: {via}</div>}
       </div>
     </button>
   );

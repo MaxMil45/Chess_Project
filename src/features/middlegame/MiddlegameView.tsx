@@ -16,12 +16,14 @@ import { MIDDLEGAME_LESSONS, MIDDLEGAME_PILLARS, PILLAR_DESC } from '../../data/
 import type { AnalyzedMove, MiddlegameLesson, MiddlegamePillar, MistakeTag, ReviewedGame } from '../../types/chess';
 import { useAppStore } from '../../store/useAppStore';
 import { ChessBoardStage, type BoardArrow } from '../../components/board/ChessBoardStage';
+import { MobileTopBar, ResponsiveSidebar } from '../../components/layout/MobileDrawer';
 import { stockfishEngine } from '../../engine/stockfishController';
 import { evalToPlayerWinPercent } from '../../engine/moveClassifier';
 import { playMoveSound, tryMove, uciToSan } from '../../utils/chessHelpers';
 import { soundFX } from '../../utils/sound';
 import { addNemesisMistake, db, recordDrillAttempt } from '../../db/database';
 import { isError, isSerious, TAG_LABEL } from '../review/gameStats';
+import { createPlayOut } from '../situations/playOut';
 import { RetryMistakes } from '../review/RetryMistakes';
 import { useReviewedGames } from '../review/useReviewedGames';
 
@@ -83,6 +85,7 @@ export const MiddlegameView: React.FC<MiddlegameViewProps> = ({
   const [selectedId, setSelectedId] = useState<string>(MIDDLEGAME_LESSONS[0].id);
   const [solvedIds, setSolvedIds] = useState<Set<string>>(() => new Set());
   const [showChecklist, setShowChecklist] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
 
   // Per-lesson interactive state
   const [stage, setStage] = useState<'plan' | 'play' | 'done'>('plan');
@@ -103,6 +106,14 @@ export const MiddlegameView: React.FC<MiddlegameViewProps> = ({
   const [retryingLeaks, setRetryingLeaks] = useState(false);
 
   const tokenRef = useRef(0);
+
+  useEffect(
+    () => () => {
+      tokenRef.current += 1;
+      stockfishEngine.stop();
+    },
+    []
+  );
 
   const loadProgress = useCallback(async () => {
     const rows = await db.drillProgress.where('module').equals('middlegame').toArray();
@@ -222,10 +233,9 @@ export const MiddlegameView: React.FC<MiddlegameViewProps> = ({
       setChecking(true);
       setPlayFeedback({ kind: 'info', text: 'Checking your idea with Stockfish 19…' });
       try {
-        const [pre, post] = await Promise.all([
-          stockfishEngine.analyze({ fen: lesson.fen, depth: 12, multipv: 1 }),
-          stockfishEngine.analyze({ fen: ch.fen(), depth: 11, multipv: 1 }),
-        ]);
+        const pre = await stockfishEngine.analyze({ fen: lesson.fen, depth: 12, multipv: 1 });
+        if (myTok !== tokenRef.current) return;
+        const post = await stockfishEngine.analyze({ fen: ch.fen(), depth: 11, multipv: 1 });
         if (myTok !== tokenRef.current) return;
         const sBefore = pre.lines[0]?.score;
         const sAfter = post.lines[0]?.score;
@@ -244,7 +254,19 @@ export const MiddlegameView: React.FC<MiddlegameViewProps> = ({
               text: `${mv.san} drops about ${Math.round(drop)}% win chances. Re-read the plan and try again (or tap Hint).`,
             });
           }
+        } else {
+          soundFX.playError();
+          setPlayFeedback({
+            kind: 'error',
+            text: `${mv.san} isn’t the featured plan move. Re-read the plan and try again (or tap Hint).`,
+          });
         }
+      } catch {
+        if (myTok !== tokenRef.current) return;
+        setPlayFeedback({
+          kind: 'error',
+          text: 'Stockfish could not check that move right now. Try the featured plan move or tap Hint.',
+        });
       } finally {
         if (myTok === tokenRef.current) setChecking(false);
       }
@@ -275,20 +297,16 @@ export const MiddlegameView: React.FC<MiddlegameViewProps> = ({
     description: string,
     planPoints: string[]
   ) => {
-    const newId = `mg-spar-${Date.now()}`;
-    await db.customSituations.put({
-      id: newId,
+    const myTok = ++tokenRef.current;
+    const newId = await createPlayOut('mg-spar', {
       title,
-      category: 'Custom',
-      difficulty: 2,
       fen: targetFen,
       playerColor: color,
-      goal: 'win',
       structureTag: 'Middlegame Academy',
       description,
       planPoints,
     });
-    onJumpToSituation(newId);
+    if (myTok === tokenRef.current) onJumpToSituation(newId);
   };
 
   const handleNextLesson = () => {
@@ -356,7 +374,7 @@ export const MiddlegameView: React.FC<MiddlegameViewProps> = ({
       : 'black';
 
   return (
-    <div className="h-full flex overflow-hidden relative">
+    <div className="h-full flex flex-col lg:flex-row overflow-y-auto lg:overflow-hidden relative">
       {retryingLeaks && seriousLeaks.length > 0 && (
         <RetryMistakes
           mistakes={seriousLeaks.slice(0, 12)}
@@ -383,14 +401,36 @@ export const MiddlegameView: React.FC<MiddlegameViewProps> = ({
         />
       )}
 
+      <MobileTopBar
+        buttonLabel={mode === 'lessons' ? 'Lessons' : 'Leaks'}
+        title={
+          mode === 'lessons'
+            ? lesson.title
+            : activeLeak
+            ? `vs ${activeLeak.opponent} · M${Math.ceil(activeLeak.move.ply / 2)}`
+            : 'Middlegame Leaks'
+        }
+        subtitle={
+          mode === 'lessons'
+            ? `${lesson.pillar} · ${solvedIds.size}/${MIDDLEGAME_LESSONS.length} done`
+            : `${personalLeaks.length} saved middlegame leaks`
+        }
+        onOpen={() => setDrawerOpen(true)}
+      />
+
       {/* Left Sidebar: Curriculum OR My Middlegame Leaks */}
-      <div className="w-[285px] xl:w-[310px] shrink-0 bg-[#1d1c19] border-r border-white/[0.07] flex flex-col">
+      <ResponsiveSidebar
+        open={drawerOpen}
+        onClose={() => setDrawerOpen(false)}
+        title="Middlegame Academy"
+        desktopWidthClass="lg:w-[285px] xl:w-[310px]"
+      >
         <div className="p-3.5 border-b border-white/[0.07] space-y-2.5">
           <div>
-            <h2 className="text-sm font-bold text-white flex items-center gap-1.5">
+            <h2 className="hidden lg:flex text-sm font-bold text-white items-center gap-1.5">
               <Compass className="w-4 h-4 text-[#81b64c]" /> Middlegame Academy
             </h2>
-            <p className="text-[11px] text-zinc-400">
+            <p className="text-xs text-zinc-400">
               Learn how to spot plans, then drill your own middlegame slips.
             </p>
           </div>
@@ -398,7 +438,7 @@ export const MiddlegameView: React.FC<MiddlegameViewProps> = ({
           <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[#161512]">
             <button
               onClick={() => setMode('lessons')}
-              className={`py-1.5 rounded-md text-[11px] font-bold cursor-pointer transition ${
+              className={`py-1.5 rounded-md text-xs font-bold cursor-pointer transition ${
                 mode === 'lessons'
                   ? 'bg-[#2c2a26] text-white ring-1 ring-white/15'
                   : 'text-zinc-400 hover:text-zinc-200'
@@ -408,7 +448,7 @@ export const MiddlegameView: React.FC<MiddlegameViewProps> = ({
             </button>
             <button
               onClick={() => setMode('leaks')}
-              className={`py-1.5 rounded-md text-[11px] font-bold cursor-pointer transition ${
+              className={`py-1.5 rounded-md text-xs font-bold cursor-pointer transition ${
                 mode === 'leaks'
                   ? 'bg-[#2c2a26] text-white ring-1 ring-white/15'
                   : 'text-zinc-400 hover:text-zinc-200'
@@ -426,7 +466,7 @@ export const MiddlegameView: React.FC<MiddlegameViewProps> = ({
                 <button
                   key={p}
                   onClick={() => setPillarFilter(p)}
-                  className={`px-2 py-0.5 rounded-md text-[10px] font-semibold transition cursor-pointer ${
+                  className={`px-2 py-0.5 rounded-md text-[11px] font-semibold transition cursor-pointer ${
                     pillarFilter === p
                       ? 'bg-[#81b64c]/20 text-[#9ad163] ring-1 ring-[#81b64c]/40'
                       : 'bg-[#262522] text-zinc-400 hover:text-zinc-200'
@@ -437,7 +477,7 @@ export const MiddlegameView: React.FC<MiddlegameViewProps> = ({
               ))}
             </div>
             {pillarFilter !== 'All' && (
-              <div className="px-3 py-2 text-[10px] text-zinc-400 bg-[#181714] border-b border-white/[0.05] leading-snug">
+              <div className="px-3 py-2 text-[11px] text-zinc-400 bg-[#181714] border-b border-white/[0.05] leading-snug">
                 {PILLAR_DESC[pillarFilter]}
               </div>
             )}
@@ -448,7 +488,10 @@ export const MiddlegameView: React.FC<MiddlegameViewProps> = ({
                 return (
                   <button
                     key={item.id}
-                    onClick={() => setSelectedId(item.id)}
+                    onClick={() => {
+                      setSelectedId(item.id);
+                      setDrawerOpen(false);
+                    }}
                     className={`w-full text-left p-2.5 rounded-xl border transition cursor-pointer ${
                       active
                         ? 'bg-[#2a2925] border-[#81b64c]/60 shadow-sm'
@@ -461,7 +504,7 @@ export const MiddlegameView: React.FC<MiddlegameViewProps> = ({
                       </span>
                       {done && <CheckCircle2 className="w-3.5 h-3.5 text-[#81b64c] shrink-0 mt-0.5" />}
                     </div>
-                    <div className="mt-1 flex items-center justify-between text-[10px] text-zinc-400">
+                    <div className="mt-1 flex items-center justify-between text-[11px] text-zinc-400">
                       <span>{item.pillar}</span>
                       <span className="font-mono text-zinc-500">
                         {item.playerColor === 'w' ? 'White' : 'Black'}
@@ -478,7 +521,7 @@ export const MiddlegameView: React.FC<MiddlegameViewProps> = ({
               <div className="px-3 py-2 flex flex-wrap gap-1 border-b border-white/[0.05]">
                 <button
                   onClick={() => setLeakTagFilter(null)}
-                  className={`px-2 py-0.5 rounded-md text-[10px] font-semibold cursor-pointer ${
+                  className={`px-2 py-0.5 rounded-md text-[11px] font-semibold cursor-pointer ${
                     leakTagFilter === null
                       ? 'bg-rose-500/20 text-rose-200 ring-1 ring-rose-500/40'
                       : 'bg-[#262522] text-zinc-400'
@@ -490,7 +533,7 @@ export const MiddlegameView: React.FC<MiddlegameViewProps> = ({
                   <button
                     key={tag}
                     onClick={() => setLeakTagFilter(tag)}
-                    className={`px-2 py-0.5 rounded-md text-[10px] font-semibold cursor-pointer ${
+                    className={`px-2 py-0.5 rounded-md text-[11px] font-semibold cursor-pointer ${
                       leakTagFilter === tag
                         ? 'bg-rose-500/20 text-rose-200 ring-1 ring-rose-500/40'
                         : 'bg-[#262522] text-zinc-400'
@@ -515,7 +558,10 @@ export const MiddlegameView: React.FC<MiddlegameViewProps> = ({
                   return (
                     <button
                       key={k}
-                      onClick={() => setSelectedLeakKey(k)}
+                      onClick={() => {
+                        setSelectedLeakKey(k);
+                        setDrawerOpen(false);
+                      }}
                       className={`w-full text-left p-2.5 rounded-xl border transition cursor-pointer ${
                         active
                           ? 'bg-[#2a2925] border-rose-500/50'
@@ -526,11 +572,11 @@ export const MiddlegameView: React.FC<MiddlegameViewProps> = ({
                         <span className="font-semibold text-zinc-100 truncate">
                           vs {l.opponent} · M{Math.ceil(l.move.ply / 2)}
                         </span>
-                        <span className="font-mono text-[10px] text-rose-400 shrink-0">
+                        <span className="font-mono text-[11px] text-rose-400 shrink-0">
                           -{Math.round(l.move.winProbDrop ?? 0)}%
                         </span>
                       </div>
-                      <div className="mt-1 text-[10px] text-zinc-400 flex items-center justify-between">
+                      <div className="mt-1 text-[11px] text-zinc-400 flex items-center justify-between">
                         <span>
                           Played <b className="text-rose-300 font-mono">{l.move.san}</b> (Best:{' '}
                           <b className="text-[#9ad163] font-mono">{l.move.bestMoveSan}</b>)
@@ -554,13 +600,13 @@ export const MiddlegameView: React.FC<MiddlegameViewProps> = ({
             )}
           </>
         )}
-      </div>
+      </ResponsiveSidebar>
 
       {/* Center Board Stage */}
-      <div className="flex-1 flex flex-col items-center justify-center p-4 min-w-0 bg-[#161512]">
-        <div className="w-full max-w-[min(74vh,620px)] flex flex-col gap-2">
-          <div className="flex items-center justify-between px-1">
-            <div className="text-xs font-bold text-zinc-200">
+      <div className="shrink-0 lg:flex-1 flex flex-col items-center lg:justify-center p-2.5 sm:p-4 min-w-0 bg-[#161512]">
+        <div className="w-full max-w-[min(62dvh,560px)] lg:max-w-[min(74vh,620px)] flex flex-col gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+            <div className="text-xs font-bold text-zinc-200 min-w-0 truncate">
               {mode === 'lessons' ? (
                 <>
                   <span className="text-[#9ad163]">{lesson.pillar}</span> · {lesson.title}
@@ -574,10 +620,11 @@ export const MiddlegameView: React.FC<MiddlegameViewProps> = ({
                 'Middlegame Leaks'
               )}
             </div>
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1.5 shrink-0">
               <button
+                aria-pressed={showBoardVision}
                 onClick={() => setShowBoardVision(!showBoardVision)}
-                className={`flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold border cursor-pointer ${
+                className={`flex items-center gap-1 px-2 py-1 rounded-md text-xs font-semibold border cursor-pointer ${
                   showBoardVision
                     ? 'bg-rose-500/20 border-rose-500/50 text-rose-300'
                     : 'bg-[#22211d] border-white/[0.08] text-zinc-400 hover:text-zinc-200'
@@ -586,8 +633,9 @@ export const MiddlegameView: React.FC<MiddlegameViewProps> = ({
                 <Eye className="w-3.5 h-3.5" /> X-Ray
               </button>
               <button
+                aria-pressed={showPawnGeometry}
                 onClick={() => setShowPawnGeometry(!showPawnGeometry)}
-                className={`flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold border cursor-pointer ${
+                className={`flex items-center gap-1 px-2 py-1 rounded-md text-xs font-semibold border cursor-pointer ${
                   showPawnGeometry
                     ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300'
                     : 'bg-[#22211d] border-white/[0.08] text-zinc-400 hover:text-zinc-200'
@@ -615,7 +663,7 @@ export const MiddlegameView: React.FC<MiddlegameViewProps> = ({
       </div>
 
       {/* Right Coach Panel */}
-      <div className="w-[350px] xl:w-[385px] shrink-0 bg-[#1e1d1a] border-l border-white/[0.07] flex flex-col p-4 gap-3 overflow-y-auto">
+      <div className="w-full lg:w-[350px] xl:w-[385px] shrink-0 bg-[#1e1d1a] border-t lg:border-t-0 lg:border-l border-white/[0.07] flex flex-col p-3.5 sm:p-4 gap-3 lg:overflow-y-auto">
         {/* Toggleable 5-Step Middlegame Thinking Checklist */}
         <div className="rounded-xl bg-[#24231f] border border-white/[0.07] overflow-hidden">
           <button
@@ -625,12 +673,12 @@ export const MiddlegameView: React.FC<MiddlegameViewProps> = ({
             <span className="flex items-center gap-1.5">
               <ListChecks className="w-4 h-4 text-[#81b64c]" /> 5-Step Middlegame Checklist
             </span>
-            <span className="text-[10px] text-zinc-400">{showChecklist ? 'Hide' : 'Show'}</span>
+            <span className="text-[11px] text-zinc-400">{showChecklist ? 'Hide' : 'Show'}</span>
           </button>
           {showChecklist && (
             <div className="px-3.5 pb-3 space-y-2 border-t border-white/[0.06] pt-2.5">
               {CHECKLIST_STEPS.map((s) => (
-                <div key={s.n} className="text-[11px] leading-snug">
+                <div key={s.n} className="text-xs leading-snug">
                   <span className="font-bold text-[#9ad163]">{s.n}. {s.title}:</span>{' '}
                   <span className="text-zinc-300">{s.desc}</span>
                 </div>
@@ -643,7 +691,7 @@ export const MiddlegameView: React.FC<MiddlegameViewProps> = ({
           <>
             {/* Scenario Context */}
             <div className="rounded-xl bg-[#24231f] border border-white/[0.07] p-3.5 space-y-1.5">
-              <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-[#9ad163]">
+              <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-[#9ad163]">
                 <span>{lesson.pillar}</span>
                 <span className="text-zinc-400">
                   {stage === 'plan'
@@ -655,7 +703,7 @@ export const MiddlegameView: React.FC<MiddlegameViewProps> = ({
               </div>
               <div className="text-sm font-extrabold text-white">{lesson.title}</div>
               <p className="text-xs text-zinc-300 leading-relaxed">{lesson.prompt}</p>
-              <div className="pt-1 text-[10px] text-sky-300 font-semibold">
+              <div className="pt-1 text-[11px] text-sky-300 font-semibold">
                 Checklist focus: {lesson.checklistFocus}
               </div>
             </div>
@@ -687,14 +735,14 @@ export const MiddlegameView: React.FC<MiddlegameViewProps> = ({
                         ) : wasWrong ? (
                           <XCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
                         ) : (
-                          <span className="w-4 h-4 rounded-full border border-zinc-600 text-[10px] flex items-center justify-center shrink-0 mt-0.5 text-zinc-400">
+                          <span className="w-4 h-4 rounded-full border border-zinc-600 text-[11px] flex items-center justify-center shrink-0 mt-0.5 text-zinc-400">
                             {String.fromCharCode(65 + idx)}
                           </span>
                         )}
                         <span className="leading-snug font-medium">{ch.label}</span>
                       </div>
                       {(isPicked || wasWrong || revealedRight) && (
-                        <p className="mt-1.5 pl-6 text-[11px] opacity-90 leading-snug">
+                        <p className="mt-1.5 pl-6 text-xs opacity-90 leading-snug">
                           {ch.feedback}
                         </p>
                       )}
@@ -743,7 +791,7 @@ export const MiddlegameView: React.FC<MiddlegameViewProps> = ({
             )}
 
             {showHint && stage === 'play' && (
-              <div className="rounded-lg bg-amber-500/10 border border-amber-500/30 p-2.5 text-[11px] text-amber-200 leading-snug">
+              <div className="rounded-lg bg-amber-500/10 border border-amber-500/30 p-2.5 text-xs text-amber-200 leading-snug">
                 <strong>Hint:</strong> {lesson.hint}
               </div>
             )}
@@ -751,7 +799,7 @@ export const MiddlegameView: React.FC<MiddlegameViewProps> = ({
             {stage === 'done' && (
               <div className="space-y-2.5 pt-1">
                 <div className="rounded-xl bg-[#24231f] border border-[#81b64c]/30 p-3 text-xs text-zinc-200 leading-relaxed">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-[#9ad163] mb-1">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-[#9ad163] mb-1">
                     Key Middlegame Rule
                   </div>
                   {lesson.takeaway}
@@ -768,6 +816,7 @@ export const MiddlegameView: React.FC<MiddlegameViewProps> = ({
                     onClick={() => resetLesson(lesson)}
                     className="px-3 py-2.5 rounded-xl bg-[#2a2925] hover:bg-[#35332e] text-zinc-300 text-xs font-bold cursor-pointer"
                     title="Retry lesson"
+                    aria-label="Retry lesson"
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
                   </button>
@@ -793,7 +842,7 @@ export const MiddlegameView: React.FC<MiddlegameViewProps> = ({
         ) : activeLeak ? (
           <>
             <div className="rounded-xl bg-[#24231f] border border-white/[0.07] p-3.5 space-y-2">
-              <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-rose-400">
+              <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-rose-400">
                 <span>Your Middlegame Leak</span>
                 <span className="font-mono">-{Math.round(activeLeak.move.winProbDrop ?? 0)}% win</span>
               </div>
@@ -812,7 +861,7 @@ export const MiddlegameView: React.FC<MiddlegameViewProps> = ({
                   {activeLeak.move.tags.map((t) => (
                     <span
                       key={t}
-                      className="px-2 py-0.5 rounded bg-[#161512] text-[10px] text-zinc-300 font-semibold"
+                      className="px-2 py-0.5 rounded bg-[#161512] text-[11px] text-zinc-300 font-semibold"
                     >
                       {TAG_LABEL[t]}
                     </span>

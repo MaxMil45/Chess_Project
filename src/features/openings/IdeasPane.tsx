@@ -24,7 +24,7 @@ export const IdeasPane: React.FC<{ ideas: OpeningIdeas; onQuiz: () => void }> = 
   <div className="space-y-4 max-w-3xl">
     <div className="rounded-2xl bg-[#1e1d1a] border border-white/[0.08] p-4 space-y-1">
       <div className="text-sm font-extrabold text-white">{ideas.title}: the ideas behind the moves</div>
-      <p className="text-[11px] text-zinc-400 leading-relaxed">
+      <p className="text-xs text-zinc-400 leading-relaxed">
         Moves are easy to forget. These are the plans and habits that tell you what to do when the opponent leaves the book.
         {ideas.generic && ' (General guidance: a hand-written card has not been added for this opening yet.)'}
       </p>
@@ -41,7 +41,7 @@ export const IdeasPane: React.FC<{ ideas: OpeningIdeas; onQuiz: () => void }> = 
             <div key={p.piece} className="rounded-xl bg-[#161512] p-3 space-y-0.5">
               <div className="text-xs font-extrabold text-white">{p.piece}</div>
               <div className="text-xs font-bold text-[#9ad163]">{p.where}</div>
-              <div className="text-[11px] text-zinc-400 leading-relaxed">{p.why}</div>
+              <div className="text-xs text-zinc-400 leading-relaxed">{p.why}</div>
             </div>
           ))}
         </div>

@@ -1,4 +1,8 @@
-import type { BotStyle, Color, EngineLine, EvalScore } from '../types/chess';
+import { terminalLines } from './terminal';
+import type { BotStyle, Color, EngineLine } from '../types/chess';
+import { readCached, searchKey, writeCached } from '../db/evalCache';
+import { startEngineWorker } from './engineWorker';
+import { assertSafeFen, parseInfoLine, sortedLines } from './uci';
 import { evalToPlayerWinPercent } from './moveClassifier';
 
 export interface AnalysisRequest {
@@ -23,6 +27,8 @@ interface PendingJob {
   onUpdate?: (lines: EngineLine[]) => void;
   resolve: (result: AnalysisResult) => void;
   cancelled: boolean;
+  /** Where a finished search is remembered. */
+  cacheKey?: string;
 }
 
 /**
@@ -36,96 +42,131 @@ class StockfishController {
   private readyPromise: Promise<void> | null = null;
   private currentJob: PendingJob | null = null;
   private jobCounter = 0;
-  /** `go` commands sent whose `bestmove` hasn't arrived yet. A cancelled search still emits one. */
-  private searchesInFlight = 0;
+  /** Monotonic token bumped on every new request or stop() so superseded awaits exit cleanly. */
+  private requestSeq = 0;
+  /** True from sending `go` until Stockfish emits `bestmove` or `readyok`. */
+  private engineBusy = false;
+  private waitingReady = false;
+  private readyWaiters: Array<() => void> = [];
   private lastLimitStrength = false;
-  private lastElo = 3000;
+  private lastElo: number | null = null;
   private lastMultiPV = 1;
 
   public async init(): Promise<void> {
-    if (this.ready) return;
+    if (this.ready && this.worker) return;
     if (this.readyPromise) return this.readyPromise;
 
-    this.readyPromise = new Promise<void>((resolve, reject) => {
-      try {
-        const workerUrl = new URL(
-          `${import.meta.env.BASE_URL}stockfish/${__STOCKFISH_VERSION__}/stockfish-19-lite-single.js`,
-          window.location.origin
-        );
-        const worker = new Worker(workerUrl);
-        this.worker = worker;
-
-        let uciOk = false;
-
-        worker.onmessage = (event: MessageEvent<string>) => {
-          const line = String(event.data ?? '').trim();
-          if (!line) return;
-
-          if (!uciOk && line === 'uciok') {
-            uciOk = true;
-            worker.postMessage('setoption name Hash value 32');
-            worker.postMessage('isready');
-            return;
-          }
-
-          if (!this.ready && line === 'readyok') {
-            this.ready = true;
-            resolve();
-            return;
-          }
-
-          this.handleEngineLine(line);
-        };
-
-        worker.onerror = (err) => {
-          console.error('Stockfish worker error:', err);
-          if (!this.ready) reject(err);
-        };
-
-        worker.postMessage('uci');
-      } catch (err) {
-        reject(err);
-      }
+    this.readyPromise = startEngineWorker().then((worker) => {
+      this.worker = worker;
+      this.ready = true;
+      worker.onmessage = (event: MessageEvent<string>) => {
+        const line = String(event.data ?? '').trim();
+        if (line) this.handleEngineLine(line);
+      };
+      worker.onerror = (err) => {
+        console.error('Stockfish worker error:', err);
+        this.resetWorkerState();
+      };
     });
 
     // If startup fails, forget the failed attempt so the next call can retry
     // instead of re-returning the same rejected promise forever.
     this.readyPromise.catch(() => {
-      this.worker?.terminate();
-      this.worker = null;
-      this.readyPromise = null;
+      this.resetWorkerState();
     });
 
     return this.readyPromise;
+  }
+
+  private resetWorkerState(): void {
+    this.worker?.terminate();
+    this.worker = null;
+    this.ready = false;
+    this.readyPromise = null;
+    this.engineBusy = false;
+    this.waitingReady = false;
+    this.lastLimitStrength = false;
+    this.lastElo = null;
+    this.lastMultiPV = 1;
+
+    if (this.currentJob) {
+      const job = this.currentJob;
+      job.cancelled = true;
+      this.currentJob = null;
+      const lines = sortedLines(job.linesMap);
+      job.resolve({ bestMove: lines[0]?.uciMove ?? null, lines });
+    }
+
+    if (this.readyWaiters.length > 0) {
+      const waiters = this.readyWaiters;
+      this.readyWaiters = [];
+      for (const fn of waiters) fn();
+    }
   }
 
   public isReady(): boolean {
     return this.ready;
   }
 
-  public stop(): void {
+  private cancelCurrentJob(): void {
     if (this.currentJob) {
       this.currentJob.cancelled = true;
       const job = this.currentJob;
       this.currentJob = null;
       this.worker?.postMessage('stop');
-      const lines = this.sortedLines(job.linesMap);
+      const lines = sortedLines(job.linesMap);
       job.resolve({ bestMove: lines[0]?.uciMove ?? null, lines });
+    } else if (this.engineBusy) {
+      this.worker?.postMessage('stop');
     }
   }
 
-  private sortedLines(map: Map<number, EngineLine>): EngineLine[] {
-    return Array.from(map.values()).sort((a, b) => a.multipv - b.multipv);
+  public stop(): void {
+    this.requestSeq++;
+    this.cancelCurrentJob();
+  }
+
+  /**
+   * Synchronizes with UCI `isready` -> `readyok` whenever a prior search was active or cancelled.
+   * Ensures `setoption`, `position`, and `go` are never sent while Stockfish is still stopping,
+   * eliminating stale `bestmove` / dropped-`go` deadlocks on subsequent loads.
+   */
+  private waitUntilIdle(): Promise<void> {
+    if (!this.worker || (!this.engineBusy && !this.waitingReady)) {
+      return Promise.resolve();
+    }
+    return new Promise<void>((resolve) => {
+      this.readyWaiters.push(resolve);
+      if (!this.waitingReady) {
+        this.waitingReady = true;
+        this.worker?.postMessage('stop');
+        this.worker?.postMessage('isready');
+      }
+    });
   }
 
   private handleEngineLine(line: string): void {
-    // UCI is strictly sequential: if more than one search is in flight, everything
-    // up to the next `bestmove` belongs to a cancelled search and must be discarded.
-    // Otherwise a stale `bestmove` would resolve the *next* job with empty lines.
+    if (line === 'readyok') {
+      this.waitingReady = false;
+      if (!this.currentJob) this.engineBusy = false;
+      if (this.readyWaiters.length > 0) {
+        const waiters = this.readyWaiters;
+        this.readyWaiters = [];
+        for (const fn of waiters) fn();
+      }
+      return;
+    }
+
     if (line.startsWith('bestmove ')) {
-      this.searchesInFlight = Math.max(0, this.searchesInFlight - 1);
-      if (this.searchesInFlight > 0) return;
-    } else if (this.searchesInFlight > 1) {
+      const job = this.currentJob;
+      this.currentJob = null;
+      this.engineBusy = false;
+      if (!job || job.cancelled) return;
+      const match = line.match(/^bestmove\s+(\S+)/);
+      const bestMove = match && match[1] !== '(none)' ? match[1] : null;
+      const lines = sortedLines(job.linesMap);
+      if (job.cacheKey) writeCached(job.cacheKey, lines);
+      job.resolve({ bestMove, lines });
       return;
     }
 
@@ -133,60 +174,12 @@ class StockfishController {
     if (!job || job.cancelled) return;
 
     if (line.startsWith('info ')) {
-      const parsed = this.parseInfoLine(line, job.turn);
+      const parsed = parseInfoLine(line, job.turn);
       if (parsed) {
         job.linesMap.set(parsed.multipv, parsed);
-        job.onUpdate?.(this.sortedLines(job.linesMap));
+        job.onUpdate?.(sortedLines(job.linesMap));
       }
-      return;
     }
-
-    if (line.startsWith('bestmove ')) {
-      const match = line.match(/^bestmove\s+(\S+)/);
-      const bestMove = match && match[1] !== '(none)' ? match[1] : null;
-      const lines = this.sortedLines(job.linesMap);
-      this.currentJob = null;
-      job.resolve({ bestMove, lines });
-    }
-  }
-
-  private parseInfoLine(line: string, turn: Color): EngineLine | null {
-    // Skip upperbound/lowerbound partial lines
-    if (line.includes(' upperbound ') || line.includes(' lowerbound ')) return null;
-    const pvIdx = line.indexOf(' pv ');
-    if (pvIdx === -1) return null;
-
-    const depthMatch = line.match(/\bdepth\s+(\d+)/);
-    const multipvMatch = line.match(/\bmultipv\s+(\d+)/);
-    const scoreMatch = line.match(/\bscore\s+(cp|mate)\s+(-?\d+)/);
-    if (!depthMatch || !scoreMatch) return null;
-
-    const depth = parseInt(depthMatch[1], 10);
-    const multipv = multipvMatch ? parseInt(multipvMatch[1], 10) : 1;
-    const scoreType = scoreMatch[1] as 'cp' | 'mate';
-    let scoreVal = parseInt(scoreMatch[2], 10);
-
-    // Stockfish reports scores from side-to-move's perspective -> normalize to White!
-    if (turn === 'b') {
-      scoreVal = -scoreVal;
-    }
-
-    const score: EvalScore = { type: scoreType, value: scoreVal };
-    const pv = line
-      .slice(pvIdx + 4)
-      .trim()
-      .split(/\s+/)
-      .filter(Boolean);
-
-    if (pv.length === 0) return null;
-
-    return {
-      multipv,
-      depth,
-      score,
-      pv,
-      uciMove: pv[0],
-    };
   }
 
   private configureOptions(opts: {
@@ -218,35 +211,56 @@ class StockfishController {
    * Full-strength MultiPV analysis of any FEN.
    */
   public async analyze(req: AnalysisRequest): Promise<AnalysisResult> {
-    await this.init();
-    this.stop();
-
-    const turn: Color = req.fen.split(' ')[1] === 'b' ? 'b' : 'w';
+    const seq = ++this.requestSeq;
+    const finished = terminalLines(req.fen);
+    if (finished) {
+      this.cancelCurrentJob();
+      return { bestMove: null, lines: finished };
+    }
+    const depth = req.depth ?? 14;
     const multipv = req.multipv ?? 3;
+    // A timed search depends on the device, so only fixed-depth results are worth remembering.
+    const cacheKey = req.movetimeMs ? undefined : searchKey(req.fen, depth, multipv);
+    // Starting the engine and looking the position up do not wait for each other.
+    if (cacheKey && !this.ready) this.init().catch(() => {});
+    const known = cacheKey ? await readCached(cacheKey) : null;
+    if (seq !== this.requestSeq) return { bestMove: null, lines: [] };
+    if (known) {
+      this.cancelCurrentJob();
+      req.onUpdate?.(known);
+      return { bestMove: known[0]?.uciMove ?? null, lines: known };
+    }
+    await this.init();
+    if (seq !== this.requestSeq) return { bestMove: null, lines: [] };
 
-    // Everything from here to `go` is synchronous so concurrent callers can't interleave
-    // and overwrite each other's job (which left one promise unresolved forever).
+    this.cancelCurrentJob();
+    await this.waitUntilIdle();
+    if (seq !== this.requestSeq || !this.worker) return { bestMove: null, lines: [] };
+
+    const safeFen = assertSafeFen(req.fen);
+    const turn: Color = safeFen.split(' ')[1] === 'b' ? 'b' : 'w';
     this.configureOptions({ multipv, limitStrength: false });
 
     return new Promise<AnalysisResult>((resolve) => {
       const job: PendingJob = {
         id: ++this.jobCounter,
-        fen: req.fen,
+        fen: safeFen,
         turn,
         multipv,
         linesMap: new Map(),
         onUpdate: req.onUpdate,
         resolve,
         cancelled: false,
+        cacheKey,
       };
       this.currentJob = job;
+      this.engineBusy = true;
 
-      this.worker!.postMessage(`position fen ${req.fen}`);
-      this.searchesInFlight++;
+      this.worker!.postMessage(`position fen ${safeFen}`);
       if (req.movetimeMs) {
         this.worker!.postMessage(`go movetime ${req.movetimeMs}`);
       } else {
-        this.worker!.postMessage(`go depth ${req.depth ?? 14}`);
+        this.worker!.postMessage(`go depth ${depth}`);
       }
     });
   }
@@ -265,18 +279,59 @@ class StockfishController {
     style: BotStyle;
     movetimeMs?: number;
   }): Promise<{ move: string | null; lines: EngineLine[]; swindleReason?: string }> {
-    await this.init();
-    this.stop();
-
     const { fen, elo, style, movetimeMs = 450 } = params;
     const turn: Color = fen.split(' ')[1] === 'b' ? 'b' : 'w';
 
     if (style === 'standard') {
+      // Stockfish's native UCI_Elo bottoms out at 1320. For beginner levels (600-1319),
+      // run a fast MultiPV search and pick a realistic human-like candidate within an
+      // Elo-scaled inaccuracy band so new players get a beatable, instructive sparring partner.
+      if (elo < 1320) {
+        const clamped = Math.max(500, Math.min(1319, elo));
+        const res = await this.analyze({
+          fen,
+          multipv: 6,
+          depth: clamped < 850 ? 6 : 8,
+        });
+        if (res.lines.length === 0) {
+          return { move: res.bestMove, lines: [] };
+        }
+        if (res.lines.length === 1) {
+          return { move: res.lines[0].uciMove, lines: res.lines };
+        }
+
+        const norm = (1320 - clamped) / 720; // ~1.0 at 600 Elo, ~0.0 at 1320 Elo
+        const inaccuracyProb = Math.min(0.65, Math.max(0.12, 0.14 + norm * 0.48));
+        const maxDrop = 5 + norm * 22; // ~27% max drop at 600, ~5% near 1320
+
+        const bestWin = evalToPlayerWinPercent(res.lines[0].score, turn);
+        const softer = res.lines.slice(1).filter((ln) => {
+          const w = evalToPlayerWinPercent(ln.score, turn);
+          return bestWin - w <= maxDrop;
+        });
+
+        if (softer.length > 0 && Math.random() < inaccuracyProb) {
+          // Bias toward moderate slips rather than always picking the worst line
+          const idx = Math.min(softer.length - 1, Math.floor(Math.pow(Math.random(), 1.35) * softer.length));
+          return { move: softer[idx].uciMove, lines: res.lines };
+        }
+        return { move: res.lines[0].uciMove, lines: res.lines };
+      }
+
+      const seq = ++this.requestSeq;
+      await this.init();
+      if (seq !== this.requestSeq) return { move: null, lines: [] };
+
+      this.cancelCurrentJob();
+      await this.waitUntilIdle();
+      if (seq !== this.requestSeq || !this.worker) return { move: null, lines: [] };
+
+      const safeFen = assertSafeFen(fen);
       this.configureOptions({ multipv: 1, limitStrength: true, elo });
       return new Promise((resolve) => {
         const job: PendingJob = {
           id: ++this.jobCounter,
-          fen,
+          fen: safeFen,
           turn,
           multipv: 1,
           linesMap: new Map(),
@@ -284,8 +339,8 @@ class StockfishController {
           cancelled: false,
         };
         this.currentJob = job;
-        this.worker!.postMessage(`position fen ${fen}`);
-        this.searchesInFlight++;
+        this.engineBusy = true;
+        this.worker!.postMessage(`position fen ${safeFen}`);
         this.worker!.postMessage(`go movetime ${movetimeMs}`);
       });
     }

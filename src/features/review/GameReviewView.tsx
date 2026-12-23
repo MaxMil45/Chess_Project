@@ -1,4 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { shortcutBlocked } from '../../utils/shortcuts';
+import { warmText } from '../../utils/warmText';
 import { Chess } from 'chess.js';
 import {
   FileSearch,
@@ -22,8 +24,9 @@ import {
 import { ChessBoardStage, type BoardArrow } from '../../components/board/ChessBoardStage';
 import { EvalBar } from '../../components/board/EvalBar';
 import { MoveListPanel } from '../../components/board/MoveListPanel';
+import { MobileTopBar, ResponsiveSidebar } from '../../components/layout/MobileDrawer';
 import { playMoveSound, tryMove, tryMoveUci } from '../../utils/chessHelpers';
-import { addNemesisMistake, db } from '../../db/database';
+import { addNemesisMistake, addReviewMistakes, db, gradeMistake, type MistakeParams } from '../../db/database';
 import { soundFX } from '../../utils/sound';
 import {
   analyzeGame,
@@ -38,7 +41,10 @@ import { ImportPanel } from './ImportPanel';
 import { CoachPanel } from './CoachPanel';
 import { ProgressView } from './ProgressView';
 import { RetryMistakes } from './RetryMistakes';
-import { isError, isSerious, summarize } from './gameStats';
+import { createPlayOut } from '../situations/playOut';
+import { GameRecap } from './GameRecap';
+import type { PracticeLink } from './nextPractice';
+import { isError, isSerious, summarize, turningMove } from './gameStats';
 import { useReviewedGames } from './useReviewedGames';
 import { metaFromImported, metaFromSaved, saveAnalysis } from './library';
 import {
@@ -48,6 +54,36 @@ import {
   TransportBar,
   type BestPreviewState,
 } from './ReviewCoachCard';
+
+/** How many of a game's mistakes are saved for practice, so one bad game cannot flood the queue. */
+const AUTO_SAVE_LIMIT = 5;
+
+/** Every typeface, size and symbol a finished review shows. */
+const REVIEW_TEXT = ['text-[11px]', 'text-xs', 'text-sm', 'text-base', 'text-xl'].flatMap((size) =>
+  ['', 'font-semibold', 'font-bold', 'font-extrabold', 'font-black', 'font-mono', 'font-mono font-semibold', 'font-mono font-bold', 'font-mono font-black'].map(
+    (face) => ({ className: `${size} ${face}`, text: 'Move 12. Nf3 !! ! ★ 👍 ?! ? ✕ ?? – — · • ’ % (−3.5) ♔♚' })
+  )
+);
+
+/** Mistakes with a different, better move: the ones worth practising. */
+const practicable = (moves: AnalyzedMove[], color: Color) =>
+  moves.filter((m) => m.color === color && isSerious(m) && m.bestMoveUci && m.bestMoveUci !== m.uci);
+
+const toMistake = (m: AnalyzedMove, opponent: string): MistakeParams => ({
+  fen: m.fenBefore,
+  playerColor: m.color,
+  bestMoveUci: m.bestMoveUci!,
+  bestMoveSan: m.bestMoveSan ?? m.bestMoveUci!,
+  yourBadMoveSan: m.san,
+  yourBadMoveUci: m.uci,
+  bestPv: m.bestPv,
+  replyPv: m.replyPv,
+  winProbDrop: m.winProbDrop ?? 15,
+  why: m.reason,
+  tags: m.tags,
+  sourceModule: 'review',
+  sourceTitle: `vs ${opponent || 'opponent'} • move ${Math.ceil(m.ply / 2)}`,
+});
 
 interface GameReviewViewProps {
   onNemesisUpdated: () => void;
@@ -104,7 +140,11 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
   const [showingBest, setShowingBest] = useState(false);
   const [showExplain, setShowExplain] = useState(false);
   const [retrying, setRetrying] = useState(false);
+  // The conclusion shown when a review opens; it closes as soon as you step through the moves.
+  const [recap, setRecap] = useState(false);
+  const [savedCount, setSavedCount] = useState(0);
   const [autoPlaying, setAutoPlaying] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
 
   // Interactive "What-If" MultiPV Sandbox state
   const [sandboxFen, setSandboxFen] = useState<string | null>(null);
@@ -120,6 +160,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
     step: number;
   } | null>(null);
   const playbackTimerRef = useRef<number | null>(null);
+  const playbackTokenRef = useRef(0);
 
   const scanTokenRef = useRef(0);
   const sandboxTokenRef = useRef(0);
@@ -135,6 +176,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
   }, [activeSection, pane]);
 
   const stopPlayback = () => {
+    playbackTokenRef.current += 1;
     if (playbackTimerRef.current) {
       window.clearTimeout(playbackTimerRef.current);
       playbackTimerRef.current = null;
@@ -151,7 +193,9 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
     ucis: string[],
     prefixUci?: string
   ) => {
+    if (scanning) return;
     stopPlayback();
+    const myTok = playbackTokenRef.current;
     setSandboxFen(null);
     let line = [...ucis];
     if (line.length === 0) {
@@ -163,9 +207,15 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
             return c.fen();
           })()
         : startFen;
-      const res = await stockfishEngine.analyze({ fen: fenToCheck, depth: 11, multipv: 1 });
-      line = res.lines[0]?.pv.slice(0, 5) ?? [];
+      try {
+        const res = await stockfishEngine.analyze({ fen: fenToCheck, depth: 11, multipv: 1 });
+        if (myTok !== playbackTokenRef.current) return;
+        line = res.lines[0]?.pv.slice(0, 5) ?? [];
+      } catch {
+        return;
+      }
     }
+    if (myTok !== playbackTokenRef.current) return;
     const seq = prefixUci ? [prefixUci, ...line.slice(0, 5)] : line.slice(0, 5);
     if (seq.length === 0) return;
 
@@ -182,6 +232,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
 
     let idx = 0;
     const tick = () => {
+      if (myTok !== playbackTokenRef.current) return;
       const fr = frames[idx];
       soundFX.playMove();
       setPlayback({ kind, fen: fr.fen, last: fr.last, sans: fr.sans, step: idx + 1 });
@@ -224,26 +275,32 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
   // Keyboard scrub & quick shortcuts (←/→/Home/End/Space/B/E/F)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (pane !== 'game' || retrying || drawerOpen) return;
+      if (shortcutBlocked(e)) return;
+      if (['ArrowLeft', 'ArrowRight', 'Home', 'End', ' '].includes(e.key)) setRecap(false);
       if (e.key === 'ArrowLeft') {
+        stopPlayback();
         setAutoPlaying(false);
         setShowingBest(false);
         setSandboxFen(null);
         setViewPly((p) => Math.max(0, p - 1));
       }
       if (e.key === 'ArrowRight') {
+        stopPlayback();
         setAutoPlaying(false);
         setShowingBest(false);
         setSandboxFen(null);
         setViewPly((p) => Math.min(moves.length, p + 1));
       }
       if (e.key === 'Home') {
+        stopPlayback();
         setAutoPlaying(false);
         setShowingBest(false);
         setSandboxFen(null);
         setViewPly(0);
       }
       if (e.key === 'End') {
+        stopPlayback();
         setAutoPlaying(false);
         setShowingBest(false);
         setSandboxFen(null);
@@ -251,11 +308,13 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
       }
       if (e.key === ' ') {
         e.preventDefault();
+        stopPlayback();
         setShowingBest(false);
         setSandboxFen(null);
         setAutoPlaying((a) => !a);
       }
       if (e.key.toLowerCase() === 'b') {
+        stopPlayback();
         setAutoPlaying(false);
         setSandboxFen(null);
         setShowingBest((s) => !s);
@@ -267,12 +326,15 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [moves.length]);
+  }, [moves.length, pane, retrying, drawerOpen]);
+
+  useEffect(() => warmText(REVIEW_TEXT), []);
 
   // Leaving the tab must not leave a scan chewing through the engine.
   useEffect(
     () => () => {
       scanTokenRef.current += 1;
+      stockfishEngine.stop();
     },
     []
   );
@@ -283,6 +345,14 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
     setScanning(false);
   };
 
+  /** Ends a review on its conclusion, with the board at the move that decided the game. */
+  const pageRef = useRef<HTMLDivElement | null>(null);
+  const showRecap = (all: AnalyzedMove[], color: Color) => {
+    pageRef.current?.scrollTo({ top: 0 });
+    setViewPly(turningMove(all, color)?.ply ?? 0);
+    setRecap(all.some((m) => m.classification));
+  };
+
   /** Opens a game: reuses a saved analysis if there is one, otherwise scans it with Stockfish. */
   const openGame = async (
     meta: GameMeta,
@@ -291,7 +361,9 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
     scanTokenRef.current += 1;
     const token = scanTokenRef.current;
     stockfishEngine.stop();
+    setScanning(false);
     setPane('game');
+    setDrawerOpen(false);
     setErrorMsg('');
     setNotice('');
     setStaleGrading(false);
@@ -300,6 +372,8 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
     setAutoPlaying(false);
     setGame(meta);
     setViewPly(0);
+    setRecap(false);
+    setSavedCount(0);
     setOrientation(meta.userColor === 'w' ? 'white' : 'black');
     setOpening(null);
 
@@ -319,6 +393,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
       setScanning(false);
       setStaleGrading(!versionOk || cached.depth < 12);
       setRightTab('moves');
+      showRecap(cached.moves, meta.userColor);
       void describeOpening(cached.moves).then((o) => token === scanTokenRef.current && setOpening(o));
       return;
     }
@@ -354,16 +429,29 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
       }
       return;
     }
-    if (!result || token !== scanTokenRef.current) return;
+    if (!result || token !== scanTokenRef.current) {
+      if (token === scanTokenRef.current) setScanning(false);
+      return;
+    }
 
     setMoves(result);
     setScanning(false);
     setRightTab('moves');
     soundFX.playSuccess();
-    const info = await describeOpening(result);
-    if (token !== scanTokenRef.current) return;
-    setOpening(info);
-    await saveAnalysis(meta, depth, result);
+    showRecap(result, meta.userColor);
+    void describeOpening(result).then((info) => token === scanTokenRef.current && setOpening(info));
+    try {
+      const toSave = practicable(result, meta.userColor)
+        .sort((a, b) => (b.winProbDrop ?? 0) - (a.winProbDrop ?? 0))
+        .slice(0, AUTO_SAVE_LIMIT)
+        .map((m) => toMistake(m, meta.userColor === 'w' ? meta.black : meta.white));
+      const added = await addReviewMistakes(toSave);
+      if (added > 0) onNemesisUpdated();
+      if (token === scanTokenRef.current) setSavedCount(added);
+      await saveAnalysis(meta, depth, result);
+    } catch {
+      setErrorMsg('Review finished, but saving to local storage failed (browser storage may be full or restricted).');
+    }
   };
 
   const openImported = (g: ImportedGame) => void openGame(metaFromImported(g));
@@ -389,51 +477,31 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
     if (!initialGame || appliedGameNonce.current === initialGame.nonce) return;
     appliedGameNonce.current = initialGame.nonce;
     setPane('game');
-    const existing = saved.find((s) => s.id === initialGame.game.id);
-    if (existing) {
-      void openGame(metaFromSaved(existing), {
-        savedMoves: existing.moves,
-        savedDepth: existing.depth,
-        savedVersion: existing.analysisVersion,
-      });
-    } else {
-      void openGame(metaFromImported(initialGame.game));
-    }
+    void openGame(metaFromImported(initialGame.game));
+    return () => {
+      appliedGameNonce.current = null;
+      scanTokenRef.current += 1;
+      stockfishEngine.stop();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialGame]);
 
   const puzzleMoves = useMemo(
-    () => moves.filter((m) => m.color === userColor && isSerious(m) && m.bestMoveUci && m.bestMoveUci !== m.uci),
+    () => practicable(moves, userColor),
     [moves, userColor]
   );
 
   const opponentName = game ? (game.userColor === 'w' ? game.black : game.white) : '';
 
   const savePuzzle = async (m: AnalyzedMove) => {
-    await addNemesisMistake({
-      fen: m.fenBefore,
-      playerColor: m.color,
-      bestMoveUci: m.bestMoveUci!,
-      bestMoveSan: m.bestMoveSan ?? m.bestMoveUci!,
-      yourBadMoveSan: m.san,
-      yourBadMoveUci: m.uci,
-      bestPv: m.bestPv,
-      replyPv: m.replyPv,
-      winProbDrop: m.winProbDrop ?? 15,
-      why: m.reason,
-      tags: m.tags,
-      sourceModule: 'review',
-      sourceTitle: `vs ${opponentName || 'opponent'} • move ${Math.ceil(m.ply / 2)}`,
-    });
+    await addNemesisMistake(toMistake(m, opponentName));
   };
 
   const handleMakePuzzles = async () => {
-    for (const m of puzzleMoves) await savePuzzle(m);
+    const added = await addReviewMistakes(puzzleMoves.map((m) => toMistake(m, opponentName)));
     onNemesisUpdated();
     soundFX.playSuccess();
-    setNotice(
-      `Added ${puzzleMoves.length} puzzle${puzzleMoves.length === 1 ? '' : 's'} to your Nemesis Deck. Each is the exact position where you went wrong.`
-    );
+    setNotice(added > 0 ? `Added ${added} to My Mistakes.` : 'These are already in My Mistakes.');
   };
 
   // Compute candidate Best Move preview for the current ply (used by the ★ Best button).
@@ -520,7 +588,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
     playback?.fen ??
     sandboxFen ??
     activeBestPreview?.fenAfter ??
-    (viewPly === 0 ? new Chess().fen() : moves[viewPly - 1]?.fenAfter ?? new Chess().fen());
+    (viewPly === 0 ? moves[0]?.fenBefore ?? new Chess().fen() : moves[viewPly - 1]?.fenAfter ?? new Chess().fen());
   const activeMove = !sandboxFen && !playback && viewPly > 0 ? moves[viewPly - 1] : null;
   const activeEval: EvalScore | null = sandboxFen
     ? sandboxLines[0]?.score ?? null
@@ -544,23 +612,28 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
 
   const boardTurn: Color = displayedFen.split(' ')[1] === 'b' ? 'b' : 'w';
 
+  // Bumped on unmount and on every click, so a slow evaluation never pulls the player away later.
+  const sparTokenRef = useRef(0);
+  useEffect(
+    () => () => {
+      sparTokenRef.current += 1;
+    },
+    []
+  );
+
   const handleSparCurrentPosition = async () => {
     const targetFen = displayedFen;
     const turn = targetFen.split(' ')[1] === 'b' ? 'b' : 'w';
-    const newId = `review-spar-${Date.now()}`;
-    await db.customSituations.put({
-      id: newId,
+    const myTok = ++sparTokenRef.current;
+    const newId = await createPlayOut('review-spar', {
       title: `Game Review Replay (Move ${Math.ceil(viewPly / 2) || 1})`,
-      category: 'Custom',
-      difficulty: 2,
       fen: targetFen,
       playerColor: turn,
-      goal: 'win',
       structureTag: 'Imported from Game Review',
       description: 'Play out this exact critical moment from your reviewed game against Stockfish 19.',
       planPoints: ['Find the improvement over what happened in your real game!'],
-    });
-    onJumpToSituation(newId);
+    }, activeEval);
+    if (myTok === sparTokenRef.current) onJumpToSituation(newId);
   };
 
   // Run live Top-3 MultiPV whenever user explores a What-If position
@@ -645,7 +718,25 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
   const myAcc = userColor === 'w' ? summary.accuracy.w : summary.accuracy.b;
   const oppAcc = userColor === 'w' ? summary.accuracy.b : summary.accuracy.w;
 
+  const openPractice = (link: PracticeLink) => {
+    if (link.theme) {
+      try {
+        localStorage.setItem('kf-puzzle-focus', link.theme);
+      } catch {
+        /* Tactics then opens on mixed puzzles. */
+      }
+    }
+    setActiveTab(link.tab);
+  };
+
+  const startRetry = () => {
+    stopPlayback();
+    setAutoPlaying(false);
+    setRetrying(true);
+  };
+
   const jumpTo = (ply: number) => {
+    setRecap(false);
     stopPlayback();
     setAutoPlaying(false);
     setShowingBest(false);
@@ -693,8 +784,22 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
       })()
     : null;
 
+  const recapCard = (
+    <GameRecap
+      moves={moves}
+      userColor={userColor}
+      accuracy={myAcc}
+      opponentAccuracy={oppAcc}
+      mistakeCount={puzzleMoves.length}
+      savedCount={savedCount}
+      onRetry={startRetry}
+      onStepThrough={() => jumpTo(0)}
+      onPractice={openPractice}
+    />
+  );
+
   return (
-    <div className="h-full flex overflow-hidden relative">
+    <div ref={pageRef} className="h-full flex flex-col lg:flex-row overflow-y-auto lg:overflow-hidden relative">
       {retrying && puzzleMoves.length > 0 && (
         <RetryMistakes
           mistakes={puzzleMoves}
@@ -703,16 +808,56 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
             await savePuzzle(m);
             onNemesisUpdated();
           }}
+          onFixed={async (m) => {
+            await gradeMistake(m.fenBefore, 'good');
+            onNemesisUpdated();
+          }}
         />
       )}
+
+      <MobileTopBar
+        buttonLabel="Games"
+        title={game ? `vs ${opponentName || 'opponent'}` : 'Game Review'}
+        subtitle={
+          scanning
+            ? `Scanning ${scanProgress.current}/${scanProgress.total}…`
+            : analysed && myAcc !== null
+            ? `Accuracy ${myAcc}%${opening?.name ? ` · ${opening.name}` : ''}`
+            : 'Choose or import a game'
+        }
+        onOpen={() => setDrawerOpen(true)}
+        rightSlot={
+          <div className="flex gap-0.5 p-0.5 rounded-lg bg-[#161512]">
+            {(['game', 'progress'] as const).map((p) => (
+              <button
+                key={p}
+                disabled={scanning}
+                onClick={() => setPane(p)}
+                className={`px-2 py-1 rounded-md text-[11px] font-bold cursor-pointer transition disabled:opacity-50 ${
+                  pane === p ? 'bg-[#2c2a26] text-white ring-1 ring-white/15' : 'text-zinc-400'
+                }`}
+              >
+                {p === 'game' ? 'Board' : 'Progress'}
+              </button>
+            ))}
+          </div>
+        }
+      />
+
       {/* Left: choose a game */}
-      <div className="w-[300px] xl:w-[330px] shrink-0 bg-[#1d1c19] border-r border-white/[0.07] flex flex-col p-3.5 gap-3 overflow-y-auto">
+      <ResponsiveSidebar
+        open={drawerOpen}
+        onClose={() => setDrawerOpen(false)}
+        title="Games & Import"
+        desktopWidthClass="lg:w-[300px] xl:w-[330px]"
+        className="p-3.5 gap-3 overflow-y-auto"
+      >
         <div>
-          <h2 className="text-sm font-bold text-white flex items-center gap-1.5">
+          <h2 className="hidden lg:flex text-sm font-bold text-white items-center gap-1.5">
             <FileSearch className="w-4 h-4 text-[#81b64c]" /> Game Review
           </h2>
-          <p className="text-[11px] text-zinc-400">
-            Pull in your Chess.com games, find where they went wrong, and turn mistakes into puzzles.
+          <p className="text-xs text-zinc-400">
+            Load a game, see where it turned, then practise the moves you missed.
           </p>
         </div>
 
@@ -721,8 +866,11 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
             <button
               key={p}
               disabled={scanning}
-              onClick={() => setPane(p)}
-              className={`py-1.5 rounded-md text-[11px] font-bold cursor-pointer transition disabled:opacity-50 ${
+              onClick={() => {
+                setPane(p);
+                setDrawerOpen(false);
+              }}
+              className={`py-1.5 rounded-md text-xs font-bold cursor-pointer transition disabled:opacity-50 ${
                 pane === p ? 'bg-[#2c2a26] text-white ring-1 ring-white/15' : 'text-zinc-400 hover:text-zinc-200'
               }`}
             >
@@ -740,11 +888,11 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
           onOpenPgn={openPgn}
           onOpenSaved={openSaved}
         />
-        {errorMsg && <p className="text-[11px] text-rose-400">{errorMsg}</p>}
+        {errorMsg && <p className="text-xs text-rose-400">{errorMsg}</p>}
 
         {/* Depth + progress */}
         <div className="space-y-2 pt-2 border-t border-white/[0.07]">
-          <div className="flex items-center justify-between text-[11px] text-zinc-400">
+          <div className="flex items-center justify-between text-xs text-zinc-400">
             <span>Analysis depth</span>
             <div className="flex gap-1">
               {[
@@ -768,7 +916,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
           </div>
 
           {staleGrading && game && !scanning && (
-            <div className="rounded-lg bg-amber-500/10 border border-amber-500/30 p-2 text-[10px] text-amber-200 leading-snug space-y-1.5">
+            <div className="rounded-lg bg-amber-500/10 border border-amber-500/30 p-2 text-[11px] text-amber-200 leading-snug space-y-1.5">
               <div>This saved review used the older shallow grader. Re-analyse for Chess.com-aligned move labels &amp; middlegame notes.</div>
               <button
                 onClick={() => void openGame(game, { force: true })}
@@ -801,7 +949,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
           {game && !scanning && (
             <button
               onClick={() => void openGame(game, { force: true })}
-              className="w-full py-2 rounded-xl bg-[#252420] hover:bg-[#2e2c28] text-zinc-300 text-[11px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+              className="w-full py-2 rounded-xl bg-[#252420] hover:bg-[#2e2c28] text-zinc-300 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
             >
               <RefreshCw className="w-3.5 h-3.5" /> Re-analyse at {depth <= 10 ? 'quick' : depth <= 12 ? 'standard' : 'deep'} depth ({depth})
             </button>
@@ -812,16 +960,16 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
         {analysed && (
           <div className="grid grid-cols-2 gap-2">
             <div className="p-2.5 rounded-xl bg-[#252420] border border-white/[0.06] text-center">
-              <div className="text-[10px] uppercase font-bold text-zinc-400">You</div>
+              <div className="text-[11px] uppercase font-bold text-zinc-400">You</div>
               <div className="text-xl font-black font-mono text-white mt-0.5">
                 {myAcc !== null ? `${myAcc}%` : '—'}
               </div>
               {game?.siteAccuracy !== undefined && (
-                <div className="text-[10px] text-zinc-500 mt-0.5">Chess.com: {game.siteAccuracy}%</div>
+                <div className="text-[11px] text-zinc-500 mt-0.5">Chess.com: {game.siteAccuracy}%</div>
               )}
             </div>
             <div className="p-2.5 rounded-xl bg-[#252420] border border-white/[0.06] text-center">
-              <div className="text-[10px] uppercase font-bold text-zinc-400">Opponent</div>
+              <div className="text-[11px] uppercase font-bold text-zinc-400">Opponent</div>
               <div className="text-xl font-black font-mono text-white mt-0.5">
                 {oppAcc !== null ? `${oppAcc}%` : '—'}
               </div>
@@ -829,7 +977,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
           </div>
         )}
         {analysed && (
-          <div className="rounded-xl bg-[#22211d] border border-white/[0.05] p-2.5 grid grid-cols-2 gap-x-3 gap-y-1 text-[11px]">
+          <div className="rounded-xl bg-[#22211d] border border-white/[0.05] p-2.5 grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
             <div className="flex justify-between"><span className="text-teal-300 font-semibold">!! Brilliant</span><span className="font-mono font-bold">{summary.counts.brilliant}</span></div>
             <div className="flex justify-between"><span className="text-sky-400 font-semibold">! Great</span><span className="font-mono font-bold">{summary.counts.great}</span></div>
             <div className="flex justify-between"><span className="text-[#81b64c] font-semibold">★ Best</span><span className="font-mono font-bold">{summary.counts.best}</span></div>
@@ -841,7 +989,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
             <div className="flex justify-between"><span className="text-[#c4a46c] font-semibold">Book</span><span className="font-mono font-bold">{summary.counts.book}</span></div>
           </div>
         )}
-      </div>
+      </ResponsiveSidebar>
 
       {pane === 'progress' ? (
         <ProgressView
@@ -853,9 +1001,32 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
         />
       ) : (
         <>
+      {errorMsg && !scanning && (
+        <div role="alert" className="lg:hidden shrink-0 m-2.5 mb-0 flex items-center justify-between gap-3 rounded-xl bg-rose-500/15 border border-rose-500/40 p-3 text-[13px] text-rose-100">
+          <span>{errorMsg}</span>
+          {game && (
+            <button
+              onClick={() => void openGame(game, { force: true })}
+              className="shrink-0 px-3 py-2 rounded-lg bg-[#2c2a26] hover:bg-[#383631] text-white text-xs font-bold cursor-pointer"
+            >
+              Try again
+            </button>
+          )}
+        </div>
+      )}
+      {recap && !scanning && !sandboxFen && <div className="lg:hidden shrink-0">{recapCard}</div>}
       {/* Center Board Stage (Chess.com style: top player bar · board+eval · bottom player bar) */}
-      <div className="flex-1 flex flex-col items-center justify-center p-4 min-w-0 bg-[#161512]">
-        <div className="w-full max-w-[min(76vh,650px)] flex flex-col gap-2">
+      <div className="shrink-0 lg:flex-1 flex flex-col items-center lg:justify-center p-2.5 sm:p-4 min-w-0 bg-[#161512]">
+        <div className="w-full max-w-[min(62dvh,560px)] lg:max-w-[min(76vh,650px)] flex flex-col gap-1.5 sm:gap-2">
+          {!game && !scanning && (
+            <button
+              type="button"
+              onClick={() => setDrawerOpen(true)}
+              className="lg:hidden w-full py-2.5 px-3 rounded-xl bg-[#81b64c]/15 hover:bg-[#81b64c]/25 border border-[#81b64c]/40 text-[#9ad163] text-xs font-extrabold flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <FileSearch className="w-4 h-4" /> Choose or import a game to review
+            </button>
+          )}
           {/* Active playback or sandbox banner (only shown when animating or exploring What-If) */}
           {(playback || sandboxFen) && (
             <div className="flex items-center justify-between px-3 py-1.5 rounded-xl bg-[#21201d] border border-white/[0.07]">
@@ -873,7 +1044,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
                   <span className="font-mono text-zinc-200 truncate">{playback.sans.join(' ')}</span>
                   <button
                     onClick={stopPlayback}
-                    className="ml-auto px-2 py-0.5 rounded bg-[#2e2c28] hover:bg-[#3c3934] text-white text-[10px] font-bold flex items-center gap-1 cursor-pointer shrink-0"
+                    className="ml-auto px-2 py-0.5 rounded bg-[#2e2c28] hover:bg-[#3c3934] text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer shrink-0"
                   >
                     <RotateCcw className="w-3 h-3" /> Back
                   </button>
@@ -883,13 +1054,13 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
                   <span className="px-2 py-0.5 rounded bg-sky-500/20 text-sky-300 font-bold flex items-center gap-1">
                     <GitBranch className="w-3.5 h-3.5" /> Try it yourself
                   </span>
-                  <span className="text-zinc-300 text-[11px]">Drag pieces to test lines with Stockfish 19</span>
+                  <span className="text-zinc-300 text-xs">Drag pieces to test lines with Stockfish 19</span>
                   <button
                     onClick={() => {
                       setSandboxFen(null);
                       setSandboxLastMove(null);
                     }}
-                    className="ml-auto px-2 py-0.5 rounded bg-[#2e2c28] hover:bg-[#3c3934] text-white text-[10px] font-bold flex items-center gap-1 cursor-pointer"
+                    className="ml-auto px-2 py-0.5 rounded bg-[#2e2c28] hover:bg-[#3c3934] text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer"
                   >
                     <RotateCcw className="w-3 h-3" /> Back to game
                   </button>
@@ -899,7 +1070,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
           )}
 
           {/* Top Player Bar */}
-          <div className="pl-7">
+          <div className="pl-6 sm:pl-7">
             <PlayerBar
               side={orientation === 'white' ? 'b' : 'w'}
               name={orientation === 'white' ? game?.black ?? 'Black' : game?.white ?? 'White'}
@@ -910,11 +1081,11 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
             />
           </div>
 
-          <div className="flex gap-2.5 items-stretch">
+          <div className="flex gap-1.5 sm:gap-2.5 items-stretch">
             <div className="self-stretch flex">
               <EvalBar score={activeEval} orientation={orientation} />
             </div>
-            <div className="flex-1">
+            <div className="flex-1 min-w-0">
               <ChessBoardStage
                 fen={displayedFen}
                 orientation={orientation}
@@ -942,7 +1113,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
           </div>
 
           {/* Bottom Player Bar */}
-          <div className="pl-7">
+          <div className="pl-6 sm:pl-7">
             <PlayerBar
               side={orientation === 'white' ? 'w' : 'b'}
               name={orientation === 'white' ? game?.white ?? 'White' : game?.black ?? 'Black'}
@@ -953,19 +1124,40 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
             />
           </div>
 
+          {/* Mobile quick transport bar right under the board for one-thumb scrubbing */}
+          {moves.length > 0 && (
+            <div className="lg:hidden pl-6 sm:pl-7 pt-0.5">
+              <TransportBar
+                canPrev={viewPly > 0}
+                canNext={viewPly < moves.length}
+                autoPlaying={autoPlaying}
+                onFirst={() => jumpTo(0)}
+                onPrev={() => jumpTo(Math.max(0, viewPly - 1))}
+                onTogglePlay={() => {
+                  stopPlayback();
+                  setShowingBest(false);
+                  setSandboxFen(null);
+                  setAutoPlaying((a) => !a);
+                }}
+                onNext={() => jumpTo(Math.min(moves.length, viewPly + 1))}
+                onLast={() => jumpTo(moves.length)}
+              />
+            </div>
+          )}
+
           {/* Subtle Board Overlay & Utility Strip */}
-          <div className="flex items-center justify-between pl-7 pt-0.5">
+          <div className="flex flex-wrap items-center justify-between gap-1.5 pl-6 sm:pl-7 pt-0.5">
             <div className="flex items-center gap-1.5">
               <button
                 onClick={() => setOrientation((o) => (o === 'white' ? 'black' : 'white'))}
-                className="flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold bg-[#22211d] hover:bg-[#2d2b27] border border-white/[0.08] text-zinc-300 cursor-pointer"
+                className="flex items-center gap-1 px-2 py-1 rounded-md text-xs font-semibold bg-[#22211d] hover:bg-[#2d2b27] border border-white/[0.08] text-zinc-300 cursor-pointer"
                 title="Flip board (F)"
               >
                 <FlipVertical2 className="w-3.5 h-3.5" /> Flip
               </button>
               <button
                 onClick={() => setShowBoardVision(!showBoardVision)}
-                className={`flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold border cursor-pointer ${
+                className={`flex items-center gap-1 px-2 py-1 rounded-md text-xs font-semibold border cursor-pointer ${
                   showBoardVision
                     ? 'bg-rose-500/20 border-rose-500/50 text-rose-300'
                     : 'bg-[#22211d] border-white/[0.08] text-zinc-400 hover:text-zinc-200'
@@ -975,7 +1167,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
               </button>
               <button
                 onClick={() => setShowPawnGeometry(!showPawnGeometry)}
-                className={`flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold border cursor-pointer ${
+                className={`flex items-center gap-1 px-2 py-1 rounded-md text-xs font-semibold border cursor-pointer ${
                   showPawnGeometry
                     ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300'
                     : 'bg-[#22211d] border-white/[0.08] text-zinc-400 hover:text-zinc-200'
@@ -984,17 +1176,17 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
                 <Compass className="w-3.5 h-3.5" /> Geometry
               </button>
             </div>
-            {notice && <span className="text-[11px] text-[#9ad163] font-semibold truncate">{notice}</span>}
+            {notice && <span className="text-xs text-[#9ad163] font-semibold truncate">{notice}</span>}
           </div>
         </div>
       </div>
 
       {/* Right: Chess.com-Style Game Review Panel */}
-      <div className="w-[345px] xl:w-[375px] shrink-0 bg-[#1e1d1a] border-l border-white/[0.07] flex flex-col min-h-0">
+      <div className="w-full lg:w-[345px] xl:w-[375px] shrink-0 bg-[#1e1d1a] border-t lg:border-t-0 lg:border-l border-white/[0.07] flex flex-col lg:min-h-0">
         {/* Panel Header: Review · Summary toggle */}
         <div className="px-3 py-2 bg-[#1b1a17] border-b border-white/[0.07] flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 text-xs font-extrabold text-white">
-            <span className="w-5 h-5 rounded-full bg-[#81b64c]/20 text-[#9ad163] inline-flex items-center justify-center text-[11px]">
+            <span className="w-5 h-5 rounded-full bg-[#81b64c]/20 text-[#9ad163] inline-flex items-center justify-center text-xs">
               ★
             </span>
             Game Review
@@ -1005,7 +1197,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
                 key={t}
                 onClick={() => setRightTab(t)}
                 disabled={t === 'report' && !analysed}
-                className={`px-2.5 py-1 rounded-md text-[10px] font-bold cursor-pointer transition disabled:opacity-35 ${
+                className={`px-2.5 py-1 rounded-md text-[11px] font-bold cursor-pointer transition disabled:opacity-35 ${
                   rightTab === t ? 'bg-[#2c2a26] text-white ring-1 ring-white/15' : 'text-zinc-400 hover:text-zinc-200'
                 }`}
               >
@@ -1018,16 +1210,16 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
         {/* Live Top-3 Stockfish MultiPV Lines when exploring What-If Sandbox */}
         {sandboxFen && (
           <div className="p-3 border-b border-white/[0.07] bg-[#1b1a17] space-y-1.5">
-            <div className="text-[10px] font-bold uppercase tracking-wider text-sky-400">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-sky-400">
               Live Stockfish 19 lines
             </div>
             {sandboxLines.length === 0 ? (
-              <div className="text-[11px] text-zinc-500 animate-pulse">Calculating top 3 lines...</div>
+              <div className="text-xs text-zinc-500 animate-pulse">Calculating top 3 lines...</div>
             ) : (
               sandboxLines.map((ln) => (
                 <div
                   key={ln.multipv}
-                  className="flex items-center gap-2 text-[11px] font-mono bg-[#23221e] px-2 py-1 rounded-md border border-white/[0.05]"
+                  className="flex items-center gap-2 text-xs font-mono bg-[#23221e] px-2 py-1 rounded-md border border-white/[0.05]"
                 >
                   <span className="font-bold text-[#9ad163] w-11 shrink-0">{formatEvalScore(ln.score)}</span>
                   <span className="text-zinc-200 truncate">{formatPvToSan(sandboxFen, ln.pv)}</span>
@@ -1038,6 +1230,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
         )}
 
         {/* Chess.com Coach Speech Bubble + Explain · Best · Next */}
+        {recap && !scanning && !sandboxFen ? <div className="hidden lg:block">{recapCard}</div> : (
         <ReviewCoachCard
           activeMove={activeMove}
           activeEval={activeEval}
@@ -1057,13 +1250,14 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
           onSavePuzzle={async (m) => {
             await savePuzzle(m);
             onNemesisUpdated();
-            setNotice('Saved this position to Nemesis Deck.');
+            setNotice('Saved to My Mistakes.');
           }}
           scanning={scanning}
           hasGame={!!game}
           isAtStart={viewPly === 0}
           openingName={opening?.name}
         />
+        )}
 
         {/* Scrollable Move List OR Full Coach Summary */}
         {rightTab === 'report' && analysed ? (
@@ -1082,13 +1276,19 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
             onPractice={() => setActiveTab('nemesis')}
           />
         ) : (
-          <MoveListPanel moves={moves} activePly={viewPly} onSelectPly={jumpTo} />
+          <MoveListPanel
+            moves={moves}
+            activePly={viewPly}
+            onSelectPly={jumpTo}
+            className="max-h-56 lg:max-h-none"
+            emptyText="Pick a game to review..."
+          />
         )}
 
         {/* Bottom Dock: Advantage Graph + 5-Button Transport Bar + Spar */}
         <div className="p-3 border-t border-white/[0.07] bg-[#22211d] space-y-2.5">
           {opening?.name && (
-            <div className="text-[10px] text-zinc-400 truncate flex items-center gap-1.5">
+            <div className="text-[11px] text-zinc-400 truncate flex items-center gap-1.5">
               <span className="text-[#c4a46c] font-bold">Opening:</span>
               <span className="text-zinc-200 truncate">{opening.name}</span>
             </div>
@@ -1096,29 +1296,27 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
 
           <AdvantageGraph moves={moves} viewPly={viewPly} onJump={jumpTo} />
 
-          <TransportBar
-            canPrev={viewPly > 0}
-            canNext={viewPly < moves.length}
-            autoPlaying={autoPlaying}
-            onFirst={() => jumpTo(0)}
-            onPrev={() => jumpTo(Math.max(0, viewPly - 1))}
-            onTogglePlay={() => {
-              stopPlayback();
-              setShowingBest(false);
-              setSandboxFen(null);
-              setAutoPlaying((a) => !a);
-            }}
-            onNext={() => jumpTo(Math.min(moves.length, viewPly + 1))}
-            onLast={() => jumpTo(moves.length)}
-          />
-
-          {puzzleMoves.length > 0 && !scanning && (
-            <button
-              onClick={() => {
+          <div className="hidden lg:block">
+            <TransportBar
+              canPrev={viewPly > 0}
+              canNext={viewPly < moves.length}
+              autoPlaying={autoPlaying}
+              onFirst={() => jumpTo(0)}
+              onPrev={() => jumpTo(Math.max(0, viewPly - 1))}
+              onTogglePlay={() => {
                 stopPlayback();
-                setAutoPlaying(false);
-                setRetrying(true);
+                setShowingBest(false);
+                setSandboxFen(null);
+                setAutoPlaying((a) => !a);
               }}
+              onNext={() => jumpTo(Math.min(moves.length, viewPly + 1))}
+              onLast={() => jumpTo(moves.length)}
+            />
+          </div>
+
+          {puzzleMoves.length > 0 && !scanning && !recap && (
+            <button
+              onClick={startRetry}
               className="w-full py-2.5 rounded-xl bg-[#81b64c] hover:bg-[#8fc455] text-[#161512] text-xs font-extrabold flex items-center justify-center gap-1.5 transition cursor-pointer"
             >
               <RotateCcw className="w-4 h-4" /> Retry your {puzzleMoves.length} mistake{puzzleMoves.length === 1 ? '' : 's'}
@@ -1130,7 +1328,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
             disabled={moves.length === 0}
             className="w-full py-2.5 rounded-xl bg-[#2c2a26] hover:bg-[#383631] disabled:opacity-40 text-zinc-100 text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer"
           >
-            <Swords className="w-4 h-4 text-[#81b64c]" /> Spar This Position vs Stockfish
+            <Swords className="w-4 h-4 text-[#81b64c]" /> Play this position against Stockfish
           </button>
         </div>
       </div>

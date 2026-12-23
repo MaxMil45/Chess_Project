@@ -169,10 +169,13 @@ function generateCandidateFen(): {
  * Filters out dead/losing-for-White positions and prefers sharp positions where
  * precision matters (sharpness >= 10% or clear winning/drawing race).
  */
-export async function generateVerifiedPawnRace(): Promise<PawnRacePuzzle> {
+export async function generateVerifiedPawnRace(
+  isCancelled?: () => boolean
+): Promise<PawnRacePuzzle | null> {
   let bestFallback: PawnRacePuzzle | null = null;
 
   for (let attempt = 0; attempt < 10; attempt++) {
+    if (isCancelled?.()) return null;
     const cand = generateCandidateFen();
     if (!cand) continue;
 
@@ -181,6 +184,7 @@ export async function generateVerifiedPawnRace(): Promise<PawnRacePuzzle> {
       depth: 12,
       multipv: 2,
     });
+    if (isCancelled?.()) return null;
     if (!analysis.lines[0]) continue;
 
     const whiteWinPct = evalToWhiteWinPercent(analysis.lines[0].score);

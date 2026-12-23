@@ -49,13 +49,21 @@ export function scheduleNextReview(
   };
 }
 
+/** After a failed try the player understood: learn it again from the start, beginning tomorrow. */
+export function relearnTomorrow(
+  current: Pick<SRSState, 'intervalDays' | 'easeFactor' | 'reps' | 'lapses'>,
+  now = Date.now()
+): SRSState {
+  return { ...scheduleNextReview(current, 'again', now), intervalDays: 1, dueAt: now + DAY_MS };
+}
+
 export function formatDueRelative(dueAt: number, now = Date.now()): string {
   const diff = dueAt - now;
   if (diff <= 0) return 'Due now';
   const mins = Math.round(diff / 60000);
-  if (mins < 60) return `in ${mins}m`;
+  if (mins < 60) return `in ${mins} min`;
   const hrs = Math.round(mins / 60);
-  if (hrs < 24) return `in ${hrs}h`;
+  if (hrs < 24) return `in ${hrs} hour${hrs === 1 ? '' : 's'}`;
   const days = Math.round(hrs / 24);
-  return `in ${days}d`;
+  return days === 1 ? 'tomorrow' : `in ${days} days`;
 }

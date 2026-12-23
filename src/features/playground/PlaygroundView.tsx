@@ -10,17 +10,25 @@ import {
   ClipboardPaste,
   Copy,
   Cpu,
+  Eye,
+  FileSearch,
   FlipVertical2,
   Lightbulb,
   Link2,
   LogOut,
   RotateCcw,
+  Shield,
   Undo2,
   Users,
 } from 'lucide-react';
 import { ChessBoardStage, type BoardArrow } from '../../components/board/ChessBoardStage';
 import { EvalBar } from '../../components/board/EvalBar';
+import { detectImmediateThreats } from '../../analysis/tacticalMotifs';
+import { hashText } from '../review/analyzeGame';
+import { shortcutBlocked } from '../../utils/shortcuts';
+import type { ImportedGame } from '../review/chesscom';
 import { stockfishEngine } from '../../engine/stockfishController';
+import { keepRowInView } from '../../utils/scroll';
 import { formatEvalScore } from '../../engine/moveClassifier';
 import { loadOpeningTree, type NameEntry, type OpeningTree } from '../../data/openingTree';
 import { getOpeningInfo } from '../../data/openingEncyclopedia';
@@ -32,6 +40,7 @@ import {
   emptyState,
   fenAtCursor,
   gameStatus,
+  resultFor,
   parsePosition,
   playMove,
   replay,
@@ -60,7 +69,9 @@ import {
 interface PlaygroundViewProps {
   /** Room code from a shared link (?room=CODE). */
   initialRoom?: string | null;
+  onConsumeInitialRoom?: () => void;
   onPracticeOpening: () => void;
+  onReviewGame?: (game: ImportedGame) => void;
 }
 
 const NAME_KEY = 'kf-player-name';
@@ -75,33 +86,46 @@ function loadSavedBoard(): BoardState {
 }
 const CLIENT_ID = crypto.randomUUID();
 
+/** With engine lines off: how deep each position is searched in advance, and how long it must stay on the board first. */
+const PREPARE_DEPTH = 10;
+const PREPARE_DELAY_MS = 300;
+
 const btn =
   'px-2.5 py-1.5 rounded-lg bg-[#262522] hover:bg-[#33312d] text-zinc-200 text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed';
 const card = 'rounded-2xl bg-[#1f1e1a] border border-white/[0.07] p-4 space-y-3';
 
 function pvToSan(fen: string, pv: string[], max = 8): string {
-  const chess = new Chess(fen);
-  const out: string[] = [];
-  for (const uci of pv.slice(0, max)) {
-    const mv = tryMoveUci(chess, uci);
-    if (!mv) break;
-    out.push(mv.san);
+  try {
+    const chess = new Chess(fen);
+    const out: string[] = [];
+    for (const uci of pv.slice(0, max)) {
+      const mv = tryMoveUci(chess, uci);
+      if (!mv) break;
+      out.push(mv.san);
+    }
+    return out.join(' ');
+  } catch {
+    return '';
   }
-  return out.join(' ');
 }
 
-function defaultName(account: string | undefined): string {
+function defaultName(): string {
   try {
     const saved = localStorage.getItem(NAME_KEY);
-    if (saved?.trim()) return saved.trim();
+    if (saved?.trim()) return saved.trim().slice(0, 30);
   } catch {
     /* storage blocked */
   }
-  return account || `Guest ${CLIENT_ID.slice(0, 4).toUpperCase()}`;
+  return `Guest ${CLIENT_ID.slice(0, 4).toUpperCase()}`;
 }
 
-export const PlaygroundView: React.FC<PlaygroundViewProps> = ({ initialRoom = null, onPracticeOpening }) => {
-  const { boardTheme, showEvalBar, defaultAccount } = useAppStore();
+export const PlaygroundView: React.FC<PlaygroundViewProps> = ({
+  initialRoom = null,
+  onConsumeInitialRoom,
+  onPracticeOpening,
+  onReviewGame,
+}) => {
+  const { boardTheme, showEvalBar, showBoardVision, setShowBoardVision } = useAppStore();
 
   // ── board ──
   const [board, setBoard] = useState<BoardState>(loadSavedBoard);
@@ -124,8 +148,9 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({ initialRoom = nu
   const [bestWanted, setBestWanted] = useState('');
   const [vsEngine, setVsEngine] = useState(false);
   const [engineColor, setEngineColor] = useState<Color>('b');
-  const [elo, setElo] = useState(1600);
+  const [elo, setElo] = useState(1200);
   const [thinking, setThinking] = useState(false);
+  const [showThreats, setShowThreats] = useState(false);
 
   // ── openings ──
   const [tree, setTree] = useState<OpeningTree | null>(null);
@@ -136,13 +161,23 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({ initialRoom = nu
   const [copied, setCopied] = useState('');
 
   // ── room ──
-  const [playerName, setPlayerName] = useState(() => defaultName(defaultAccount?.username));
+  const [playerName, setPlayerName] = useState(() => defaultName());
   const [roomCode, setRoomCode] = useState<string | null>(null);
-  const [joinInput, setJoinInput] = useState('');
+  const [pendingInvite, setPendingInvite] = useState<string | null>(() => {
+    if (!initialRoom || !roomsConfigured()) return null;
+    const code = normalizeRoomCode(initialRoom);
+    return isValidRoomCode(code) ? code : null;
+  });
+  const [joinInput, setJoinInput] = useState(() =>
+    initialRoom ? normalizeRoomCode(initialRoom) : ''
+  );
   const [roomStatus, setRoomStatus] = useState<RoomStatus | null>(null);
   const [roomError, setRoomError] = useState('');
+  const [copyError, setCopyError] = useState('');
   const [members, setMembers] = useState<RoomMember[]>([]);
   const connRef = useRef<RoomConnection | null>(null);
+  const roomReqRef = useRef(0);
+  const mountedRef = useRef(true);
   const syncRef = useRef<SyncedState>({ ...board, rev: 0, by: '' });
   const inRoom = roomCode !== null;
 
@@ -222,7 +257,8 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({ initialRoom = nu
 
   // Keep the active move visible in the scrollable move list.
   useEffect(() => {
-    activeMoveRef.current?.scrollIntoView({ block: 'nearest' });
+    const row = activeMoveRef.current;
+    keepRowInView(row?.closest<HTMLElement>('.overflow-y-auto'), row);
   }, [board.cursor]);
 
   // Keyboard: ←/Backspace and → to step, Home/End to jump, Ctrl/Cmd+Z to take back or undo.
@@ -230,7 +266,9 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({ initialRoom = nu
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
       if (t?.closest('input, textarea, select, [contenteditable="true"]')) return;
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
+      const undoKey = (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey;
+      if (!undoKey && shortcutBlocked(e)) return;
+      if (undoKey) {
         if (undoState) commit(undoState.board);
         else handleTakeBack();
       } else if (e.key === 'ArrowLeft' || e.key === 'Backspace') {
@@ -277,45 +315,61 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({ initialRoom = nu
     }).filter((child) => child.san);
   }, [tree, board, fen, status, turn]);
 
-  // Continuous engine lines for the position on the board.
+  // Continuous engine lines for the position on the board. A single move is analysed at once; only
+  // quick scrubbing through positions waits for the board to settle.
+  // With the lines switched off, one short search per position is kept ready, so switching them on has
+  // something to show at once.
+  const lastLinesAt = useRef(0);
+  const findingBest = useRef(false);
+  const reached = useRef({ fen: '', depth: 0 });
   useEffect(() => {
-    if (!showLines || thinking || status) return;
+    if (thinking || status) return;
+    if (!showLines) {
+      stockfishEngine.stop();
+      const known = reached.current.fen === fen && reached.current.depth >= PREPARE_DEPTH;
+      if (known || inRoom || (vsEngine && turn === engineColor)) return;
+    }
     let stale = false;
+    const now = performance.now();
+    const settle = !showLines ? PREPARE_DELAY_MS : now - lastLinesAt.current < 250 ? 120 : 0;
+    lastLinesAt.current = now;
+    const show = (ls: EngineLine[]) => {
+      const depth = ls[0]?.depth ?? 0;
+      // A new search starts again at depth 1: keep the deeper lines until it has caught up.
+      if (stale || (reached.current.fen === fen && depth < reached.current.depth)) return;
+      reached.current = { fen, depth };
+      setLines(ls);
+      setLinesFen(fen);
+    };
     const timer = window.setTimeout(() => {
+      if (!showLines && findingBest.current) return;
       void stockfishEngine
         .analyze({
           fen,
-          depth: 18,
+          depth: showLines ? 18 : PREPARE_DEPTH,
           multipv: 3,
-          onUpdate: (ls) => {
-            if (stale) return;
-            setLines(ls);
-            setLinesFen(fen);
-          },
+          onUpdate: showLines ? show : undefined,
         })
-        .then((res) => {
-          if (stale) return;
-          setLines(res.lines);
-          setLinesFen(fen);
-        })
+        .then((res) => show(res.lines))
         .catch(() => {});
-    }, 120);
+    }, settle);
     return () => {
       stale = true;
       window.clearTimeout(timer);
     };
-  }, [fen, showLines, thinking, status]);
-
-  useEffect(() => {
-    if (!showLines) stockfishEngine.stop();
-  }, [showLines]);
+    // `turn` and the opponent settings only matter together with the position.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fen, showLines, thinking, status, vsEngine, engineColor, inRoom]);
 
   const shownLines = linesFen === fen ? lines : [];
 
   // Stockfish as the opponent (solo only).
   const boardRef = useRef(board);
   boardRef.current = board;
+  const [engineFailed, setEngineFailed] = useState(false);
+  const [engineRetry, setEngineRetry] = useState(0);
   useEffect(() => {
+    setEngineFailed(false);
     if (!vsEngine || inRoom || !atEnd || status || turn !== engineColor || thinking) return;
     const snapshot = board;
     setThinking(true);
@@ -325,11 +379,13 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({ initialRoom = nu
         if (!move || boardRef.current !== snapshot) return;
         applyMove(snapshot, move.slice(0, 2), move.slice(2, 4), move[4]);
       })
-      .catch(() => {})
+      .catch(() => {
+        if (mountedRef.current && boardRef.current === snapshot) setEngineFailed(true);
+      })
       .finally(() => setThinking(false));
     // Deliberately keyed on the position, not on `board`/`elo`, so it fires once per turn.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [vsEngine, inRoom, atEnd, status, turn, engineColor, fen]);
+  }, [vsEngine, inRoom, atEnd, status, turn, engineColor, fen, engineRetry]);
 
   const showBestMove = async () => {
     if (showLines) {
@@ -339,8 +395,15 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({ initialRoom = nu
       return;
     }
     const target = fen;
-    const res = await stockfishEngine.analyze({ fen: target, depth: 16, multipv: 1 });
-    if (res.bestMove) setBestArrow({ fen: target, uci: res.bestMove });
+    findingBest.current = true;
+    try {
+      const res = await stockfishEngine.analyze({ fen: target, depth: 16, multipv: 1 });
+      if (res.bestMove && mountedRef.current) setBestArrow({ fen: target, uci: res.bestMove });
+    } catch {
+      /* ignore engine error */
+    } finally {
+      findingBest.current = false;
+    }
   };
 
   // Lines arrived for a position where "Best move" was waiting on them.
@@ -351,10 +414,19 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({ initialRoom = nu
     }
   }, [bestWanted, fen, shownLines]);
 
-  const arrows: BoardArrow[] = [];
-  if (bestArrow && bestArrow.fen === fen) {
-    arrows.push({ from: bestArrow.uci.slice(0, 2), to: bestArrow.uci.slice(2, 4), color: '#81b64c' });
-  }
+  const arrows = useMemo(() => {
+    const list: BoardArrow[] = [];
+    if (showThreats && !status) {
+      const oppColor: Color = turn === 'w' ? 'b' : 'w';
+      for (const t of detectImmediateThreats(fen, oppColor).filter((x) => x.severity !== 'pawn').slice(0, 3)) {
+        list.push({ from: t.attackerSq, to: t.targetSq, color: '#ef4444', label: '!' });
+      }
+    }
+    if (bestArrow && bestArrow.fen === fen) {
+      list.push({ from: bestArrow.uci.slice(0, 2), to: bestArrow.uci.slice(2, 4), color: '#81b64c' });
+    }
+    return list;
+  }, [showThreats, status, turn, fen, bestArrow]);
   const bestSan = bestArrow && bestArrow.fen === fen ? uciToSan(fen, bestArrow.uci) : '';
   const lastPly = board.cursor > 0 ? plies[board.cursor - 1] : null;
   const lastMove: [string, string] | null = lastPly ? [lastPly.uci.slice(0, 2), lastPly.uci.slice(2, 4)] : null;
@@ -373,12 +445,31 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({ initialRoom = nu
   };
 
   const copy = async (label: string, text: string) => {
+    setCopyError('');
     try {
       await navigator.clipboard.writeText(text);
       setCopied(label);
       window.setTimeout(() => setCopied(''), 1500);
     } catch {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        const ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+        if (ok) {
+          setCopied(label);
+          window.setTimeout(() => setCopied(''), 1500);
+          return;
+        }
+      } catch {
+        /* fallback failed */
+      }
       setCopied('');
+      setCopyError('Could not copy to clipboard in this browser context.');
     }
   };
 
@@ -391,6 +482,7 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({ initialRoom = nu
   };
 
   const leaveRoom = useCallback(async () => {
+    roomReqRef.current += 1;
     const conn = connRef.current;
     connRef.current = null;
     setRoomCode(null);
@@ -403,6 +495,9 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({ initialRoom = nu
   const enterRoom = useCallback(
     async (code: string, creating: boolean) => {
       if (connRef.current) await leaveRoom();
+      const myReq = ++roomReqRef.current;
+      setPendingInvite(null);
+      onConsumeInitialRoom?.();
       setRoomError('');
       setVsEngine(false);
       // The creator's board wins. A joiner adopts whatever the room already has; if the room is
@@ -417,35 +512,38 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({ initialRoom = nu
       }
       setRoomCode(code);
       setUrlRoom(code);
+      const cleanName = playerName.trim().slice(0, 30) || 'Guest';
       try {
-        localStorage.setItem(NAME_KEY, playerName.trim());
+        localStorage.setItem(NAME_KEY, cleanName);
       } catch {
         /* storage blocked */
       }
       try {
-        connRef.current = await joinRoom(
+        const conn = await joinRoom(
           code,
-          { clientId: CLIENT_ID, name: playerName.trim() || 'Guest' },
+          { clientId: CLIENT_ID, name: cleanName },
           {
             getState: () => syncRef.current,
             onState: (incoming) => {
+              if (!mountedRef.current || myReq !== roomReqRef.current) return;
               if (!isNewer(incoming, syncRef.current)) return;
-              const prev = syncRef.current;
-              syncRef.current = incoming;
-              const next: BoardState = {
+              const safeBoard = sanitizeBoard({
                 startFen: incoming.startFen,
                 moves: incoming.moves,
                 cursor: incoming.cursor,
-              };
-              setBoard(next);
+              });
+              if (!safeBoard) return;
+              const prev = syncRef.current;
+              syncRef.current = { ...safeBoard, rev: incoming.rev, by: incoming.by };
+              setBoard(safeBoard);
               setUndoState(null);
               // A single new move from the other player: play its sound.
               if (
-                incoming.cursor === prev.cursor + 1 &&
-                incoming.startFen === prev.startFen &&
-                incoming.moves.length >= incoming.cursor
+                safeBoard.cursor === prev.cursor + 1 &&
+                safeBoard.startFen === prev.startFen &&
+                safeBoard.moves.length >= safeBoard.cursor
               ) {
-                const played = replay(next)[incoming.cursor - 1];
+                const played = replay(safeBoard)[safeBoard.cursor - 1];
                 if (played) {
                   const chess = new Chess(played.fenBefore);
                   const mv = tryMoveUci(chess, played.uci);
@@ -453,33 +551,62 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({ initialRoom = nu
                 }
               }
             },
-            onMembers: setMembers,
+            onMembers: (m) => {
+              if (mountedRef.current && myReq === roomReqRef.current) setMembers(m);
+            },
             onStatus: (s, message) => {
+              if (!mountedRef.current || myReq !== roomReqRef.current) return;
               setRoomStatus(s);
               if (s === 'error') setRoomError(message ?? 'Connection problem.');
             },
           }
         );
+        if (!mountedRef.current || myReq !== roomReqRef.current) {
+          await conn.leave();
+          return;
+        }
+        connRef.current = conn;
       } catch (err) {
+        if (!mountedRef.current || myReq !== roomReqRef.current) return;
         setRoomStatus('error');
         setRoomError(err instanceof Error ? err.message : 'Could not connect to the room.');
       }
     },
-    [leaveRoom, playerName]
+    [leaveRoom, onConsumeInitialRoom, playerName]
   );
 
-  // Join from a shared link once.
-  const autoJoined = useRef(false);
+  // Leave the room and stop any running Stockfish search when the view unmounts.
   useEffect(() => {
-    if (autoJoined.current || !initialRoom || !roomsConfigured()) return;
-    const code = normalizeRoomCode(initialRoom);
-    if (!isValidRoomCode(code)) return;
-    autoJoined.current = true;
-    void enterRoom(code, false);
-  }, [initialRoom, enterRoom]);
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      roomReqRef.current += 1;
+      stockfishEngine.stop();
+      void connRef.current?.leave();
+    };
+  }, []);
 
-  // Leave the room when the tab closes or the view unmounts.
-  useEffect(() => () => void connRef.current?.leave(), []);
+  const handleReviewCurrentGame = () => {
+    if (!onReviewGame || plies.length === 0) return;
+    const pgn = toPgn(board, plies);
+    const playerCol: Color = vsEngine ? (engineColor === 'w' ? 'b' : 'w') : orientation === 'white' ? 'w' : 'b';
+    onReviewGame({
+      // The same moves reviewed twice stay one saved game.
+      id: `play-${hashText(pgn + playerCol)}`,
+      url: '',
+      pgn,
+      white: vsEngine && engineColor === 'w' ? `Stockfish (${elo})` : 'White',
+      black: vsEngine && engineColor === 'b' ? `Stockfish (${elo})` : 'Black',
+      userColor: playerCol,
+      result: resultFor(board, plies, playerCol),
+      how: status || 'in_progress',
+      timeControl: 'untimed',
+      timeClass: 'playground',
+      rated: false,
+      endTime: Date.now(),
+      opening: openingName?.n,
+    });
+  };
 
   const handleJoin = (e: React.FormEvent) => {
     e.preventDefault();
@@ -489,6 +616,14 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({ initialRoom = nu
       return;
     }
     void enterRoom(code, false);
+  };
+
+  const startGame = (playAs: Color) => {
+    commit(emptyState(), plies.length > 0 ? { board, label: 'Started a new game.' } : null);
+    setVsEngine(true);
+    setEngineColor(playAs === 'w' ? 'b' : 'w');
+    setOrientation(playAs === 'w' ? 'white' : 'black');
+    setShowLines(false);
   };
 
   // ── move list rows ──
@@ -503,14 +638,14 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({ initialRoom = nu
   const canMove = !thinking && !(vsEngine && !inRoom && turn === engineColor && atEnd);
 
   return (
-    <div className="h-full overflow-y-auto bg-[#161512] p-4 lg:p-8">
-      <div className="max-w-6xl mx-auto flex flex-col lg:flex-row gap-5">
+    <div className="h-full overflow-y-auto bg-[#161512] p-3 sm:p-4 lg:p-8">
+      <div className="max-w-6xl mx-auto flex flex-col lg:flex-row gap-4 sm:gap-5">
         {/* Board column */}
-        <div className="w-full lg:max-w-[600px] space-y-3">
-          <div className="flex items-end justify-between gap-3">
+        <div className="w-full max-w-[min(62dvh,560px)] mx-auto lg:mx-0 lg:max-w-[600px] space-y-2.5 sm:space-y-3">
+          <div className="flex flex-wrap items-end justify-between gap-2 sm:gap-3">
             <div className="min-w-0">
               <h1 className="text-xl font-extrabold text-white tracking-tight">Play</h1>
-              <p className="text-[11px] text-zinc-400 truncate">
+              <p className="text-xs text-zinc-400 truncate">
                 {openingName ? `${openingName.e} · ${openingName.n}` : board.startFen === START_FEN ? 'Starting position' : 'Custom position'}
                 {thinking && ' · Stockfish is thinking…'}
               </p>
@@ -518,7 +653,7 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({ initialRoom = nu
             <div className="flex items-center gap-2 shrink-0">
               <button
                 onClick={onPracticeOpening}
-                className="px-2.5 py-1.5 rounded-lg bg-[#262522] hover:bg-[#33312d] text-zinc-200 text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer"
+                className="px-2.5 py-1.5 rounded-lg bg-[#262522] hover:bg-[#33312d] text-zinc-200 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
               >
                 <BookOpen className="w-3.5 h-3.5 text-[#9ad163]" /> Opening practice
               </button>
@@ -530,9 +665,9 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({ initialRoom = nu
             </div>
           </div>
 
-          <div className="flex gap-2.5">
+          <div className="flex gap-1.5 sm:gap-2.5">
             {showEvalBar && showLines && (
-              <div className="w-7 shrink-0 self-stretch">
+              <div className="w-5 sm:w-7 shrink-0 self-stretch">
                 <EvalBar score={evalScore} orientation={orientation} />
               </div>
             )}
@@ -545,14 +680,49 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({ initialRoom = nu
                 allowedColor="both"
                 lastMove={lastMove}
                 onMove={onMove}
+                showBoardVision={showBoardVision}
                 customArrows={arrows}
               />
             </div>
           </div>
 
+          {pendingInvite && !inRoom && (
+            <div className="rounded-xl px-3.5 py-2.5 bg-sky-500/10 border border-sky-500/35 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="text-sky-100">
+                Room invite <strong className="font-mono">{pendingInvite}</strong>? Join as <strong>{playerName.trim() || 'Guest'}</strong>?
+              </span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  onClick={() => void enterRoom(pendingInvite, false)}
+                  className="px-3 py-1 rounded-lg bg-[#81b64c] hover:bg-[#95c961] text-[#161512] text-xs font-extrabold cursor-pointer"
+                >
+                  Join room
+                </button>
+                <button
+                  onClick={() => {
+                    setPendingInvite(null);
+                    setUrlRoom(null);
+                    onConsumeInitialRoom?.();
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-[#262522] hover:bg-[#33312d] text-zinc-300 text-xs font-semibold cursor-pointer"
+                >
+                  Dismiss
+                </button>
+              </div>
+            </div>
+          )}
+
           {status && (
-            <div className="rounded-xl px-3.5 py-2 bg-[#81b64c]/15 border border-[#81b64c]/40 text-xs text-zinc-100 font-semibold">
-              {status}
+            <div className="rounded-xl px-3.5 py-2 bg-[#81b64c]/15 border border-[#81b64c]/40 text-xs text-zinc-100 font-semibold flex flex-wrap items-center justify-between gap-2">
+              <span>{status}</span>
+              {onReviewGame && plies.length > 0 && (
+                <button
+                  onClick={handleReviewCurrentGame}
+                  className="px-2.5 py-1 rounded-lg bg-[#81b64c] hover:bg-[#95c961] text-[#161512] text-xs font-extrabold flex items-center gap-1 cursor-pointer"
+                >
+                  <FileSearch className="w-3.5 h-3.5" /> Review this game
+                </button>
+              )}
             </div>
           )}
 
@@ -578,6 +748,30 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({ initialRoom = nu
             <button className={btn} onClick={() => setOrientation((o) => (o === 'white' ? 'black' : 'white'))}>
               <FlipVertical2 className="w-4 h-4" /> Flip
             </button>
+            <button
+              aria-pressed={showThreats}
+              className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer border ${
+                showThreats
+                  ? 'bg-amber-500/20 border-amber-500/50 text-amber-200'
+                  : 'bg-[#262522] hover:bg-[#33312d] border-transparent text-zinc-200'
+              }`}
+              onClick={() => setShowThreats((v) => !v)}
+              title="Highlight opponent’s immediate threats on the board"
+            >
+              <Shield className="w-4 h-4" /> Threats
+            </button>
+            <button
+              aria-pressed={showBoardVision}
+              className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer border ${
+                showBoardVision
+                  ? 'bg-rose-500/20 border-rose-500/50 text-rose-200'
+                  : 'bg-[#262522] hover:bg-[#33312d] border-transparent text-zinc-200'
+              }`}
+              onClick={() => setShowBoardVision(!showBoardVision)}
+              title="Highlight undefended (loose) pieces on the board"
+            >
+              <Eye className="w-4 h-4" /> X-Ray
+            </button>
             <button className={btn} onClick={() => commit(emptyState())} disabled={thinking}>
               <RotateCcw className="w-4 h-4" /> New
             </button>
@@ -599,22 +793,158 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({ initialRoom = nu
 
         {/* Side panel */}
         <div className="flex-1 min-w-0 space-y-4">
-          {bookChoices.length > 0 && (
+          {/* Opponent */}
+          {!inRoom && (
+            <div className={card}>
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <h2 className="text-base font-extrabold text-white flex items-center gap-2">
+                    <Bot className="w-5 h-5 text-[#81b64c]" /> Play the computer
+                  </h2>
+                  <p className="text-[13px] text-zinc-300 mt-1">
+                    {vsEngine
+                      ? `You have ${engineColor === 'b' ? 'White' : 'Black'} against Stockfish at about ${elo}.`
+                      : 'Right now you move both sides. Choose a level and a color to start a game.'}
+                  </p>
+                </div>
+                {vsEngine && (
+                  <button className={btn} onClick={() => setVsEngine(false)}>
+                    Stop
+                  </button>
+                )}
+              </div>
+              {vsEngine && engineFailed && (
+                <div role="alert" className="flex items-center justify-between gap-3 rounded-xl bg-rose-500/15 border border-rose-500/40 p-3 text-[13px] text-rose-100">
+                  <span>Stockfish did not answer. Your game is still here.</span>
+                  <button className={btn} onClick={() => setEngineRetry((n) => n + 1)}>
+                    Try again
+                  </button>
+                </div>
+              )}
+              <div className="grid grid-cols-4 gap-1.5" role="group" aria-label="Level">
+                {[
+                  { label: 'Beginner', val: 700 },
+                  { label: 'Casual', val: 1000 },
+                  { label: 'Club', val: 1400 },
+                  { label: 'Strong', val: 2000 },
+                ].map((p) => (
+                  <button
+                    key={p.val}
+                    type="button"
+                    aria-pressed={elo === p.val}
+                    onClick={() => setElo(p.val)}
+                    className={`py-2 rounded-lg text-xs font-bold cursor-pointer transition ${
+                      elo === p.val
+                        ? 'bg-[#81b64c]/20 text-[#9ad163] ring-1 ring-[#81b64c]/50'
+                        : 'bg-[#262522] text-zinc-300 hover:text-white'
+                    }`}
+                  >
+                    {p.label}
+                    <span className="block font-mono font-normal opacity-80">{p.val}</span>
+                  </button>
+                ))}
+              </div>
+              <label className="flex items-center gap-2 text-xs text-zinc-300">
+                Exact strength <span className="font-mono w-9">{elo}</span>
+                <input
+                  type="range"
+                  min={600}
+                  max={3190}
+                  step={50}
+                  value={elo}
+                  onChange={(e) => setElo(Number(e.target.value))}
+                  className="flex-1 min-w-0 accent-[#81b64c]"
+                />
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                {(['w', 'b'] as const).map((c) => (
+                  <button
+                    key={c}
+                    onClick={() => startGame(c)}
+                    className={`py-2.5 rounded-xl text-sm font-extrabold cursor-pointer ${
+                      c === 'w' ? 'bg-[#81b64c] hover:bg-[#95c961] text-[#161512]' : 'bg-[#2c2a26] hover:bg-[#383631] text-zinc-100'
+                    }`}
+                  >
+                    {vsEngine ? 'New game as' : 'Play'} {c === 'w' ? 'White' : 'Black'}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Moves */}
+          <div className={card}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-sm font-bold text-white">Moves</h2>
+              <div className="flex flex-wrap items-center gap-1">
+                <button className={btn} onClick={() => goTo(0)} disabled={board.cursor === 0} title="Start (Home)" aria-label="Go to start">
+                  <ChevronsLeft className="w-3.5 h-3.5" />
+                </button>
+                <button className={btn} onClick={() => goTo(board.cursor - 1)} disabled={board.cursor === 0} title="Back one move (←)" aria-label="Back one move">
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                </button>
+                <button className={btn} onClick={() => goTo(board.cursor + 1)} disabled={atEnd} title="Forward one move (→)" aria-label="Forward one move">
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+                <button className={btn} onClick={() => goTo(plies.length)} disabled={atEnd} title="End (End)" aria-label="Go to end">
+                  <ChevronsRight className="w-3.5 h-3.5" />
+                </button>
+                <button className={btn} onClick={() => void copy('pgn', toPgn(board, plies))} disabled={plies.length === 0}>
+                  <Copy className="w-3.5 h-3.5" /> {copied === 'pgn' ? 'Copied' : 'PGN'}
+                </button>
+                <button className={btn} onClick={() => void copy('fen', fen)}>
+                  <Copy className="w-3.5 h-3.5" /> {copied === 'fen' ? 'Copied' : 'FEN'}
+                </button>
+                {onReviewGame && (
+                  <button className={btn} onClick={handleReviewCurrentGame} disabled={plies.length === 0}>
+                    <FileSearch className="w-3.5 h-3.5 text-[#81b64c]" /> Review
+                  </button>
+                )}
+              </div>
+            </div>
+            {copyError && <p className="text-xs text-rose-400">{copyError}</p>}
+            <div className="max-h-56 overflow-y-auto font-mono text-xs space-y-0.5">
+              {rows.length === 0 && <p className="text-zinc-500 font-sans">Make a move on the board to start.</p>}
+              {rows.map((r, i) => (
+                <div key={i} className="grid grid-cols-[36px_1fr_1fr] items-center">
+                  <span className="text-zinc-500">{r.no}.</span>
+                  {[r.white, r.black].map((p, j) =>
+                    p ? (
+                      <button
+                        key={j}
+                        ref={p.ply === board.cursor ? activeMoveRef : null}
+                        onClick={() => goTo(p.ply)}
+                        className={`text-left px-1.5 py-0.5 rounded cursor-pointer ${
+                          p.ply === board.cursor ? 'bg-[#81b64c]/25 text-white' : 'text-zinc-300 hover:bg-white/5'
+                        } ${p.ply > board.cursor ? 'opacity-50' : ''}`}
+                      >
+                        {p.san}
+                      </button>
+                    ) : (
+                      <span key={j} className="px-1.5 text-zinc-600">{j === 0 ? '…' : ''}</span>
+                    )
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {bookChoices.length > 0 && !(vsEngine && !inRoom) && (
             <div className={card}>
               <div className="flex items-start justify-between gap-2">
                 <div>
                   <h2 className="text-sm font-bold text-white flex items-center gap-2"><BookOpen className="w-4 h-4 text-[#81b64c]" /> Opening moves for {turn === 'w' ? 'White' : 'Black'}</h2>
-                  <p className="text-[11px] text-zinc-400 mt-1">Choose a book move for this exact position. Click one to play it.</p>
+                  <p className="text-xs text-zinc-400 mt-1">Known moves in this position. Choose one to play it.</p>
                 </div>
-                <span className="text-[10px] text-zinc-500">{bookChoices.length} options</span>
+                <span className="text-[11px] text-zinc-500">{bookChoices.length} options</span>
               </div>
               <div className="space-y-1.5">
                 {bookChoices.map((choice) => (
-                  <button key={choice.uci} onClick={() => { const move = new Chess(fen).move({ from: choice.uci.slice(0, 2), to: choice.uci.slice(2, 4), promotion: choice.uci[4] }); if (move) applyMove(board, move.from, move.to, move.promotion); }} disabled={!canMove || inRoom} className="w-full rounded-xl bg-[#161512] border border-white/[0.07] hover:border-[#81b64c]/50 px-3 py-2 text-left disabled:opacity-50 disabled:cursor-not-allowed">
-                    <span className="flex items-center justify-between gap-2"><span className="font-mono font-bold text-[#9ad163]">{turn === 'b' ? '…' : ''}{choice.san}</span><span className="text-[10px] text-zinc-500">{choice.size.toLocaleString()} lines</span></span>
-                    {choice.info && <span className="block text-[11px] text-zinc-200 mt-0.5">{choice.info.name}: {choice.info.whyPlay}</span>}
-                    {!choice.info && choice.name && <span className="block text-[11px] text-zinc-400 mt-0.5">{choice.name.n}</span>}
-                    <span className="block text-[10px] text-zinc-500 mt-0.5">{choice.delta >= -15 ? 'Top book choice' : 'Playable alternative'} · click to try this move</span>
+                  <button key={choice.uci} onClick={() => { applyMove(board, choice.uci.slice(0, 2), choice.uci.slice(2, 4), choice.uci[4]); }} disabled={!canMove || inRoom} className="w-full rounded-xl bg-[#161512] border border-white/[0.07] hover:border-[#81b64c]/50 px-3 py-2 text-left disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer">
+                    <span className="flex items-center justify-between gap-2"><span className="font-mono font-bold text-[#9ad163]">{turn === 'b' ? '…' : ''}{choice.san}</span><span className="text-[11px] text-zinc-500">{choice.size.toLocaleString()} lines</span></span>
+                    {choice.info && <span className="block text-xs text-zinc-200 mt-0.5">{choice.info.name}</span>}
+                    {!choice.info && choice.name && <span className="block text-xs text-zinc-400 mt-0.5">{choice.name.n}</span>}
+                    <span className="block text-[11px] text-zinc-500 mt-0.5">{choice.delta >= -15 ? 'Top book choice' : 'Playable alternative'}</span>
                   </button>
                 ))}
               </div>
@@ -645,8 +975,9 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({ initialRoom = nu
                 <Cpu className="w-4 h-4 text-[#81b64c]" /> Engine lines
               </h2>
               <button
+                aria-pressed={showLines}
                 onClick={() => setShowLines((v) => !v)}
-                className={`px-3 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                className={`px-3 py-1 rounded-lg text-xs font-bold cursor-pointer ${
                   showLines ? 'bg-[#81b64c]/20 text-[#9ad163] border border-[#81b64c]/40' : 'bg-[#2b2a26] text-zinc-400 border border-white/10'
                 }`}
               >
@@ -662,112 +993,9 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({ initialRoom = nu
                     <span className="font-mono text-zinc-400 truncate">{pvToSan(fen, ln.pv)}</span>
                   </div>
                 ))}
-                {shownLines[0] && <p className="text-[10px] text-zinc-500">Depth {shownLines[0].depth}</p>}
+                {shownLines[0] && <p className="text-[11px] text-zinc-500">Depth {shownLines[0].depth}</p>}
               </div>
             )}
-          </div>
-
-          {/* Opponent */}
-          <div className={card}>
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-sm font-bold text-white flex items-center gap-2">
-                <Bot className="w-4 h-4 text-[#81b64c]" /> Play against Stockfish
-              </h2>
-              <button
-                onClick={() => setVsEngine((v) => !v)}
-                disabled={inRoom}
-                className={`px-3 py-1 rounded-lg text-[11px] font-bold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
-                  vsEngine ? 'bg-[#81b64c]/20 text-[#9ad163] border border-[#81b64c]/40' : 'bg-[#2b2a26] text-zinc-400 border border-white/10'
-                }`}
-              >
-                {vsEngine ? 'On' : 'Off'}
-              </button>
-            </div>
-            {inRoom ? (
-              <p className="text-xs text-zinc-500">Not available in a room. Both of you move the pieces.</p>
-            ) : (
-              <>
-                <p className="text-xs text-zinc-400">
-                  Off: you move both sides. On: Stockfish answers for one side, and you can still take back or step through moves.
-                </p>
-                <div className="flex flex-wrap items-center gap-3 text-xs text-zinc-300">
-                  <label className="flex items-center gap-1.5">
-                    Stockfish plays
-                    <select
-                      value={engineColor}
-                      onChange={(e) => setEngineColor(e.target.value as Color)}
-                      className="rounded-lg bg-[#161512] border border-white/10 px-2 py-1 text-xs"
-                    >
-                      <option value="b">Black</option>
-                      <option value="w">White</option>
-                    </select>
-                  </label>
-                  <label className="flex items-center gap-2 flex-1 min-w-[180px]">
-                    Strength {elo}
-                    <input
-                      type="range"
-                      min={1320}
-                      max={3190}
-                      step={10}
-                      value={elo}
-                      onChange={(e) => setElo(Number(e.target.value))}
-                      className="flex-1 accent-[#81b64c]"
-                    />
-                  </label>
-                </div>
-              </>
-            )}
-          </div>
-
-          {/* Moves */}
-          <div className={card}>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-sm font-bold text-white">Moves</h2>
-              <div className="flex flex-wrap items-center gap-1">
-                <button className={btn} onClick={() => goTo(0)} disabled={board.cursor === 0} title="Start (Home)" aria-label="Go to start">
-                  <ChevronsLeft className="w-3.5 h-3.5" />
-                </button>
-                <button className={btn} onClick={() => goTo(board.cursor - 1)} disabled={board.cursor === 0} title="Back one move (←)" aria-label="Back one move">
-                  <ChevronLeft className="w-3.5 h-3.5" />
-                </button>
-                <button className={btn} onClick={() => goTo(board.cursor + 1)} disabled={atEnd} title="Forward one move (→)" aria-label="Forward one move">
-                  <ChevronRight className="w-3.5 h-3.5" />
-                </button>
-                <button className={btn} onClick={() => goTo(plies.length)} disabled={atEnd} title="End (End)" aria-label="Go to end">
-                  <ChevronsRight className="w-3.5 h-3.5" />
-                </button>
-                <button className={btn} onClick={() => void copy('pgn', toPgn(board, plies))} disabled={plies.length === 0}>
-                  <Copy className="w-3.5 h-3.5" /> {copied === 'pgn' ? 'Copied' : 'PGN'}
-                </button>
-                <button className={btn} onClick={() => void copy('fen', fen)}>
-                  <Copy className="w-3.5 h-3.5" /> {copied === 'fen' ? 'Copied' : 'FEN'}
-                </button>
-              </div>
-            </div>
-            <div className="max-h-56 overflow-y-auto font-mono text-xs space-y-0.5">
-              {rows.length === 0 && <p className="text-zinc-500 font-sans">Make a move on the board to start.</p>}
-              {rows.map((r, i) => (
-                <div key={i} className="grid grid-cols-[36px_1fr_1fr] items-center">
-                  <span className="text-zinc-500">{r.no}.</span>
-                  {[r.white, r.black].map((p, j) =>
-                    p ? (
-                      <button
-                        key={j}
-                        ref={p.ply === board.cursor ? activeMoveRef : null}
-                        onClick={() => goTo(p.ply)}
-                        className={`text-left px-1.5 py-0.5 rounded cursor-pointer ${
-                          p.ply === board.cursor ? 'bg-[#81b64c]/25 text-white' : 'text-zinc-300 hover:bg-white/5'
-                        } ${p.ply > board.cursor ? 'opacity-50' : ''}`}
-                      >
-                        {p.san}
-                      </button>
-                    ) : (
-                      <span key={j} className="px-1.5 text-zinc-600">{j === 0 ? '…' : ''}</span>
-                    )
-                  )}
-                </div>
-              ))}
-            </div>
           </div>
 
           {/* Position input */}
@@ -839,14 +1067,14 @@ const RoomCard: React.FC<RoomCardProps> = ({
       </h2>
 
       {!configured ? (
-        <p className="text-xs text-zinc-400">Rooms aren't switched on for this site yet.</p>
+        <p className="text-xs text-zinc-400">Your browser does not support shared rooms.</p>
       ) : roomCode ? (
         <div className="space-y-2.5">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs text-zinc-400">Room</span>
             <span className="font-mono text-base font-extrabold tracking-widest text-white">{roomCode}</span>
             <span
-              className={`text-[10px] font-bold uppercase tracking-wider ${
+              className={`text-[11px] font-bold uppercase tracking-wider ${
                 status === 'connected' ? 'text-[#9ad163]' : status === 'error' ? 'text-rose-300' : 'text-amber-300'
               }`}
             >
@@ -865,7 +1093,7 @@ const RoomCard: React.FC<RoomCardProps> = ({
             <span className="text-zinc-500">In the room: </span>
             {members.length <= 1 ? 'just you so far' : members.map((m) => m.name).join(', ')}
           </div>
-          <p className="text-[11px] text-zinc-500 leading-relaxed">
+          <p className="text-xs text-zinc-500 leading-relaxed">
             Everyone can move either side, take back, and step through moves; the board stays in sync for all.
             Engine lines and best-move arrows are only shown on your own screen.
           </p>
@@ -873,7 +1101,7 @@ const RoomCard: React.FC<RoomCardProps> = ({
       ) : (
         <div className="space-y-2.5">
           <p className="text-xs text-zinc-400">
-            Make a room and send the link. Your friend sees the same board, and either of you can move the pieces.
+            Make a room and send the link. Your friend connects straight to you, with no account, and either of you can move the pieces.
           </p>
           <label className="flex items-center gap-2 text-xs text-zinc-300">
             Your name
@@ -890,7 +1118,7 @@ const RoomCard: React.FC<RoomCardProps> = ({
             >
               Create room
             </button>
-            <span className="text-[11px] text-zinc-500">or</span>
+            <span className="text-xs text-zinc-500">or</span>
             <form onSubmit={onJoin} className="flex items-center gap-1.5">
               <input
                 value={joinInput}

@@ -66,10 +66,9 @@ export async function gradeMove(fenBefore: string, uci: string, color: Color): P
     return { grade: 'mistake', drop: 100, bestUci: null, bestSan: null, idea: '', label: 'Illegal' };
   }
   const fenAfter = after.fen();
-  const [pre, post] = await Promise.all([
-    stockfishEngine.analyze({ fen: fenBefore, depth: DEPTH, multipv: 1 }),
-    stockfishEngine.analyze({ fen: fenAfter, depth: DEPTH, multipv: 1 }),
-  ]);
+  // Stockfish is a single-worker singleton; analyze sequentially so the 2nd call never cancels the 1st.
+  const pre = await stockfishEngine.analyze({ fen: fenBefore, depth: DEPTH, multipv: 1 });
+  const post = await stockfishEngine.analyze({ fen: fenAfter, depth: DEPTH, multipv: 1 });
   const s1 = pre.lines[0]?.score;
   const s2 = post.lines[0]?.score;
   const bestUci = pre.bestMove ?? pre.lines[0]?.pv[0] ?? null;

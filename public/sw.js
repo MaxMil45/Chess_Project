@@ -1,9 +1,54 @@
-const CACHE_NAME = 'knightforge-static-v2';
-const MAX_CACHED_ASSETS = 80;
+const CACHE_NAME = 'knightforge-static-v4';
+// Room for two complete builds, so an update never evicts files the open page still needs.
+const MAX_CACHED_ASSETS = 140;
+
+const shellUrl = () => new URL('./', self.registration.scope);
+
+async function cachedAsset(cache, file) {
+  const stored = await cache.match(file);
+  if (stored) return stored;
+  const asset = await fetch(file);
+  if (!asset.ok || (asset.headers.get('content-type') || '').includes('text/html')) throw new Error(`Missing ${file}`);
+  await cache.put(file, asset.clone());
+  return asset;
+}
+
+/**
+ * Stores the app shell, but only after every file it loads at start-up is stored too. The cached shell
+ * is therefore always able to start, even offline or after a redeploy removed its files from the server.
+ *
+ * The stored copy also preloads the fonts. From this cache they arrive before the first layout, which
+ * then runs once instead of twice. On a first visit they would only hold up the scripts.
+ */
+async function storeShell(response) {
+  const cache = await caches.open(CACHE_NAME);
+  const html = await response.text();
+  const files = [...html.matchAll(/(?:src|href)="([^"]*assets\/[^"]+)"/g)].map((m) => new URL(m[1], shellUrl()).href);
+  const assets = await Promise.all(files.map((file) => cachedAsset(cache, file)));
+  const fonts = new Set();
+  for (const [i, file] of files.entries()) {
+    if (!file.endsWith('.css')) continue;
+    for (const m of (await assets[i].text()).matchAll(/url\(["']?([^"')]+\.woff2)["']?\)/g)) fonts.add(new URL(m[1], file).href);
+  }
+  await Promise.all([...fonts].map((font) => cachedAsset(cache, font)));
+  const links = [...fonts].map((font) => `<link rel="preload" as="font" type="font/woff2" crossorigin href="${new URL(font).pathname}">`);
+  const headers = new Headers(response.headers);
+  headers.delete('content-encoding');
+  headers.delete('content-length');
+  await cache.put(shellUrl(), new Response(html.replace('</head>', `${links.join('')}</head>`), { headers }));
+}
+
+const isShell = (response) =>
+  response.status === 200 &&
+  response.type === 'basic' &&
+  (response.headers.get('content-type') || '').includes('text/html');
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.add(new URL('./', self.registration.scope)))
+    fetch(shellUrl(), { cache: 'no-cache' }).then((response) => {
+      if (!isShell(response)) throw new Error('App shell unavailable');
+      return storeShell(response);
+    })
   );
 });
 
@@ -31,20 +76,16 @@ self.addEventListener('fetch', (event) => {
   ) return;
 
   if (request.mode === 'navigate') {
+    if (url.pathname !== basePath && url.pathname !== `${basePath}index.html`) return;
+    // Start from the cache without waiting for the network, and fetch the current version for next time.
+    const fresh = fetch(shellUrl(), { cache: 'no-cache' });
+    const update = fresh.then((response) => (isShell(response) ? storeShell(response.clone()) : undefined)).catch(() => {});
+    event.waitUntil(update);
     event.respondWith(
-      fetch(request)
-        .then(async (response) => {
-          // Keep the offline shell current so it points at chunks that still exist.
-          if (response.ok && response.type === 'basic') {
-            const cache = await caches.open(CACHE_NAME);
-            await cache.put(new URL('./', self.registration.scope), response.clone());
-          }
-          return response;
-        })
-        .catch(async () => {
-          const cache = await caches.open(CACHE_NAME);
-          return (await cache.match(new URL('./', self.registration.scope))) ?? Response.error();
-        })
+      caches
+        .open(CACHE_NAME)
+        .then((cache) => cache.match(shellUrl()))
+        .then((cached) => cached ?? fresh)
     );
     return;
   }
@@ -60,14 +101,30 @@ self.addEventListener('fetch', (event) => {
       if (cached) return cached;
 
       const response = await fetch(request);
-      if (response.ok && response.type === 'basic') {
-        await cache.put(request, response.clone());
-        // Prune only hashed app chunks; never evict the (large, versioned) engine files.
-        const keys = (await cache.keys()).filter((key) =>
-          new URL(key.url).pathname.slice(basePath.length).startsWith('assets/')
-        );
-        if (keys.length > MAX_CACHED_ASSETS) {
-          await Promise.all(keys.slice(0, keys.length - MAX_CACHED_ASSETS).map((key) => cache.delete(key)));
+      const contentType = response.headers.get('content-type') || '';
+      if (response.status === 200 && response.type === 'basic' && !contentType.includes('text/html')) {
+        try {
+          await cache.put(request, response.clone());
+          if (relativePath.startsWith('assets/')) {
+            const keys = (await cache.keys()).filter((key) =>
+              new URL(key.url).pathname.slice(basePath.length).startsWith('assets/')
+            );
+            if (keys.length > MAX_CACHED_ASSETS) {
+              await Promise.all(keys.slice(0, keys.length - MAX_CACHED_ASSETS).map((key) => cache.delete(key)));
+            }
+          } else if (relativePath.startsWith('stockfish/')) {
+            // Evict any older versioned stockfish directories when a new engine version is cached.
+            const versionDir = relativePath.split('/').slice(0, 2).join('/') + '/';
+            const stale = (await cache.keys()).filter((key) => {
+              const rel = new URL(key.url).pathname.slice(basePath.length);
+              return rel.startsWith('stockfish/') && !rel.startsWith(versionDir);
+            });
+            if (stale.length > 0) {
+              await Promise.all(stale.map((key) => cache.delete(key)));
+            }
+          }
+        } catch {
+          /* ignore quota or cache errors */
         }
       }
       return response;

@@ -429,7 +429,10 @@ export function buildPlan(games: ReviewedGame[]): PlanItem[] {
       title: HABIT_LABEL[h],
       evidence: `Seen in ${count} of your last ${plural(n, 'game')}.`,
       advice: habitAdvice[h],
-      actions: [{ kind: 'tab', label: 'Opening courses', tab: 'openings' }],
+      actions: [
+        { kind: 'tab', label: 'Beginner Guide', tab: 'basics' },
+        { kind: 'tab', label: 'Opening courses', tab: 'openings' },
+      ],
       weight: count * 2,
     });
   }

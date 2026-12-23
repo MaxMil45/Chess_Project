@@ -3,6 +3,7 @@ import type { ActiveTab } from '../types/chess';
 const VALID_TABS = new Set<ActiveTab>([
   'dashboard',
   'train',
+  'basics',
   'middlegame',
   'situations',
   'tactics',
@@ -16,7 +17,7 @@ const VALID_TABS = new Set<ActiveTab>([
   'playground',
 ]);
 
-const TRAIN_SUBTABS = new Set<ActiveTab>(['tactics', 'middlegame', 'situations', 'pawn-races', 'vision', 'nemesis']);
+const TRAIN_SUBTABS = new Set<ActiveTab>(['basics', 'tactics', 'middlegame', 'situations', 'pawn-races', 'vision', 'nemesis']);
 
 export interface AppRoute {
   tab: ActiveTab;
@@ -36,13 +37,22 @@ export function normalizeRoute(tab: ActiveTab, section: string | null = null): A
   return { tab, section: section ?? null };
 }
 
+function safeDecode(raw: string | undefined): string | null {
+  if (!raw) return null;
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return null;
+  }
+}
+
 /** Reads the active tab and optional sub-section from the URL hash (or ?room= invite link). */
 export function parseLocation(loc: Pick<Location, 'hash' | 'search'> = window.location): AppRoute {
   const rawHash = loc.hash.replace(/^#\/?/, '').trim();
   if (rawHash) {
     const [rawTab, rawSection] = rawHash.split('/');
     if (isValidTab(rawTab)) {
-      return normalizeRoute(rawTab, rawSection ? decodeURIComponent(rawSection) : null);
+      return normalizeRoute(rawTab, safeDecode(rawSection));
     }
   }
   if (new URLSearchParams(loc.search).get('room')) {

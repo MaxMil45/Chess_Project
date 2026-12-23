@@ -100,20 +100,26 @@ export function toPgn(state: BoardState, plies: Ply[]): string {
   return headers + parts.join(' ');
 }
 
+const MAX_POSITION_INPUT_CHARS = 100_000;
+const MAX_BOARD_MOVES = 600;
+
 /** Reads pasted text as a FEN, or failing that as a PGN. Returns null if neither parses. */
 export function parsePosition(text: string): BoardState | null {
   const trimmed = text.trim();
-  if (!trimmed) return null;
-  try {
-    const fen = new Chess(trimmed).fen();
-    return emptyState(fen);
-  } catch {
-    /* not a FEN */
+  if (!trimmed || trimmed.length > MAX_POSITION_INPUT_CHARS) return null;
+  if (trimmed.length <= 128 && !/[\r\n]/.test(trimmed)) {
+    try {
+      const fen = new Chess(trimmed).fen();
+      return emptyState(fen);
+    } catch {
+      /* not a FEN */
+    }
   }
   try {
     const chess = new Chess();
     chess.loadPgn(trimmed);
     const history = chess.history({ verbose: true });
+    if (history.length > MAX_BOARD_MOVES) return null;
     const startFen = history[0]?.before ?? chess.fen();
     const moves = history.map((m) => m.from + m.to + (m.promotion ?? ''));
     if (moves.length === 0 && startFen === START_FEN) return null;
@@ -143,19 +149,40 @@ export function gameStatus(state: BoardState, plies: Ply[]): string | null {
   return seen >= 3 ? 'Draw: threefold repetition.' : null;
 }
 
+/** How the game stands for one player. Unfinished games count as a draw, as in an imported PGN. */
+export function resultFor(state: BoardState, plies: Ply[], player: 'w' | 'b'): 'win' | 'loss' | 'draw' {
+  const end = { ...state, cursor: plies.length };
+  const chess = new Chess(fenAtCursor(end, plies));
+  if (!chess.isCheckmate()) return 'draw';
+  return chess.turn() === player ? 'loss' : 'win';
+}
+
 /** Restores a board saved earlier, dropping anything that no longer replays cleanly. */
 export function sanitizeBoard(raw: unknown): BoardState | null {
   const b = raw as BoardState;
-  if (!b || typeof b.startFen !== 'string' || !Array.isArray(b.moves) || typeof b.cursor !== 'number') return null;
-  const moves = b.moves.filter((m): m is string => typeof m === 'string');
-  const candidate: BoardState = { startFen: b.startFen, moves, cursor: 0 };
-  const plies = replay({ ...candidate, cursor: moves.length });
-  if (plies.length === 0 && moves.length > 0) return null;
+  if (
+    !b ||
+    typeof b.startFen !== 'string' ||
+    b.startFen.length === 0 ||
+    b.startFen.length > 128 ||
+    /[\r\n]/.test(b.startFen) ||
+    !Array.isArray(b.moves) ||
+    b.moves.length > MAX_BOARD_MOVES ||
+    typeof b.cursor !== 'number' ||
+    !Number.isFinite(b.cursor)
+  ) {
+    return null;
+  }
+  let normalizedFen: string;
   try {
-    new Chess(b.startFen);
+    normalizedFen = new Chess(b.startFen).fen();
   } catch {
     return null;
   }
+  const moves = b.moves.filter((m): m is string => typeof m === 'string');
+  const candidate: BoardState = { startFen: normalizedFen, moves, cursor: 0 };
+  const plies = replay({ ...candidate, cursor: moves.length });
+  if (plies.length === 0 && moves.length > 0) return null;
   const valid = moves.slice(0, plies.length);
-  return { startFen: b.startFen, moves: valid, cursor: Math.max(0, Math.min(valid.length, Math.floor(b.cursor))) };
+  return { startFen: normalizedFen, moves: valid, cursor: Math.max(0, Math.min(valid.length, Math.floor(b.cursor))) };
 }

@@ -4,6 +4,7 @@ Vite + React 19 + TypeScript chess trainer. Static site (Vercel) and Tauri deskt
 
 ## Commands
 - `npm run dev` / `npm run build` (`tsc -b` + vite) / `npx vite preview`
+- `npm test`: Vitest, tests in `tests/`
 - `npm run setup-engine`: copies Stockfish into `public/stockfish/<version>/` (runs on postinstall)
 - `npm run verify-drills`, `npm run build-opening-tree`
 - `npm run app:dev` / `app:build`: Tauri desktop

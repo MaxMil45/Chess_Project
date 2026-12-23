@@ -69,23 +69,43 @@ export async function saveAnalysis(meta: GameMeta, depth: number, moves: Analyze
   requestPersistenceOnce();
 }
 
-/** Analyses a game and saves it. Resolves false if it was cancelled or couldn't be read. */
-export async function analyseAndSave(
-  meta: GameMeta,
+/**
+ * Analyses several games and saves each one as soon as it is finished. Every engine starts on a game of
+ * its own, which is the most efficient split; engines left without a game help with the remaining ones.
+ * Unreadable games are skipped. Stops at the first error.
+ */
+export async function analyseAndSaveAll(
+  metas: GameMeta[],
   depth: number,
-  isCancelled: () => boolean
-): Promise<boolean> {
-  const parsed = parseGame(meta.pgn);
-  if (typeof parsed === 'string') return false;
-  const moves = await analyzeGame(parsed, {
-    depth,
-    baseSeconds: parsed.baseSeconds,
-    isCancelled,
-    onProgress: () => {},
-  });
-  if (!moves || isCancelled()) return false;
-  await saveAnalysis(meta, depth, moves);
-  return true;
+  isCancelled: () => boolean,
+  onDone: (finished: number) => void
+): Promise<void> {
+  let finished = 0;
+  let failed = false;
+  const stop = () => failed || isCancelled();
+  await Promise.all(
+    metas.map(async (meta, i) => {
+      try {
+        const parsed = parseGame(meta.pgn);
+        if (typeof parsed !== 'string') {
+          const moves = await analyzeGame(parsed, {
+            depth,
+            baseSeconds: parsed.baseSeconds,
+            isCancelled: stop,
+            onProgress: () => {},
+            lanes: 1,
+            priority: i,
+          });
+          if (!moves || stop()) return;
+          await saveAnalysis(meta, depth, moves);
+        }
+        if (!stop()) onDone(++finished);
+      } catch (error) {
+        failed = true;
+        throw error;
+      }
+    })
+  );
 }
 
 export type { Color };

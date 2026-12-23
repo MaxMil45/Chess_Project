@@ -46,7 +46,7 @@ export const MyGamesPane: React.FC<{
         <div className="text-sm font-extrabold text-white">
           {report.games} analysed game{report.games === 1 ? '' : 's'} with {deck.name}
         </div>
-        <div className="flex flex-wrap gap-1.5 text-[11px] font-bold">
+        <div className="flex flex-wrap gap-1.5 text-xs font-bold">
           <span className="px-2 py-0.5 rounded-full bg-[#81b64c]/20 text-[#9ad163]">{record.win} won</span>
           <span className="px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-300">{record.loss} lost</span>
           <span className="px-2 py-0.5 rounded-full bg-zinc-500/20 text-zinc-300">{record.draw} drawn</span>
@@ -57,7 +57,7 @@ export const MyGamesPane: React.FC<{
       </div>
 
       <div className="space-y-2">
-        <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-500">Where YOU left your repertoire</div>
+        <div className="text-xs font-bold uppercase tracking-wider text-zinc-500">Where YOU left your repertoire</div>
         {report.leaks.length === 0 ? (
           <p className="text-xs text-zinc-400">You never left it. Nice work. Keep drilling so it stays that way.</p>
         ) : (
@@ -67,7 +67,7 @@ export const MyGamesPane: React.FC<{
                 At <strong className="text-white">{l.label}</strong> you played <strong className="text-amber-300">{l.playedSan}</strong>, but your
                 repertoire plays <strong className="text-[#9ad163]">{l.repertoireSan}</strong>.
               </div>
-              <div className="text-[11px] text-zinc-400">
+              <div className="text-xs text-zinc-400">
                 {l.count} time{l.count === 1 ? '' : 's'}
                 {l.losses > 0 ? ` · ${l.losses} lost` : ''}
                 {l.avgCpLoss !== null ? ` · cost you about ${(l.avgCpLoss / 100).toFixed(1)} pawns on average` : ''}
@@ -85,7 +85,7 @@ export const MyGamesPane: React.FC<{
       </div>
 
       <div className="space-y-2">
-        <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-500">Opponent moves your map has no answer for</div>
+        <div className="text-xs font-bold uppercase tracking-wider text-zinc-500">Opponent moves your map has no answer for</div>
         {report.unprepared.length === 0 ? (
           <p className="text-xs text-zinc-400">Every opponent move in your games was covered by your map.</p>
         ) : (
@@ -94,7 +94,7 @@ export const MyGamesPane: React.FC<{
               <div className="text-xs text-zinc-200 leading-relaxed">
                 They played <strong className="text-white">{u.label}</strong>, which is not in your map.
               </div>
-              <div className="text-[11px] text-zinc-400">
+              <div className="text-xs text-zinc-400">
                 {u.count} time{u.count === 1 ? '' : 's'}
                 {u.losses > 0 ? ` · you lost ${u.losses}` : ''}
               </div>

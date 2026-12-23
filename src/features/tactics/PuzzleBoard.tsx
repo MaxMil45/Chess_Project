@@ -7,9 +7,20 @@ import { useAppStore } from '../../store/useAppStore';
 import { playMoveSound, tryMove, tryMoveUci } from '../../utils/chessHelpers';
 import { soundFX } from '../../utils/sound';
 
+/** The moment a puzzle went wrong. */
+export interface PuzzleMiss {
+  fen: string;
+  /** The wrong move, or undefined when the solution was shown instead. */
+  playedUci?: string;
+  bestUci: string;
+  /** The rest of the solution from this position. */
+  pv: string[];
+}
+
 export interface PuzzleResult {
   solved: boolean;
   ms: number;
+  miss?: PuzzleMiss;
 }
 
 interface Props {
@@ -21,6 +32,8 @@ interface Props {
   strict?: boolean;
   /** Fires exactly once per puzzle: solved first time, or the first mistake / solution reveal. */
   onResult: (r: PuzzleResult) => void;
+  /** Fires on every wrong move in training, with the reason text to show once it is known. */
+  onWrong?: (miss: PuzzleMiss) => void;
   /** Fires when the puzzle is over (solved, or the solution is on the board). */
   onComplete: (r: { solved: boolean }) => void;
   /** Pauses input and the clock (e.g. rush time ran out). */
@@ -33,7 +46,7 @@ type Status = 'intro' | 'yourMove' | 'waiting' | 'done';
  * Plays one Lichess-bank puzzle. The opponent's first move is played automatically, then you must
  * find each solver move in turn. Any checkmate also counts (as on Lichess).
  */
-export const PuzzleBoard: React.FC<Props> = ({ puzzle, strict = false, onResult, onComplete, frozen = false }) => {
+export const PuzzleBoard: React.FC<Props> = ({ puzzle, strict = false, onResult, onWrong, onComplete, frozen = false }) => {
   const { boardTheme } = useAppStore();
   const solverColor = useMemo(() => (new Chess(puzzle.fen).turn() === 'w' ? 'b' : 'w'), [puzzle.fen]);
 
@@ -60,10 +73,10 @@ export const PuzzleBoard: React.FC<Props> = ({ puzzle, strict = false, onResult,
     timers.current.push(window.setTimeout(fn, ms));
   }, []);
 
-  const send = useCallback((ok: boolean) => {
+  const send = useCallback((ok: boolean, miss?: PuzzleMiss) => {
     if (sentRef.current) return;
     sentRef.current = true;
-    onResultRef.current({ solved: ok, ms: Date.now() - startRef.current });
+    onResultRef.current({ solved: ok, ms: Date.now() - startRef.current, miss });
   }, []);
 
   const playUci = useCallback((uci: string): boolean => {
@@ -102,6 +115,13 @@ export const PuzzleBoard: React.FC<Props> = ({ puzzle, strict = false, onResult,
 
   const expectedUci = () => puzzle.moves[stepRef.current];
 
+  const missNow = (playedUci?: string): PuzzleMiss => ({
+    fen: chessRef.current.fen(),
+    playedUci,
+    bestUci: expectedUci(),
+    pv: puzzle.moves.slice(stepRef.current),
+  });
+
   const handleMove = (from: string, to: string, promotion?: string) => {
     if (status !== 'yourMove' || frozen) return;
     const probe = new Chess(chessRef.current.fen());
@@ -113,7 +133,9 @@ export const PuzzleBoard: React.FC<Props> = ({ puzzle, strict = false, onResult,
     if (!correct) {
       soundFX.playError();
       failedRef.current = true;
-      send(false);
+      const miss = missNow(uci);
+      send(false, miss);
+      onWrong?.(miss);
       setHintLevel(0);
       if (strict) {
         // Show what it was and end the puzzle.
@@ -153,7 +175,7 @@ export const PuzzleBoard: React.FC<Props> = ({ puzzle, strict = false, onResult,
   const showSolution = () => {
     if (status !== 'yourMove') return;
     failedRef.current = true;
-    send(false);
+    send(false, missNow());
     setWrong(false);
     setHintLevel(0);
     setStatus('waiting');
@@ -195,16 +217,17 @@ export const PuzzleBoard: React.FC<Props> = ({ puzzle, strict = false, onResult,
       : status === 'done' && solved && !failedRef.current
       ? { tone: 'bg-emerald-500/15 text-emerald-200 border-emerald-500/35', text: 'Solved!' }
       : status === 'done' && solved
-      ? { tone: 'bg-amber-500/15 text-amber-200 border-amber-500/35', text: 'Found it — but the earlier miss still counts.' }
+      ? { tone: 'bg-amber-500/15 text-amber-200 border-amber-500/35', text: 'Found it. The first miss still counts.' }
       : status === 'done'
-      ? { tone: 'bg-rose-500/15 text-rose-200 border-rose-500/35', text: strict ? 'Missed — that was the move.' : 'Solution shown.' }
+      ? { tone: 'bg-rose-500/15 text-rose-200 border-rose-500/35', text: strict ? 'Missed. The arrow shows the move.' : 'Solution shown.' }
       : wrong
-      ? { tone: 'bg-rose-500/15 text-rose-200 border-rose-500/35', text: 'Not the best move — try again.' }
-      : { tone: 'bg-[#21201d] text-zinc-100', text: `${sideName} to move — find the best move` };
+      ? { tone: 'bg-rose-500/15 text-rose-200 border-rose-500/35', text: 'Not that one. Try again.' }
+      : { tone: 'bg-[#21201d] text-zinc-100', text: `${sideName} to move. Find the best move` };
 
   return (
-    <div className="w-full max-w-[min(74vh,620px)] space-y-2.5">
-      <div className={`px-3 py-2 rounded-xl border border-white/[0.07] text-xs font-bold flex items-center gap-2 ${banner.tone}`}>
+    <div className="w-full max-w-[min(62dvh,560px)] lg:max-w-[min(74vh,620px)] space-y-2 sm:space-y-2.5">
+      <div role="status"
+        className={`px-3 py-2 rounded-xl border border-white/[0.07] text-[13px] font-bold flex items-center gap-2 ${banner.tone}`}>
         <span
           className={`w-3 h-3 rounded-full border shrink-0 ${
             solverColor === 'w' ? 'bg-zinc-100 border-zinc-400' : 'bg-zinc-900 border-zinc-500'
@@ -228,14 +251,14 @@ export const PuzzleBoard: React.FC<Props> = ({ puzzle, strict = false, onResult,
           <button
             onClick={hint}
             disabled={status !== 'yourMove'}
-            className="flex-1 py-2 rounded-xl bg-[#2c2a26] hover:bg-[#383631] disabled:opacity-40 text-zinc-200 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+            className="flex-1 py-2.5 rounded-xl bg-[#2c2a26] hover:bg-[#383631] disabled:opacity-40 text-zinc-100 text-[13px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
           >
             <Lightbulb className="w-4 h-4 text-amber-400" /> Hint
           </button>
           <button
             onClick={showSolution}
             disabled={status !== 'yourMove'}
-            className="flex-1 py-2 rounded-xl bg-[#2c2a26] hover:bg-[#383631] disabled:opacity-40 text-zinc-200 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+            className="flex-1 py-2.5 rounded-xl bg-[#2c2a26] hover:bg-[#383631] disabled:opacity-40 text-zinc-100 text-[13px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
           >
             <Eye className="w-4 h-4 text-sky-400" /> Show solution
           </button>

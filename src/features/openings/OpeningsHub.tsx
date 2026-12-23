@@ -6,12 +6,14 @@ import { CoursesView, type OpenCourseTarget } from './CoursesView';
 import { ExploreView } from './LearnView';
 import { OpeningPage, type OpeningTarget } from './OpeningPage';
 import { takePendingReplyLaunch } from './replyStore';
+import type { ImportedGame } from '../review/chesscom';
 
 type Screen = 'home' | 'explore' | 'opening';
 
 interface Props {
   onNemesisUpdated: () => void;
   initialCourse?: { name: string; nonce: number } | null;
+  onReviewGame?: (game: ImportedGame) => void;
 }
 
 const screenFromSection = (s: string | null): Screen => (s === 'explore' ? 'explore' : s === 'opening' ? 'opening' : 'home');
@@ -20,7 +22,7 @@ const screenFromSection = (s: string | null): Screen => (s === 'explore' ? 'expl
  * Openings: one home (your openings, what is due, the library) and one page per opening that walks
  * through the whole learning path: ideas → lessons → reply map → practice → quiz → play → your games.
  */
-export const OpeningsHub: React.FC<Props> = ({ onNemesisUpdated, initialCourse }) => {
+export const OpeningsHub: React.FC<Props> = ({ onNemesisUpdated, initialCourse, onReviewGame }) => {
   const { activeSection, setActiveSection } = useAppStore();
   const [tree, setTree] = useState<OpeningTree | null>(null);
   const [loadError, setLoadError] = useState('');
@@ -94,7 +96,7 @@ export const OpeningsHub: React.FC<Props> = ({ onNemesisUpdated, initialCourse }
   return (
     <div className="h-full flex flex-col min-h-0">
       {screen !== 'opening' && (
-        <div className="shrink-0 flex items-center gap-2 px-4 py-2 bg-[#1b1a17] border-b border-white/[0.07]">
+        <div className="shrink-0 flex items-center gap-2 px-3 sm:px-4 py-2 bg-[#1b1a17] border-b border-white/[0.07]">
           {crumb('Openings', screen === 'home' ? undefined : () => go('home'), Library)}
           {screen === 'explore' && (
             <>
@@ -105,7 +107,7 @@ export const OpeningsHub: React.FC<Props> = ({ onNemesisUpdated, initialCourse }
           {screen === 'home' && (
             <button
               onClick={() => go('explore')}
-              className="ml-auto px-2.5 py-1 rounded-lg bg-[#262522] hover:bg-[#33312d] text-[11px] font-bold text-zinc-200 flex items-center gap-1.5 cursor-pointer"
+              className="ml-auto px-2.5 py-1 rounded-lg bg-[#262522] hover:bg-[#33312d] text-xs font-bold text-zinc-200 flex items-center gap-1.5 cursor-pointer"
             >
               <Compass className="w-3.5 h-3.5 text-[#81b64c]" /> Explore by moves
             </button>
@@ -125,7 +127,17 @@ export const OpeningsHub: React.FC<Props> = ({ onNemesisUpdated, initialCourse }
           ))}
         {screen === 'opening' &&
           target &&
-          (tree ? <OpeningPage tree={tree} target={target} onBack={() => go('home')} onNemesisUpdated={onNemesisUpdated} /> : <Spinner />)}
+          (tree ? (
+            <OpeningPage
+              tree={tree}
+              target={target}
+              onBack={() => go('home')}
+              onNemesisUpdated={onNemesisUpdated}
+              onReviewGame={onReviewGame}
+            />
+          ) : (
+            <Spinner />
+          ))}
       </div>
     </div>
   );

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { shortcutBlocked } from '../../utils/shortcuts';
 import { Chess } from 'chess.js';
 import {
   ChevronLeft,
@@ -115,7 +116,7 @@ export const OpeningExplorerView: React.FC<Props> = ({ request, onPlay }) => {
   // Arrow-key scrubbing
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
+      if (shortcutBlocked(e)) return;
       if (e.key === 'ArrowLeft') setPly((p) => Math.max(0, Math.min(p, replay.sans.length) - 1));
       if (e.key === 'ArrowRight') setPly((p) => Math.min(replay.sans.length, p + 1));
     };
@@ -162,12 +163,12 @@ export const OpeningExplorerView: React.FC<Props> = ({ request, onPlay }) => {
   const savedAs = (c: Color) => saved.some((s) => s.id === savedId(c, ucisNow));
 
   return (
-    <div className="h-full overflow-y-auto bg-[#161512] text-[#e8e6e1] p-5 lg:p-7">
-      <div className="max-w-[960px] mx-auto grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_340px] gap-6">
+    <div className="h-full overflow-y-auto bg-[#161512] text-[#e8e6e1] p-3.5 sm:p-5 lg:p-7">
+      <div className="max-w-[960px] mx-auto grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_340px] gap-5 lg:gap-6">
         {/* Board */}
         <div className="space-y-3 min-w-0">
           <div>
-            <div className="flex items-center gap-2 text-[11px] text-zinc-400">
+            <div className="flex items-center gap-2 text-xs text-zinc-400">
               {currentName && (
                 <span className="font-mono px-1.5 py-0.5 rounded bg-[#262522] text-zinc-300">{currentName.e}</span>
               )}
@@ -178,7 +179,7 @@ export const OpeningExplorerView: React.FC<Props> = ({ request, onPlay }) => {
             </h2>
           </div>
 
-          <div className="max-w-[540px]">
+          <div className="max-w-[540px] mx-auto lg:mx-0">
             <ChessBoardStage
               fen={activeFen}
               orientation={orientation}
@@ -190,7 +191,7 @@ export const OpeningExplorerView: React.FC<Props> = ({ request, onPlay }) => {
             />
           </div>
 
-          <div className="flex items-center gap-1.5 max-w-[540px]">
+          <div className="flex items-center gap-1.5 max-w-[540px] mx-auto lg:mx-0">
             <NavBtn onClick={() => setPly(0)} title="Start"><ChevronsLeft className="w-4 h-4" /></NavBtn>
             <NavBtn onClick={() => setPly(Math.max(0, shownPly - 1))} title="Back"><ChevronLeft className="w-4 h-4" /></NavBtn>
             <NavBtn onClick={() => setPly(Math.min(replay.sans.length, shownPly + 1))} title="Forward"><ChevronRight className="w-4 h-4" /></NavBtn>
@@ -229,37 +230,37 @@ export const OpeningExplorerView: React.FC<Props> = ({ request, onPlay }) => {
               <div className="bg-[#e8e6e1]" style={{ width: `${whitePct}%` }} />
               <div className="bg-[#454440] flex-1" />
             </div>
-            <p className="text-[10px] text-zinc-500">
+            <p className="text-[11px] text-zinc-500">
               Stockfish 19 rating of this position with best play — not human results.
             </p>
           </div>
 
           <div className="rounded-2xl bg-[#1d1c19] border border-white/[0.07] p-3">
             <div className="flex items-center justify-between mb-2">
-              <div className="text-[10px] font-bold uppercase tracking-wider text-[#9ad163] flex items-center gap-1">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-[#9ad163] flex items-center gap-1">
                 <GitBranch className="w-3.5 h-3.5" /> Every continuation
               </div>
-              <span className="text-[10px] text-zinc-500">{turnNow === 'w' ? 'White' : 'Black'} to move</span>
+              <span className="text-[11px] text-zinc-500">{turnNow === 'w' ? 'White' : 'Black'} to move</span>
             </div>
             {continuations.length === 0 ? (
-              <p className="text-[11px] text-zinc-500">End of book theory here.</p>
+              <p className="text-xs text-zinc-500">End of book theory here.</p>
             ) : (
               <div className="space-y-1">
                 {continuations.map((c) => (
                   <button
                     key={c.uci}
                     onClick={() => extend(c.uci)}
-                    className="w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-[11px] bg-[#23221e] border border-white/[0.05] hover:bg-[#2c2b26] cursor-pointer text-left"
+                    className="w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-xs bg-[#23221e] border border-white/[0.05] hover:bg-[#2c2b26] cursor-pointer text-left"
                   >
                     <span className="font-mono font-bold text-zinc-100 w-12 shrink-0">{c.san}</span>
                     <span className="min-w-0 flex-1">
                       <span className="block text-zinc-300 truncate">{c.name ? c.name.n : `${c.size} lines below`}</span>
-                      <span className="block text-[10px] text-zinc-500 font-mono">{fmtCp(c.eval)}</span>
+                      <span className="block text-[11px] text-zinc-500 font-mono">{fmtCp(c.eval)}</span>
                     </span>
                     {c.delta >= -10 ? (
-                      <span className="text-[10px] font-bold text-[#9ad163] shrink-0">best</span>
+                      <span className="text-[11px] font-bold text-[#9ad163] shrink-0">best</span>
                     ) : (
-                      <span className={`text-[10px] font-mono shrink-0 ${c.delta < -80 ? 'text-rose-300' : 'text-zinc-400'}`}>
+                      <span className={`text-[11px] font-mono shrink-0 ${c.delta < -80 ? 'text-rose-300' : 'text-zinc-400'}`}>
                         {(c.delta / 100).toFixed(1)}
                       </span>
                     )}
@@ -267,14 +268,14 @@ export const OpeningExplorerView: React.FC<Props> = ({ request, onPlay }) => {
                 ))}
               </div>
             )}
-            <p className="text-[10px] text-zinc-500 mt-2 leading-relaxed">
+            <p className="text-[11px] text-zinc-500 mt-2 leading-relaxed">
               The number on the right is how much worse a move is for the side playing it than the best book move.
             </p>
           </div>
 
           <div className="rounded-2xl bg-[#1d1c19] border border-white/[0.07] p-3 space-y-2.5">
             <div>
-              <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 mb-1.5">Play a game from here</div>
+              <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400 mb-1.5">Play a game from here</div>
               <div className="grid grid-cols-2 gap-2">
                 {(['w', 'b'] as const).map((c) => (
                   <button
@@ -291,14 +292,14 @@ export const OpeningExplorerView: React.FC<Props> = ({ request, onPlay }) => {
               </div>
             </div>
             <div>
-              <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 mb-1.5">Save to my openings</div>
+              <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400 mb-1.5">Save to my openings</div>
               <div className="grid grid-cols-2 gap-2">
                 {(['w', 'b'] as const).map((c) => (
                   <button
                     key={c}
                     disabled={shownPly === 0}
                     onClick={() => void handleSave(c)}
-                    className={`py-1.5 rounded-lg text-[11px] font-semibold flex items-center justify-center gap-1 disabled:opacity-40 disabled:cursor-default cursor-pointer ${
+                    className={`py-1.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1 disabled:opacity-40 disabled:cursor-default cursor-pointer ${
                       savedAs(c)
                         ? 'bg-[#81b64c]/20 text-[#9ad163] ring-1 ring-[#81b64c]/40'
                         : 'bg-[#2c2a26] hover:bg-[#383631] text-zinc-200'
@@ -310,7 +311,7 @@ export const OpeningExplorerView: React.FC<Props> = ({ request, onPlay }) => {
                 ))}
               </div>
             </div>
-            {notice && <p className="text-[11px] text-amber-300 leading-relaxed">{notice}</p>}
+            {notice && <p className="text-xs text-amber-300 leading-relaxed">{notice}</p>}
           </div>
         </div>
       </div>
@@ -326,6 +327,7 @@ const NavBtn: React.FC<{ onClick: () => void; title: string; children: React.Rea
   <button
     onClick={onClick}
     title={title}
+    aria-label={title}
     className="p-2 rounded-lg bg-[#262522] hover:bg-[#33312d] text-zinc-200 cursor-pointer"
   >
     {children}

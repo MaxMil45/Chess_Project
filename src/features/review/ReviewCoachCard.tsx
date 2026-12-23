@@ -7,7 +7,8 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
-  Flame,
+  BookmarkPlus,
+  Eye,
   Lightbulb,
   Pause,
   Play,
@@ -22,6 +23,7 @@ import {
   getClassificationMeta,
 } from '../../engine/moveClassifier';
 import { isError, TAG_LABEL } from './gameStats';
+import { nextTimeTip } from '../../analysis/mistakeCoach';
 import { explainGoodMove } from '../../analysis/positionalCoach';
 
 const PIECE_VALUES: Record<string, number> = { p: 1, n: 3, b: 3, r: 5, q: 9 };
@@ -105,12 +107,12 @@ export const PlayerBar: React.FC<{
         <div className="min-w-0">
           <div className="flex items-baseline gap-1.5 text-xs">
             <span className="font-bold text-white truncate">{name || (side === 'w' ? 'White' : 'Black')}</span>
-            {elo ? <span className="text-zinc-400 font-mono text-[11px]">({elo})</span> : null}
+            {elo ? <span className="text-zinc-400 font-mono text-xs">({elo})</span> : null}
           </div>
           {(captured.length > 0 || adv > 0) && (
-            <div className="flex items-center gap-1 text-[11px] leading-none text-zinc-400 mt-0.5">
+            <div className="flex items-center gap-1 text-xs leading-none text-zinc-400 mt-0.5">
               <span className="tracking-tighter">{captured.slice(0, 12).join('')}</span>
-              {adv > 0 && <span className="font-mono font-bold text-zinc-300 text-[10px]">+{adv}</span>}
+              {adv > 0 && <span className="font-mono font-bold text-zinc-300 text-[11px]">+{adv}</span>}
             </div>
           )}
         </div>
@@ -282,6 +284,11 @@ export const ReviewCoachCard: React.FC<ReviewCoachCardProps> = ({
     (activeMove !== null &&
       (isError(activeMove) || activeMove.classification === 'brilliant' || activeMove.classification === 'great'));
 
+  const moveExplanation = useMemo(
+    () => (activeMove ? defaultExplanation(activeMove) : ''),
+    [activeMove]
+  );
+
   const detailText = bestPreview
     ? bestPreview.mode === 'replace' && activeMove
       ? `Playing ${bestPreview.san} instead of ${activeMove.san} avoids dropping ${Math.round(
@@ -289,7 +296,7 @@ export const ReviewCoachCard: React.FC<ReviewCoachCardProps> = ({
         )}% win chances.`
       : `${bestPreview.san} is Stockfish’s #1 continuation from this position.`
     : activeMove
-    ? defaultExplanation(activeMove)
+    ? moveExplanation
     : hasGame
     ? 'Click Next (or press →) to step move by move, Explain for tactical details, and Best to see Stockfish’s top move on the board.'
     : 'Load a Chess.com or Lichess game on the left, or paste any PGN.';
@@ -309,7 +316,7 @@ export const ReviewCoachCard: React.FC<ReviewCoachCardProps> = ({
             <div className="flex items-center gap-1.5 min-w-0">
               {badgeSymbol && (
                 <span
-                  className="w-5 h-5 rounded-full inline-flex items-center justify-center text-[10px] font-black text-white shrink-0 leading-none shadow-xs"
+                  className="w-5 h-5 rounded-full inline-flex items-center justify-center text-[11px] font-black text-white shrink-0 leading-none shadow-xs"
                   style={{ backgroundColor: badgeColor }}
                 >
                   {badgeSymbol}
@@ -318,7 +325,7 @@ export const ReviewCoachCard: React.FC<ReviewCoachCardProps> = ({
               <span className="text-[13px] font-extrabold tracking-tight truncate">{headline}</span>
             </div>
             {evalText && (
-              <span className="shrink-0 px-2 py-0.5 rounded-md bg-[#e4e2dc] text-[#262522] font-mono text-[11px] font-extrabold">
+              <span className="shrink-0 px-2 py-0.5 rounded-md bg-[#e4e2dc] text-[#262522] font-mono text-xs font-extrabold">
                 {evalText}
               </span>
             )}
@@ -326,19 +333,27 @@ export const ReviewCoachCard: React.FC<ReviewCoachCardProps> = ({
 
           {autoExpand && (
             <div className="relative mt-1.5 space-y-2">
-              <p className="text-[11px] text-[#44423d] leading-snug">{detailText}</p>
+              <p className="text-[13px] text-[#33312d] leading-snug">{detailText}</p>
+              {!bestPreview && activeMove && activeMove.color === userColor && isError(activeMove) && (
+                <p className="text-[13px] text-[#33312d] leading-snug flex gap-1.5">
+                  <Eye className="w-3.5 h-3.5 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
+                  <span>
+                    <b>Next time:</b> {nextTimeTip(activeMove.tags)}
+                  </span>
+                </p>
+              )}
 
               {!bestPreview && (activeMove?.tacticalMotif || (activeMove?.tags && activeMove.tags.length > 0)) && (
                 <div className="flex flex-wrap gap-1">
                   {activeMove.tacticalMotif && (
-                    <span className="inline-block px-2 py-0.5 rounded bg-amber-500/20 text-amber-900 text-[10px] font-extrabold">
+                    <span className="inline-block px-2 py-0.5 rounded bg-amber-500/20 text-amber-900 text-[11px] font-extrabold">
                       Motif: {activeMove.tacticalMotif}
                     </span>
                   )}
                   {activeMove.tags?.slice(0, 2).map((t) => (
                     <span
                       key={t}
-                      className="inline-block px-2 py-0.5 rounded bg-[#e4e2dc] text-[#3a3833] text-[10px] font-bold"
+                      className="inline-block px-2 py-0.5 rounded bg-[#e4e2dc] text-[#3a3833] text-[11px] font-bold"
                     >
                       {TAG_LABEL[t]}
                     </span>
@@ -351,14 +366,14 @@ export const ReviewCoachCard: React.FC<ReviewCoachCardProps> = ({
                   {bestPreview.pv.length > 0 && (
                     <button
                       onClick={() => onWatchBestLine(bestPreview.baseFen, bestPreview.pv)}
-                      className="px-2 py-1 rounded-md bg-[#81b64c] hover:bg-[#71a340] text-white text-[10px] font-extrabold flex items-center gap-1 cursor-pointer"
+                      className="px-2 py-1 rounded-md bg-[#81b64c] hover:bg-[#71a340] text-white text-[11px] font-extrabold flex items-center gap-1 cursor-pointer"
                     >
                       <Play className="w-2.5 h-2.5 fill-current" /> Show follow-up
                     </button>
                   )}
                   <button
                     onClick={onToggleBest}
-                    className="px-2 py-1 rounded-md bg-[#e4e2dc] hover:bg-[#d8d5cd] text-[#262522] text-[10px] font-bold flex items-center gap-1 cursor-pointer"
+                    className="px-2 py-1 rounded-md bg-[#e4e2dc] hover:bg-[#d8d5cd] text-[#262522] text-[11px] font-bold flex items-center gap-1 cursor-pointer"
                   >
                     <RotateCcw className="w-2.5 h-2.5" /> Back to {activeMove?.san ?? 'game'}
                   </button>
@@ -368,20 +383,22 @@ export const ReviewCoachCard: React.FC<ReviewCoachCardProps> = ({
               {!bestPreview && activeMove && isError(activeMove) && (
                 <div className="flex flex-wrap gap-1.5 pt-0.5">
                   <button
+                    disabled={scanning}
                     onClick={() => onWatchRefutation(activeMove)}
-                    className="px-2 py-1 rounded-md bg-rose-600 hover:bg-rose-700 text-white text-[10px] font-bold flex items-center gap-1 cursor-pointer"
+                    className="px-2 py-1 rounded-md bg-rose-600 hover:bg-rose-700 disabled:opacity-40 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer"
                   >
-                    <Play className="w-2.5 h-2.5 fill-current" /> Refutation
+                    <Play className="w-2.5 h-2.5 fill-current" /> Why it fails
                   </button>
                   {activeMove.bestMoveUci && (
                     <button
+                      disabled={scanning}
                       onClick={() =>
                         onWatchBestLine(
                           activeMove.fenBefore,
                           activeMove.bestPv?.length ? activeMove.bestPv : [activeMove.bestMoveUci!]
                         )
                       }
-                      className="px-2 py-1 rounded-md bg-[#81b64c] hover:bg-[#71a340] text-white text-[10px] font-bold flex items-center gap-1 cursor-pointer"
+                      className="px-2 py-1 rounded-md bg-[#81b64c] hover:bg-[#71a340] disabled:opacity-40 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer"
                     >
                       <Play className="w-2.5 h-2.5 fill-current" /> Best line
                     </button>
@@ -390,15 +407,15 @@ export const ReviewCoachCard: React.FC<ReviewCoachCardProps> = ({
                     <>
                       <button
                         onClick={() => onTryIt(activeMove)}
-                        className="px-2 py-1 rounded-md bg-[#e4e2dc] hover:bg-[#d6d3ca] text-[#262522] text-[10px] font-bold flex items-center gap-1 cursor-pointer"
+                        className="px-2 py-1 rounded-md bg-[#e4e2dc] hover:bg-[#d6d3ca] text-[#262522] text-[11px] font-bold flex items-center gap-1 cursor-pointer"
                       >
                         <Target className="w-2.5 h-2.5 text-[#5a8b2c]" /> Try it
                       </button>
                       <button
                         onClick={() => onSavePuzzle(activeMove)}
-                        className="px-2 py-1 rounded-md bg-[#e4e2dc] hover:bg-[#d6d3ca] text-[#262522] text-[10px] font-bold flex items-center gap-1 cursor-pointer"
+                        className="px-2 py-1 rounded-md bg-[#e4e2dc] hover:bg-[#d6d3ca] text-[#262522] text-[11px] font-bold flex items-center gap-1 cursor-pointer"
                       >
-                        <Flame className="w-2.5 h-2.5 text-rose-600" /> Puzzle
+                        <BookmarkPlus className="w-2.5 h-2.5 text-[#5a8b2c]" /> Save
                       </button>
                     </>
                   )}
@@ -483,8 +500,30 @@ export const AdvantageGraph: React.FC<{
 
   return (
     <div
-      className="relative h-14 w-full rounded-lg bg-[#3a3834] border border-white/[0.08] overflow-hidden cursor-pointer"
-      title="Advantage graph — click anywhere to jump"
+      role="slider"
+      tabIndex={0}
+      aria-label="Game advantage graph"
+      aria-valuemin={0}
+      aria-valuemax={moves.length}
+      aria-valuenow={viewPly}
+      className="relative h-14 w-full rounded-lg bg-[#3a3834] border border-white/[0.08] overflow-hidden cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#81b64c]"
+      title="Advantage graph — click or use arrow keys to jump"
+      onKeyDown={(e) => {
+        if (moves.length === 0) return;
+        if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          onJump(Math.max(0, viewPly - 1));
+        } else if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          onJump(Math.min(moves.length, viewPly + 1));
+        } else if (e.key === 'Home') {
+          e.preventDefault();
+          onJump(0);
+        } else if (e.key === 'End') {
+          e.preventDefault();
+          onJump(moves.length);
+        }
+      }}
       onClick={(e) => {
         if (moves.length === 0) return;
         const rect = e.currentTarget.getBoundingClientRect();
@@ -538,6 +577,7 @@ export const TransportBar: React.FC<{
       onClick={onFirst}
       disabled={!canPrev}
       title="First move (Home)"
+      aria-label="First move"
       className="py-2 rounded-lg bg-[#2c2a26] hover:bg-[#383631] disabled:opacity-35 text-zinc-200 flex items-center justify-center cursor-pointer"
     >
       <ChevronFirst className="w-4 h-4" />
@@ -546,6 +586,7 @@ export const TransportBar: React.FC<{
       onClick={onPrev}
       disabled={!canPrev}
       title="Previous move (←)"
+      aria-label="Previous move"
       className="py-2 rounded-lg bg-[#2c2a26] hover:bg-[#383631] disabled:opacity-35 text-zinc-200 flex items-center justify-center cursor-pointer"
     >
       <ChevronLeft className="w-4 h-4" />
@@ -554,6 +595,7 @@ export const TransportBar: React.FC<{
       onClick={onTogglePlay}
       disabled={!canNext && !autoPlaying}
       title={autoPlaying ? 'Pause (Space)' : 'Auto-play moves (Space)'}
+      aria-label={autoPlaying ? 'Pause auto-play' : 'Auto-play moves'}
       className={`py-2 rounded-lg flex items-center justify-center cursor-pointer disabled:opacity-35 ${
         autoPlaying
           ? 'bg-[#81b64c] text-[#161512]'
@@ -566,6 +608,7 @@ export const TransportBar: React.FC<{
       onClick={onNext}
       disabled={!canNext}
       title="Next move (→)"
+      aria-label="Next move"
       className="py-2 rounded-lg bg-[#2c2a26] hover:bg-[#383631] disabled:opacity-35 text-zinc-200 flex items-center justify-center cursor-pointer"
     >
       <ChevronRight className="w-4 h-4" />
@@ -574,6 +617,7 @@ export const TransportBar: React.FC<{
       onClick={onLast}
       disabled={!canNext}
       title="Last move (End)"
+      aria-label="Last move"
       className="py-2 rounded-lg bg-[#2c2a26] hover:bg-[#383631] disabled:opacity-35 text-zinc-200 flex items-center justify-center cursor-pointer"
     >
       <ChevronLast className="w-4 h-4" />

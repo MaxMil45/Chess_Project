@@ -118,8 +118,10 @@ function makeSquareFlashPosition(): {
  * Generates a realistic position containing 1 to 3 genuinely undefended/loose pieces
  * for Hanging Piece Sniper!
  */
-function makeHangingSniperPosition(): { fen: string; targets: string[] } {
-  // Collect candidate base positions from openings & situations, then apply 1-3 random tactical moves
+let cachedSniperSeeds: string[] | null = null;
+
+function getSniperSeeds(): string[] {
+  if (cachedSniperSeeds) return cachedSniperSeeds;
   const seeds: string[] = SITUATION_DRILLS.map((s) => s.fen);
   for (const rep of STARTER_REPERTOIRES) {
     for (const ln of rep.lines) {
@@ -130,6 +132,12 @@ function makeHangingSniperPosition(): { fen: string; targets: string[] } {
       seeds.push(ch.fen());
     }
   }
+  cachedSniperSeeds = seeds;
+  return seeds;
+}
+
+function makeHangingSniperPosition(): { fen: string; targets: string[] } {
+  const seeds = getSniperSeeds();
 
   for (let tries = 0; tries < 60; tries++) {
     const base = seeds[randInt(0, seeds.length - 1)];
@@ -150,10 +158,13 @@ function makeHangingSniperPosition(): { fen: string; targets: string[] } {
     }
   }
 
-  // Fallback with guaranteed loose piece on e5
+  // After 1.e4 e5 2.Nf3 Black's e5 pawn is attacked and undefended.
+  const fen = 'rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 1 2';
   return {
-    fen: 'r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3',
-    targets: ['e5'],
+    fen,
+    targets: analyzeBoardVision(fen)
+      .loosePieces.filter((lp) => lp.reason === 'undefended')
+      .map((lp) => lp.square),
   };
 }
 
@@ -186,6 +197,20 @@ export const VisionGymView: React.FC = () => {
   const [coordFlash, setCoordFlash] = useState<{ sq: string; color: string } | null>(null);
 
   const revealTimeoutRef = useRef<number | null>(null);
+  const sniperTimeoutRef = useRef<number | null>(null);
+  const deadlineRef = useRef<number | null>(null);
+  const scoreRef = useRef(0);
+  const modeRef = useRef<GymMode>('square');
+  scoreRef.current = score;
+  modeRef.current = mode;
+
+  useEffect(
+    () => () => {
+      if (revealTimeoutRef.current) window.clearTimeout(revealTimeoutRef.current);
+      if (sniperTimeoutRef.current) window.clearTimeout(sniperTimeoutRef.current);
+    },
+    []
+  );
 
   // Load personal bests
   const loadBests = useCallback(async () => {
@@ -213,29 +238,35 @@ export const VisionGymView: React.FC = () => {
     [loadBests]
   );
 
-  // Countdown timer
+  // Countdown timer driven by a fixed deadline so scoring never resets/freezes the clock
   useEffect(() => {
-    if (!running) return;
+    if (!running || deadlineRef.current === null) return;
+    let finished = false;
     const id = window.setInterval(() => {
-      setTimeLeft((prev) => {
-        if (prev <= 1) {
-          window.clearInterval(id);
-          stopSession(score, mode);
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
+      if (finished || deadlineRef.current === null) return;
+      const left = Math.max(0, Math.ceil((deadlineRef.current - Date.now()) / 1000));
+      setTimeLeft(left);
+      if (left <= 0) {
+        finished = true;
+        window.clearInterval(id);
+        void stopSession(scoreRef.current, modeRef.current);
+      }
+    }, 200);
     return () => window.clearInterval(id);
-  }, [running, score, mode, stopSession]);
+  }, [running, stopSession]);
 
   const startGym = (selectedMode: GymMode = mode) => {
     if (revealTimeoutRef.current) window.clearTimeout(revealTimeoutRef.current);
+    if (sniperTimeoutRef.current) window.clearTimeout(sniperTimeoutRef.current);
+    const secs = selectedMode === 'coord' ? 30 : 45;
+    deadlineRef.current = Date.now() + secs * 1000;
+    scoreRef.current = 0;
+    modeRef.current = selectedMode;
     setMode(selectedMode);
     setScore(0);
     setStreak(0);
     setMistakes(0);
-    setTimeLeft(selectedMode === 'coord' ? 30 : 45);
+    setTimeLeft(secs);
     setRevealSquareOverlay(false);
     setLastFlashResult(null);
     setSnipedSquares([]);
@@ -267,11 +298,14 @@ export const VisionGymView: React.FC = () => {
         setStreak(0);
       }
 
+      // A miss stays on screen long enough to see why, and the clock waits for it.
+      const pause = correct ? 650 : 2600;
+      if (!correct && deadlineRef.current !== null) deadlineRef.current += pause;
       revealTimeoutRef.current = window.setTimeout(() => {
         setRevealSquareOverlay(false);
         setLastFlashResult(null);
         setSquareDrill(makeSquareFlashPosition());
-      }, 650);
+      }, pause);
     },
     [running, revealSquareOverlay, squareDrill.inside]
   );
@@ -313,7 +347,8 @@ export const VisionGymView: React.FC = () => {
         setScore((s) => s + 1);
         setStreak((st) => st + 1);
         if (nextSniped.length === sniperDrill.targets.length) {
-          window.setTimeout(() => {
+          if (sniperTimeoutRef.current) window.clearTimeout(sniperTimeoutRef.current);
+          sniperTimeoutRef.current = window.setTimeout(() => {
             setSnipedSquares([]);
             setSniperDrill(makeHangingSniperPosition());
           }, 260);
@@ -347,13 +382,71 @@ export const VisionGymView: React.FC = () => {
   }, [mode, snipedSquares, wrongSquare, coordFlash]);
 
   return (
-    <div className="h-full flex overflow-hidden">
-      {/* Left Mode Selector */}
-      <div className="w-[275px] shrink-0 bg-[#1d1c19] border-r border-white/[0.07] p-3.5 flex flex-col gap-3">
+    <div className="h-full flex flex-col lg:flex-row overflow-y-auto lg:overflow-hidden">
+      {/* Mobile Mode Selector Strip */}
+      <div className="lg:hidden shrink-0 px-3 py-2 bg-[#1d1c19] border-b border-white/[0.07] space-y-2">
+        <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#161512]">
+          {(
+            [
+              { id: 'square' as const, label: 'Race Pawn', icon: Compass, best: bests.square },
+              { id: 'sniper' as const, label: 'Sniper', icon: Crosshair, best: bests.sniper },
+              { id: 'coord' as const, label: 'Coords', icon: Grid3X3, best: bests.coord },
+            ]
+          ).map((item) => {
+            const Icon = item.icon;
+            const active = mode === item.id;
+            return (
+              <button
+                key={item.id}
+                onClick={() => {
+                  setRunning(false);
+                  setMode(item.id);
+                }}
+                className={`py-1.5 px-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1 cursor-pointer transition ${
+                  active ? 'bg-[#2a2925] text-white ring-1 ring-[#81b64c]/50' : 'text-zinc-400'
+                }`}
+              >
+                <Icon className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-[#81b64c]' : ''}`} />
+                <span className="truncate">{item.label}</span>
+              </button>
+            );
+          })}
+        </div>
+        {mode === 'coord' && (
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <button
+              onClick={() => setHideCoords((v) => !v)}
+              className={`px-2.5 py-1 rounded-lg font-bold flex items-center gap-1.5 cursor-pointer ${
+                hideCoords ? 'bg-sky-500/20 text-sky-300 border border-sky-500/40' : 'bg-[#262522] text-zinc-300'
+              }`}
+            >
+              <EyeOff className="w-3.5 h-3.5" /> Blind Coords: {hideCoords ? 'ON' : 'OFF'}
+            </button>
+            <div className="flex gap-1">
+              {(['white', 'black'] as const).map((o) => (
+                <button
+                  key={o}
+                  onClick={() => setCoordOrientation(o)}
+                  className={`px-2.5 py-1 rounded-lg font-bold capitalize border cursor-pointer ${
+                    coordOrientation === o
+                      ? 'bg-[#81b64c]/20 border-[#81b64c] text-[#9ad163]'
+                      : 'bg-[#181714] border-white/10 text-zinc-400'
+                  }`}
+                >
+                  {o}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Left Mode Selector (desktop) */}
+      <div className="hidden lg:flex w-[275px] shrink-0 bg-[#1d1c19] border-r border-white/[0.07] p-3.5 flex-col gap-3 overflow-y-auto">
         <div>
-          <h2 className="text-sm font-bold text-white tracking-tight">Vision Speed Gym</h2>
-          <p className="text-[11px] text-zinc-400">
-            Zero-AI pattern reflexes that eliminate blunders
+          <h2 className="text-sm font-bold text-white tracking-tight">Vision</h2>
+          <p className="text-xs text-zinc-400">
+            Short games for seeing the board faster
           </p>
         </div>
 
@@ -370,14 +463,14 @@ export const VisionGymView: React.FC = () => {
               {
                 id: 'sniper' as const,
                 title: 'Hanging Piece Sniper',
-                desc: 'Click every undefended piece on real middlegame boards before time runs out.',
+                desc: 'Tap every piece that can be taken for free before time runs out.',
                 icon: Crosshair,
                 best: bests.sniper,
               },
               {
                 id: 'coord' as const,
                 title: 'Coordinate Blitz',
-                desc: '30-second blind-coordinate sprint to make algebraic vision effortless.',
+                desc: 'Find named squares quickly, so reading moves becomes automatic.',
                 icon: Grid3X3,
                 best: bests.coord,
               },
@@ -403,11 +496,11 @@ export const VisionGymView: React.FC = () => {
                     <Icon className="w-4 h-4 text-[#81b64c]" />
                     {item.title}
                   </span>
-                  <span className="text-[10px] font-mono text-amber-400 flex items-center gap-0.5">
+                  <span className="text-[11px] font-mono text-amber-400 flex items-center gap-0.5">
                     <Trophy className="w-3 h-3" /> {item.best}
                   </span>
                 </div>
-                <p className="text-[11px] text-zinc-400 leading-relaxed">{item.desc}</p>
+                <p className="text-xs text-zinc-400 leading-relaxed">{item.desc}</p>
               </button>
             );
           })}
@@ -421,7 +514,7 @@ export const VisionGymView: React.FC = () => {
               </span>
               <button
                 onClick={() => setHideCoords((v) => !v)}
-                className={`px-2 py-0.5 rounded text-[10px] font-bold cursor-pointer ${
+                className={`px-2 py-0.5 rounded text-[11px] font-bold cursor-pointer ${
                   hideCoords ? 'bg-sky-500/20 text-sky-300' : 'bg-zinc-700 text-zinc-300'
                 }`}
               >
@@ -433,7 +526,7 @@ export const VisionGymView: React.FC = () => {
                 <button
                   key={o}
                   onClick={() => setCoordOrientation(o)}
-                  className={`py-1 rounded-lg text-[11px] font-bold capitalize border cursor-pointer ${
+                  className={`py-1 rounded-lg text-xs font-bold capitalize border cursor-pointer ${
                     coordOrientation === o
                       ? 'bg-[#81b64c]/20 border-[#81b64c] text-[#9ad163]'
                       : 'bg-[#181714] border-white/10 text-zinc-400'
@@ -448,13 +541,13 @@ export const VisionGymView: React.FC = () => {
       </div>
 
       {/* Center Interactive Board */}
-      <div className="flex-1 flex flex-col items-center justify-center p-4 bg-[#161512]">
-        <div className="w-full max-w-[min(74vh,620px)] flex flex-col gap-3">
+      <div className="flex-1 flex flex-col items-center lg:justify-center p-2.5 sm:p-4 bg-[#161512] min-w-0">
+        <div className="w-full max-w-[min(62dvh,560px)] lg:max-w-[min(74vh,620px)] flex flex-col gap-2.5 sm:gap-3">
           {/* Top HUD */}
-          <div className="flex items-center justify-between px-4 py-2.5 rounded-xl bg-[#21201d] border border-white/[0.07]">
-            <div className="flex items-center gap-4">
-              <div className="flex items-center gap-1.5 font-mono text-lg font-black text-white">
-                <Timer className={`w-5 h-5 ${timeLeft <= 8 && running ? 'text-rose-400 animate-pulse' : 'text-[#81b64c]'}`} />
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3 sm:px-4 py-2 sm:py-2.5 rounded-xl bg-[#21201d] border border-white/[0.07]">
+            <div className="flex flex-wrap items-center gap-x-3 sm:gap-x-4 gap-y-1">
+              <div className="flex items-center gap-1.5 font-mono text-base sm:text-lg font-black text-white">
+                <Timer className={`w-4 h-4 sm:w-5 sm:h-5 ${timeLeft <= 8 && running ? 'text-rose-400 animate-pulse' : 'text-[#81b64c]'}`} />
                 {timeLeft}s
               </div>
               <div className="text-xs text-zinc-300">
@@ -470,7 +563,7 @@ export const VisionGymView: React.FC = () => {
 
             <button
               onClick={() => startGym(mode)}
-              className="px-3.5 py-1.5 rounded-lg bg-[#81b64c] hover:bg-[#95c961] text-[#161512] font-extrabold text-xs flex items-center gap-1.5 cursor-pointer"
+              className="px-3 sm:px-3.5 py-1.5 rounded-lg bg-[#81b64c] hover:bg-[#95c961] text-[#161512] font-extrabold text-xs flex items-center gap-1.5 cursor-pointer shrink-0"
             >
               {running ? (
                 <>
@@ -478,7 +571,7 @@ export const VisionGymView: React.FC = () => {
                 </>
               ) : (
                 <>
-                  <Play className="w-3.5 h-3.5 fill-current" /> Start Sprint
+                  <Play className="w-3.5 h-3.5 fill-current" /> Start
                 </>
               )}
             </button>
@@ -516,7 +609,7 @@ export const VisionGymView: React.FC = () => {
                 <div className="text-center p-6 rounded-2xl bg-[#22211d] border border-white/15 shadow-2xl max-w-xs space-y-3">
                   <div className="text-base font-extrabold text-white">
                     {timeLeft === 0
-                      ? `Time’s Up! Final Score: ${score}`
+                      ? `Time’s up. You scored ${score}`
                       : mode === 'square'
                       ? 'Race the Pawn'
                       : mode === 'sniper'
@@ -527,14 +620,14 @@ export const VisionGymView: React.FC = () => {
                     {mode === 'square'
                       ? 'You are White and it is your move. If your pawn can outrun the black king, drag the pawn forward. If the king would catch it, drag your own king instead.'
                       : mode === 'sniper'
-                      ? 'Click every undefended piece under attack on the board!'
-                      : 'Click the displayed algebraic coordinate as fast as possible!'}
+                      ? 'Tap every piece that can be taken for free: attacked, with no defender. Both colors count.'
+                      : 'Tap the square that is named, as fast as you can.'}
                   </p>
                   <button
                     onClick={() => startGym(mode)}
                     className="w-full py-2.5 rounded-xl bg-[#81b64c] hover:bg-[#95c961] text-[#161512] font-extrabold text-sm flex items-center justify-center gap-2 cursor-pointer"
                   >
-                    <Play className="w-4 h-4 fill-current" /> Start Now
+                    <Play className="w-4 h-4 fill-current" /> {timeLeft === 0 ? 'Go again' : 'Start'}
                   </button>
                 </div>
               </div>
@@ -550,7 +643,8 @@ export const VisionGymView: React.FC = () => {
               </span>
               {lastFlashResult && (
                 <span
-                  className={`font-bold flex items-center gap-1 shrink-0 ${
+                  role="status"
+                  className={`font-bold flex items-center gap-1 ${
                     lastFlashResult === 'correct' ? 'text-emerald-400' : 'text-rose-400'
                   }`}
                 >
@@ -561,7 +655,9 @@ export const VisionGymView: React.FC = () => {
                   ) : (
                     <>
                       <XCircle className="w-4 h-4" />{' '}
-                      {squareDrill.inside ? 'The king catches it!' : 'The pawn could queen!'}
+                      {squareDrill.inside
+                        ? 'The king steps into the marked square, so it catches the pawn.'
+                        : 'The king cannot step into the marked square, so the pawn queens.'}
                     </>
                   )}
                 </span>
@@ -577,7 +673,7 @@ export const VisionGymView: React.FC = () => {
                   {sniperDrill.targets.length - snipedSquares.length}
                 </strong>{' '}
                 more undefended piece
-                {sniperDrill.targets.length - snipedSquares.length === 1 ? '' : 's'} on the board!
+                {sniperDrill.targets.length - snipedSquares.length === 1 ? '' : 's'}.
               </span>
               <button
                 onClick={() => {
@@ -587,7 +683,7 @@ export const VisionGymView: React.FC = () => {
                 }}
                 className="text-zinc-400 hover:text-white underline cursor-pointer"
               >
-                Skip Board
+                Skip
               </button>
             </div>
           )}

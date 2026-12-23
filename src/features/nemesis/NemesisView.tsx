@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Chess } from 'chess.js';
 import {
-  Flame,
+  ArrowRight,
+  BookmarkCheck,
   CheckCircle2,
-  AlertTriangle,
+  FileSearch,
   Trash2,
   Lightbulb,
   RotateCcw,
@@ -13,15 +14,20 @@ import {
 import { db, logDailyActivity } from '../../db/database';
 import type { MistakeTag, NemesisCard } from '../../types/chess';
 import { TAG_LABEL } from '../review/gameStats';
+import { describeRefutation, nextTimeTip } from '../../analysis/mistakeCoach';
+import { MistakeNote } from '../../components/training/MistakeNote';
+import { createPlayOut } from '../situations/playOut';
+import { isDue, nextDueCard, nextReviewAt } from './session';
 import { useAppStore } from '../../store/useAppStore';
 import { ChessBoardStage, type BoardArrow } from '../../components/board/ChessBoardStage';
+import { MobileTopBar, ResponsiveSidebar } from '../../components/layout/MobileDrawer';
 import { playMoveSound, tryMove, tryMoveUci, uciToSan } from '../../utils/chessHelpers';
 import { soundFX } from '../../utils/sound';
 import { stockfishEngine } from '../../engine/stockfishController';
 import { evalToPlayerWinPercent } from '../../engine/moveClassifier';
 import {
   formatDueRelative,
-  scheduleNextReview,
+  scheduleNextReview, relearnTomorrow,
   type ReviewGrade,
 } from '../../analysis/spacedRepetition';
 
@@ -36,7 +42,7 @@ export const NemesisView: React.FC<NemesisViewProps> = ({
   initialFilter,
   onJumpToSituation,
 }) => {
-  const { boardTheme } = useAppStore();
+  const { boardTheme, setActiveTab } = useAppStore();
   const [cards, setCards] = useState<NemesisCard[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [fen, setFen] = useState<string>('');
@@ -48,7 +54,14 @@ export const NemesisView: React.FC<NemesisViewProps> = ({
   const [expectedUci, setExpectedUci] = useState<string>('');
   const [hintArrow, setHintArrow] = useState<BoardArrow | null>(null);
   const [message, setMessage] = useState<string>('');
+  const [wrongSan, setWrongSan] = useState<string | null>(null);
+  const [wrongWhy, setWrongWhy] = useState<string | null>(null);
+  // Once the due cards are finished: a summary, unless the player asks to practise ahead.
+  const [finished, setFinished] = useState(false);
+  const [session, setSession] = useState({ done: 0, clean: 0 });
+  const [grading, setGrading] = useState(false);
   const [filter, setFilter] = useState<MistakeTag | null>(null);
+  const [drawerOpen, setDrawerOpen] = useState(false);
 
   // Refutation replay animation state
   const [replaying, setReplaying] = useState<{
@@ -67,27 +80,35 @@ export const NemesisView: React.FC<NemesisViewProps> = ({
     setReplaying(null);
   }, []);
 
-  useEffect(() => () => stopReplay(), [stopReplay]);
+  useEffect(
+    () => () => {
+      stopReplay();
+      tokenRef.current += 1;
+      stockfishEngine.stop();
+    },
+    [stopReplay]
+  );
 
   useEffect(() => {
     if (initialFilter) {
       setFilter(initialFilter.tag);
+      if (initialFilter.tag) setFinished(false);
     }
   }, [initialFilter]);
 
   const loadCards = useCallback(async () => {
     const all = await db.nemesisCards.orderBy('dueAt').toArray();
     setCards(all);
-    if (all.length > 0 && (!selectedId || !all.some((c) => c.id === selectedId))) {
-      setSelectedId(all[0].id);
-    } else if (all.length === 0) {
-      setSelectedId(null);
-    }
+    setSelectedId((cur) => {
+      if (all.length === 0) return null;
+      return cur && all.some((c) => c.id === cur) ? cur : all[0].id;
+    });
     onNemesisUpdated();
-  }, [selectedId, onNemesisUpdated]);
+    return all;
+  }, [onNemesisUpdated]);
 
   useEffect(() => {
-    loadCards();
+    void loadCards().then((all) => setFinished(all.length > 0 && !all.some((c) => isDue(c))));
   }, [loadCards]);
 
   const tagsPresent = Array.from(new Set(cards.flatMap((c) => c.tags ?? []))) as MistakeTag[];
@@ -109,8 +130,11 @@ export const NemesisView: React.FC<NemesisViewProps> = ({
       setStepCount(0);
       setExpectedUci(card.bestMoveUci);
       setHintArrow(null);
+      setWrongSan(null);
       setMessage(
-        `Earlier in "${card.sourceTitle}", you played ${card.yourBadMoveSan} (-${card.winProbDrop}% win chance). Find the stronger move!`
+        card.yourBadMoveSan === 'missed'
+          ? 'You missed this one before. Find the best move.'
+          : `Last time you played ${card.yourBadMoveSan}. Find a stronger move.`
       );
     },
     [stopReplay]
@@ -146,10 +170,16 @@ export const NemesisView: React.FC<NemesisViewProps> = ({
     let replyLine = activeCard.replyPv ?? [];
     if (replyLine.length === 0) {
       setChecking(true);
-      const res = await stockfishEngine.analyze({ fen: afterBad.fen(), depth: 11, multipv: 1 });
-      if (myTok !== tokenRef.current) return;
-      setChecking(false);
-      replyLine = res.lines[0]?.pv.slice(0, 4) ?? [];
+      try {
+        const res = await stockfishEngine.analyze({ fen: afterBad.fen(), depth: 11, multipv: 1 });
+        if (myTok !== tokenRef.current) return;
+        replyLine = res.lines[0]?.pv.slice(0, 4) ?? [];
+      } catch {
+        if (myTok !== tokenRef.current) return;
+        setMessage('Stockfish is not available right now, so only the move itself can be shown.');
+      } finally {
+        if (myTok === tokenRef.current) setChecking(false);
+      }
     }
 
     const seq = [badUci, ...replyLine.slice(0, 4)];
@@ -181,33 +211,36 @@ export const NemesisView: React.FC<NemesisViewProps> = ({
   };
 
   const handleSparPosition = async () => {
-    if (!activeCard || !onJumpToSituation) return;
-    const newId = `nem-spar-${Date.now()}`;
-    await db.customSituations.put({
-      id: newId,
-      title: `Nemesis Spar: ${activeCard.sourceTitle}`,
-      category: 'Custom',
-      difficulty: 2,
-      fen: activeCard.fen,
-      playerColor: activeCard.playerColor,
-      goal: 'win',
-      structureTag: 'Nemesis Blunder Replay',
-      description: `Earlier you played ${activeCard.yourBadMoveSan} here. Play out the position against Stockfish 19 and prove you can handle it cleanly!`,
-      planPoints: [
-        `Start with ${activeCard.bestMoveSan} or an equally strong move.`,
-        activeCard.why ?? 'Keep your pieces protected and convert your advantage.',
-      ],
-    });
-    onJumpToSituation(newId);
+    if (!activeCard || !onJumpToSituation || checking) return;
+    stopReplay();
+    const myTok = ++tokenRef.current;
+    setChecking(true);
+    const missedBefore = activeCard.yourBadMoveSan === 'missed';
+    try {
+      const newId = await createPlayOut('nem-spar', {
+        title: `Play it out: ${activeCard.sourceTitle}`,
+        fen: activeCard.fen,
+        playerColor: activeCard.playerColor,
+        structureTag: 'From My Mistakes',
+        description: missedBefore
+          ? 'You missed the best move here before. Play the position out against Stockfish.'
+          : `Earlier you played ${activeCard.yourBadMoveSan} here. Play the position out against Stockfish.`,
+        planPoints: [
+          `Start with ${activeCard.bestMoveSan} or an equally strong move.`,
+          activeCard.why ?? 'Keep your pieces protected and look for your opponent’s threats.',
+        ],
+      });
+      if (myTok === tokenRef.current) onJumpToSituation(newId);
+    } finally {
+      if (myTok === tokenRef.current) setChecking(false);
+    }
   };
 
   const finishSolved = (card: NemesisCard, notePrefix: string) => {
     soundFX.playSuccess();
     setSolved(true);
     setHintArrow(null);
-    setMessage(
-      `${notePrefix}${card.why ? ` Why it matters: ${card.why}` : ''} Grade your recall below to schedule your next spaced review.`
-    );
+    setMessage(notePrefix);
   };
 
   const handleMove = async (from: string, to: string, promotion?: string) => {
@@ -224,17 +257,18 @@ export const NemesisView: React.FC<NemesisViewProps> = ({
     // 1. Check if move matches exact expected best move OR is Stockfish-verified equivalent (<= 3.5% win% drop)!
     let accepted = uci === expectedUci || chess.isCheckmate();
     let altNote = '';
+    let refutation: string | null = null;
 
     if (!accepted) {
       setChecking(true);
       try {
-        const [pre, post] = await Promise.all([
-          stockfishEngine.analyze({ fen: fenBefore, depth: 11, multipv: 1 }),
-          stockfishEngine.analyze({ fen: fenAfter, depth: 11, multipv: 1 }),
-        ]);
+        const pre = await stockfishEngine.analyze({ fen: fenBefore, depth: 11, multipv: 1 });
+        if (myTok !== tokenRef.current) return;
+        const post = await stockfishEngine.analyze({ fen: fenAfter, depth: 11, multipv: 1 });
         if (myTok !== tokenRef.current) return;
         const sBefore = pre.lines[0]?.score;
         const sAfter = post.lines[0]?.score;
+        refutation = describeRefutation(fenBefore, uci, post.lines[0]?.pv ?? [], sAfter);
         if (sBefore && sAfter) {
           const wBefore = evalToPlayerWinPercent(sBefore, activeCard.playerColor);
           const wAfter = evalToPlayerWinPercent(sAfter, activeCard.playerColor);
@@ -244,6 +278,10 @@ export const NemesisView: React.FC<NemesisViewProps> = ({
             altNote = `${mv.san} works cleanly too! (Engine #1 was ${topSan}.)`;
           }
         }
+      } catch {
+        if (myTok !== tokenRef.current) return;
+        setMessage('Stockfish could not evaluate that move right now. Try again or choose Show answer.');
+        return;
       } finally {
         if (myTok === tokenRef.current) setChecking(false);
       }
@@ -252,10 +290,9 @@ export const NemesisView: React.FC<NemesisViewProps> = ({
     if (!accepted) {
       soundFX.playError();
       setFailedAttempt(true);
-      const bestSanNow = uciToSan(fenBefore, expectedUci);
-      setMessage(
-        `${mv.san} isn’t strong enough here. Hint: look for a ${bestSanNow[0] === bestSanNow[0].toUpperCase() ? 'piece' : 'pawn'} move starting with ${bestSanNow[0]}… or click Show Best Move.`
-      );
+      setWrongSan(mv.san);
+      setWrongWhy(refutation);
+      setMessage('Not that one. Have another look, or show the answer.');
       return;
     }
 
@@ -264,69 +301,84 @@ export const NemesisView: React.FC<NemesisViewProps> = ({
     setFen(fenAfter);
     setLastMove([mv.from, mv.to]);
     setHintArrow(null);
+    setWrongSan(null);
 
     if (chess.isGameOver()) {
-      finishSolved(activeCard, altNote || `Nailed it! ${mv.san} finishes the position.`);
+      finishSolved(activeCard, altNote || `${mv.san} finishes it.`);
       return;
     }
 
     // Multi-move follow-up on step 0 if there is a forcing tactical continuation!
     if (stepCount === 0) {
       setChecking(true);
-      const replyRes = await stockfishEngine.analyze({ fen: fenAfter, depth: 11, multipv: 2 });
-      if (myTok !== tokenRef.current) return;
-      const oppUci = replyRes.bestMove;
-      if (oppUci) {
-        const ch2 = new Chess(fenAfter);
-        const oppMv = tryMoveUci(ch2, oppUci);
-        if (oppMv && !ch2.isGameOver()) {
-          const followRes = await stockfishEngine.analyze({ fen: ch2.fen(), depth: 11, multipv: 2 });
-          if (myTok !== tokenRef.current) return;
-          setChecking(false);
-          // Only require a 2nd move if the follow-up is sharp (>= 12% win gap between PV1 and PV2)
-          const l1 = followRes.lines[0];
-          const l2 = followRes.lines[1];
-          const gap =
-            l1 && l2
-              ? evalToPlayerWinPercent(l1.score, activeCard.playerColor) -
-                evalToPlayerWinPercent(l2.score, activeCard.playerColor)
-              : 0;
-          if (l1 && gap >= 12) {
-            playMoveSound(oppMv, ch2.inCheck());
-            setFen(ch2.fen());
-            setLastMove([oppMv.from, oppMv.to]);
-            setStepCount(1);
-            setExpectedUci(l1.uciMove);
-            setMessage(
-              `${altNote || `Good find (${mv.san})!`} Opponent replied ${oppMv.san} — now finish the tactic!`
-            );
-            return;
+      try {
+        const replyRes = await stockfishEngine.analyze({ fen: fenAfter, depth: 11, multipv: 2 });
+        if (myTok !== tokenRef.current) return;
+        const oppUci = replyRes.bestMove;
+        if (oppUci) {
+          const ch2 = new Chess(fenAfter);
+          const oppMv = tryMoveUci(ch2, oppUci);
+          if (oppMv && !ch2.isGameOver()) {
+            const followRes = await stockfishEngine.analyze({ fen: ch2.fen(), depth: 11, multipv: 2 });
+            if (myTok !== tokenRef.current) return;
+            // Only require a 2nd move if the follow-up is sharp (>= 12% win gap between PV1 and PV2)
+            const l1 = followRes.lines[0];
+            const l2 = followRes.lines[1];
+            const gap =
+              l1 && l2
+                ? evalToPlayerWinPercent(l1.score, activeCard.playerColor) -
+                  evalToPlayerWinPercent(l2.score, activeCard.playerColor)
+                : 0;
+            if (l1 && gap >= 12) {
+              playMoveSound(oppMv, ch2.inCheck());
+              setFen(ch2.fen());
+              setLastMove([oppMv.from, oppMv.to]);
+              setStepCount(1);
+              setExpectedUci(l1.uciMove);
+              setMessage(
+                `${altNote || `Good find (${mv.san})!`} Your opponent answers ${oppMv.san}. Now finish it.`
+              );
+              return;
+            }
           }
         }
+      } catch {
+        // Accept solved first move if follow-up check fails
+      } finally {
+        if (myTok === tokenRef.current) setChecking(false);
       }
-      setChecking(false);
     }
 
     finishSolved(
       activeCard,
-      altNote || `Nailed it! ${stepCount > 0 ? 'You nailed the full tactical sequence!' : `${activeCard.bestMoveSan} is Stockfish 19’s best move.`}`
+      altNote || (stepCount > 0 ? 'You found the whole sequence.' : `${mv.san} is the best move.`)
     );
   };
 
-  const handleGrade = async (grade: ReviewGrade) => {
-    if (!activeCard) return;
-    const nextSrs = scheduleNextReview(
-      {
-        intervalDays: activeCard.intervalDays,
-        easeFactor: activeCard.easeFactor,
-        reps: activeCard.reps,
-        lapses: activeCard.lapses,
-      },
-      grade
-    );
-    await db.nemesisCards.put({ ...activeCard, ...nextSrs });
-    await logDailyActivity(1);
-    await loadCards();
+  const schedule = (card: NemesisCard, grade: ReviewGrade | 'tomorrow') =>
+    grade === 'tomorrow' ? relearnTomorrow(card) : scheduleNextReview(card, grade);
+
+  const handleGrade = async (grade: ReviewGrade | 'tomorrow') => {
+    if (!activeCard || grading) return;
+    setGrading(true);
+    try {
+      await db.nemesisCards.put({ ...activeCard, ...schedule(activeCard, grade) });
+      await logDailyActivity(1);
+      setSession((prev) => ({ done: prev.done + 1, clean: prev.clean + (failedAttempt ? 0 : 1) }));
+      const all = await loadCards();
+      const next = nextDueCard(all, activeCard.id, filter);
+      if (next) setSelectedId(next.id);
+      else setFinished(true);
+    } finally {
+      setGrading(false);
+    }
+  };
+
+  /** Practise a card before it is due. */
+  const practiseAhead = () => {
+    const first = visible.find((c) => c.id !== selectedId) ?? visible[0];
+    if (first) setSelectedId(first.id);
+    setFinished(false);
   };
 
   const handleDeleteCard = async (id: string) => {
@@ -336,35 +388,94 @@ export const NemesisView: React.FC<NemesisViewProps> = ({
 
   if (!activeCard) {
     return (
-      <div className="h-full flex items-center justify-center p-8 bg-[#161512]">
-        <div className="max-w-md text-center p-8 rounded-2xl bg-[#1e1d1a] border border-white/[0.07]">
-          <div className="w-14 h-14 mx-auto mb-4 rounded-2xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center">
-            <Flame className="w-7 h-7 text-rose-400" />
-          </div>
-          <h2 className="text-lg font-bold text-white mb-2">Your Nemesis Deck is Clean!</h2>
-          <p className="text-xs text-zinc-400 leading-relaxed">
-            Whenever you drop more than 12% win probability during <strong>Game Review</strong>,{' '}
-            <strong>Situations</strong>, <strong>Pawn Races</strong>, or <strong>Openings</strong>,
-            KnightForge automatically captures that exact position here and schedules spaced-repetition
-            reviews so you never repeat the same blunder twice.
+      <div className="h-full overflow-y-auto flex items-center justify-center p-5 bg-[#161512]">
+        <div className="max-w-md space-y-4">
+          <BookmarkCheck className="w-9 h-9 text-[#81b64c]" aria-hidden="true" />
+          <h2 className="text-xl font-extrabold text-white">No mistakes to practise yet</h2>
+          <p className="text-sm text-zinc-300 leading-relaxed">
+            When you miss a puzzle, slip in a drill, or review one of your games, the position is saved here. It comes
+            back after a day, then a few days, then weeks, until you stop making the mistake.
           </p>
+          <div className="flex flex-wrap gap-2">
+            <button
+              onClick={() => setActiveTab('review')}
+              className="px-4 py-2.5 rounded-xl bg-[#81b64c] hover:bg-[#95c961] text-[#161512] text-sm font-extrabold flex items-center gap-2 cursor-pointer"
+            >
+              <FileSearch className="w-4 h-4" /> Review a game
+            </button>
+            <button
+              onClick={() => setActiveTab('tactics')}
+              className="px-4 py-2.5 rounded-xl bg-[#2c2a26] hover:bg-[#383631] text-zinc-100 text-sm font-bold cursor-pointer"
+            >
+              Solve puzzles
+            </button>
+          </div>
         </div>
       </div>
     );
   }
 
+  if (finished) {
+    const nextAt = nextReviewAt(cards);
+    return (
+      <div className="h-full overflow-y-auto flex items-center justify-center p-5 bg-[#161512]">
+        <div className="max-w-md w-full space-y-4" role="status">
+          <CheckCircle2 className="w-9 h-9 text-[#81b64c]" aria-hidden="true" />
+          <h2 className="text-xl font-extrabold text-white">
+            {session.done > 0 ? `Done. ${session.done} mistake${session.done === 1 ? '' : 's'} practised` : 'Nothing due right now'}
+          </h2>
+          <p className="text-sm text-zinc-300 leading-relaxed">
+            {session.done > 0 && `You found ${session.clean} of ${session.done} without help. `}
+            {nextAt
+              ? `The next one comes back ${formatDueRelative(nextAt)}. Waiting is what makes it stick.`
+              : 'Everything is scheduled.'}
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <button
+              onClick={() => setActiveTab('dashboard')}
+              className="px-4 py-2.5 rounded-xl bg-[#81b64c] hover:bg-[#95c961] text-[#161512] text-sm font-extrabold flex items-center gap-2 cursor-pointer"
+            >
+              What’s next today <ArrowRight className="w-4 h-4" />
+            </button>
+            <button
+              onClick={practiseAhead}
+              className="px-4 py-2.5 rounded-xl bg-[#2c2a26] hover:bg-[#383631] text-zinc-100 text-sm font-bold cursor-pointer"
+            >
+              Practise ahead ({cards.length} saved)
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const dueLeft = visible.filter((c) => isDue(c)).length;
+  const missedBefore = activeCard.yourBadMoveSan === 'missed';
+
   const displayFen = replaying?.fen ?? (fen || activeCard.fen);
   const displayLast = replaying ? replaying.last : lastMove;
 
   return (
-    <div className="h-full flex overflow-hidden">
+    <div className="h-full flex flex-col lg:flex-row overflow-y-auto lg:overflow-hidden relative">
+      <MobileTopBar
+        buttonLabel={`All (${cards.length})`}
+        title={dueLeft > 0 ? `${dueLeft} due` : 'Practising ahead'}
+        subtitle={activeCard.sourceTitle}
+        onOpen={() => setDrawerOpen(true)}
+      />
+
       {/* Left Queue */}
-      <div className="w-[280px] shrink-0 bg-[#1d1c19] border-r border-white/[0.07] flex flex-col">
+      <ResponsiveSidebar
+        open={drawerOpen}
+        onClose={() => setDrawerOpen(false)}
+        title={`My mistakes (${cards.length})`}
+        desktopWidthClass="lg:w-[280px]"
+      >
         <div className="p-3.5 border-b border-white/[0.07]">
-          <h2 className="text-sm font-bold text-white flex items-center gap-1.5">
-            <Flame className="w-4 h-4 text-rose-400" /> Nemesis Deck ({cards.length})
+          <h2 className="hidden lg:flex text-sm font-bold text-white items-center gap-1.5">
+            <BookmarkCheck className="w-4 h-4 text-[#81b64c]" /> My mistakes ({cards.length})
           </h2>
-          <p className="text-[11px] text-zinc-400">Your personal auto-captured blind spots</p>
+          <p className="text-xs text-zinc-400">{dueLeft > 0 ? `${dueLeft} due now` : 'Nothing due right now'}</p>
         </div>
 
         {tagsPresent.length > 0 && (
@@ -373,9 +484,9 @@ export const NemesisView: React.FC<NemesisViewProps> = ({
               <button
                 key={t ?? 'all'}
                 onClick={() => setFilter(t)}
-                className={`px-2 py-0.5 rounded-full text-[10px] font-bold cursor-pointer ${
+                className={`px-2 py-0.5 rounded-full text-[11px] font-bold cursor-pointer ${
                   filter === t
-                    ? 'bg-rose-500/25 text-rose-200 ring-1 ring-rose-500/50'
+                    ? 'bg-[#81b64c]/20 text-[#9ad163] ring-1 ring-[#81b64c]/50'
                     : 'bg-[#2a2925] text-zinc-400'
                 }`}
               >
@@ -391,54 +502,63 @@ export const NemesisView: React.FC<NemesisViewProps> = ({
             return (
               <div
                 key={c.id}
-                onClick={() => setSelectedId(c.id)}
-                className={`p-2.5 rounded-xl border transition cursor-pointer ${
+                className={`flex items-start gap-1.5 p-2 rounded-xl border transition ${
                   active
-                    ? 'bg-[#2a2925] border-rose-500/50'
+                    ? 'bg-[#2a2925] border-[#81b64c]/60'
                     : 'bg-[#21201d] border-white/[0.04] hover:bg-[#262522]'
                 }`}
               >
-                <div className="flex items-start justify-between gap-2">
-                  <span className="text-xs font-semibold text-zinc-100 leading-snug">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedId(c.id);
+                    setDrawerOpen(false);
+                  }}
+                  className="flex-1 min-w-0 text-left cursor-pointer"
+                >
+                  <div className="text-xs font-semibold text-zinc-100 leading-snug">
                     {c.sourceTitle}
-                  </span>
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleDeleteCard(c.id);
-                    }}
-                    className="text-zinc-500 hover:text-rose-400 cursor-pointer"
-                    title="Remove card"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-                <div className="mt-1.5 flex items-center justify-between text-[10px]">
-                  <span className="text-rose-400 font-mono">
-                    Played {c.yourBadMoveSan} (-{c.winProbDrop}%)
-                  </span>
-                  <span className={due ? 'text-amber-400 font-bold' : 'text-zinc-500'}>
-                    {formatDueRelative(c.dueAt)}
-                  </span>
-                </div>
+                  </div>
+                  <div className="mt-1.5 flex items-center justify-between text-[11px]">
+                    <span className="text-rose-400 font-mono">
+                      {c.yourBadMoveSan === 'missed' ? 'Missed' : `Played ${c.yourBadMoveSan}`}
+                    </span>
+                    <span className={due ? 'text-amber-400 font-bold' : 'text-zinc-500'}>
+                      {formatDueRelative(c.dueAt)}
+                    </span>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (window.confirm(`Remove "${c.sourceTitle}" from My Mistakes?`)) {
+                      void handleDeleteCard(c.id);
+                    }
+                  }}
+                  className="p-1 text-zinc-500 hover:text-rose-400 cursor-pointer shrink-0"
+                  title="Remove card"
+                  aria-label={`Remove ${c.sourceTitle}`}
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
               </div>
             );
           })}
         </div>
-      </div>
+      </ResponsiveSidebar>
 
       {/* Center Board */}
-      <div className="flex-1 flex flex-col items-center justify-center p-4 bg-[#161512]">
-        <div className="w-full max-w-[min(74vh,620px)] space-y-2.5">
+      <div className="shrink-0 lg:flex-1 flex flex-col items-center lg:justify-center p-2.5 sm:p-4 bg-[#161512] min-w-0">
+        <div className="w-full max-w-[min(62dvh,560px)] lg:max-w-[min(74vh,620px)] space-y-2 sm:space-y-2.5">
           {replaying && (
             <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-rose-500/15 border border-rose-500/35 text-xs">
               <div className="flex items-center gap-2 min-w-0">
-                <span className="font-bold text-rose-300 shrink-0">Why {activeCard.yourBadMoveSan} lost:</span>
+                <span className="font-bold text-rose-300 shrink-0">After {activeCard.yourBadMoveSan}:</span>
                 <span className="font-mono text-zinc-100 truncate">{replaying.sans.join(' ')}</span>
               </div>
               <button
                 onClick={stopReplay}
-                className="px-2 py-0.5 rounded bg-[#2c2a26] hover:bg-[#383631] text-white text-[10px] font-bold cursor-pointer shrink-0"
+                className="px-2 py-0.5 rounded bg-[#2c2a26] hover:bg-[#383631] text-white text-[11px] font-bold cursor-pointer shrink-0"
               >
                 Back to puzzle
               </button>
@@ -458,93 +578,116 @@ export const NemesisView: React.FC<NemesisViewProps> = ({
         </div>
       </div>
 
-      {/* Right Spaced Repetition Grader */}
-      <div className="w-[345px] shrink-0 bg-[#1e1d1a] border-l border-white/[0.07] flex flex-col p-4 gap-3.5 overflow-y-auto">
-        <div className="rounded-xl bg-[#24231f] border border-white/[0.07] p-3.5">
-          <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-rose-400 mb-1">
-            <span>
-              Blunder Replay • {activeCard.sourceModule === 'review' ? 'game review' : activeCard.sourceModule}
-            </span>
-            {checking && <span className="text-sky-400 animate-pulse">Checking…</span>}
-          </div>
-          <div className="text-sm font-bold text-white mb-2">{activeCard.sourceTitle}</div>
-          <p className="text-xs text-zinc-300 leading-relaxed">{message}</p>
+      {/* Right: what happened, then schedule the next try */}
+      <div className="w-full lg:w-[345px] shrink-0 bg-[#1e1d1a] border-t lg:border-t-0 lg:border-l border-white/[0.07] flex flex-col p-3.5 sm:p-4 gap-3.5 lg:overflow-y-auto">
+        <div role="status">
+          <h2 className="text-base font-extrabold text-white flex items-center gap-2">
+            {solved && <CheckCircle2 className="w-5 h-5 text-[#9ad163]" aria-hidden="true" />}
+            {solved ? (failedAttempt ? 'Got there' : 'Correct') : `${activeCard.playerColor === 'w' ? 'White' : 'Black'} to move`}
+            {checking && <span className="text-xs font-semibold text-sky-300">Checking…</span>}
+          </h2>
+          <p className="text-sm text-zinc-300 leading-relaxed mt-1">{message}</p>
         </div>
 
         {solved ? (
-          <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/30 p-4 space-y-3">
-            <div className="flex items-center gap-2 text-emerald-300 font-bold text-xs">
-              <CheckCircle2 className="w-4 h-4" />
-              Schedule Next Review (SM-2)
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              {(
-                [
-                  { g: 'again', label: 'Again (15m)', cls: 'bg-rose-500/20 text-rose-300 border-rose-500/40' },
-                  { g: 'hard', label: 'Hard', cls: 'bg-amber-500/20 text-amber-300 border-amber-500/40' },
-                  { g: 'good', label: 'Good', cls: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' },
-                  { g: 'easy', label: 'Easy', cls: 'bg-sky-500/20 text-sky-300 border-sky-500/40' },
-                ] as const
-              ).map((btn) => (
-                <button
-                  key={btn.g}
-                  onClick={() => handleGrade(btn.g)}
-                  className={`py-2.5 rounded-lg border text-xs font-bold transition cursor-pointer hover:brightness-110 ${btn.cls}`}
-                >
-                  {btn.label}
-                </button>
-              ))}
-            </div>
-          </div>
-        ) : (
-          <div className="space-y-2">
-            {failedAttempt && (
-              <div className="p-3 rounded-lg bg-amber-500/15 border border-amber-500/30 text-xs text-amber-200 flex items-center gap-2">
-                <AlertTriangle className="w-4 h-4 shrink-0" />
-                <span>Avoid {activeCard.yourBadMoveSan} — any equally strong winning move is accepted!</span>
+          <>
+            {activeCard.why && (
+              <div className="rounded-xl bg-[#24231f] border border-white/[0.07] p-3.5 text-[13px] leading-relaxed space-y-1.5">
+                <p className="text-zinc-200">
+                  <b className="text-white">{missedBefore ? 'The idea: ' : `Why ${activeCard.yourBadMoveSan} was wrong: `}</b>
+                  {activeCard.why}
+                </p>
+                <p className="text-amber-100">
+                  <b>Next time:</b> {nextTimeTip(activeCard.tags)}
+                </p>
               </div>
+            )}
+            <div className="space-y-2">
+              <p className="text-xs text-zinc-400">How well did you know it? This decides when it comes back.</p>
+              <div className={`grid gap-2 ${failedAttempt ? 'grid-cols-2' : 'grid-cols-3'}`}>
+                {(failedAttempt
+                  ? ([
+                      ['again', 'Show again'],
+                      ['tomorrow', 'I get it now'],
+                    ] as const)
+                  : ([
+                      ['hard', 'Hard'],
+                      ['good', 'Good'],
+                      ['easy', 'Easy'],
+                    ] as const)
+                ).map(([grade, label], i) => {
+                  const main = failedAttempt ? i === 1 : grade === 'good';
+                  return (
+                    <button
+                      key={grade}
+                      disabled={grading}
+                      autoFocus={main}
+                      onClick={() => void handleGrade(grade)}
+                      className={`py-2.5 rounded-xl text-sm font-extrabold cursor-pointer disabled:opacity-60 ${
+                        main ? 'bg-[#81b64c] hover:bg-[#95c961] text-[#161512]' : 'bg-[#2c2a26] hover:bg-[#383631] text-zinc-100'
+                      }`}
+                    >
+                      {label}
+                      <span className="block text-xs font-semibold opacity-80">
+                        {formatDueRelative(schedule(activeCard, grade).dueAt)}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </>
+        ) : (
+          <>
+            {wrongSan && (
+              <MistakeNote
+                title={`${wrongSan} is not strong enough`}
+                why={wrongWhy}
+                nextTime={nextTimeTip(activeCard.tags)}
+              />
             )}
             <button
               onClick={() => {
                 const target = expectedUci || activeCard.bestMoveUci;
-                const san = uciToSan(fen || activeCard.fen, target);
-                setHintArrow({
-                  from: target.slice(0, 2),
-                  to: target.slice(2, 4),
-                  color: '#81b64c',
-                  label: '★',
-                });
-                if (activeCard.why) setMessage(`${san} was best. ${activeCard.why}`);
+                setHintArrow({ from: target.slice(0, 2), to: target.slice(2, 4), color: '#81b64c', label: '★' });
+                // Seeing the answer is not remembering it.
+                setFailedAttempt(true);
+                setWrongSan(null);
+                setMessage(`${uciToSan(fen || activeCard.fen, target)} is best. Play it on the board to continue.`);
               }}
-              className="w-full py-2.5 rounded-xl bg-[#2c2a26] hover:bg-[#383631] text-zinc-200 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+              className="w-full py-2.5 rounded-xl bg-[#2c2a26] hover:bg-[#383631] text-zinc-100 text-sm font-bold flex items-center justify-center gap-2 cursor-pointer"
             >
-              <Lightbulb className="w-4 h-4 text-amber-400" /> Show Best Move (
-              {uciToSan(fen || activeCard.fen, expectedUci || activeCard.bestMoveUci)})
+              <Lightbulb className="w-4 h-4 text-amber-400" /> Show answer
             </button>
-          </div>
+          </>
         )}
 
-        {/* Always-available learning actions */}
-        <div className="space-y-2 pt-2 border-t border-white/[0.06]">
-          <button
-            onClick={() => void handleWatchRefutation()}
-            className="w-full py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-200 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
-          >
-            <Play className="w-3.5 h-3.5 fill-current" /> Watch Why {activeCard.yourBadMoveSan} Lost
-          </button>
+        <div className="space-y-2 pt-3 border-t border-white/[0.06]">
+          {!missedBefore && (
+            <button
+              onClick={() => void handleWatchRefutation()}
+              className="w-full py-2 rounded-xl bg-[#24231f] hover:bg-[#2c2a26] text-zinc-200 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <Play className="w-3.5 h-3.5 fill-current text-rose-300" /> Watch what happens after {activeCard.yourBadMoveSan}
+            </button>
+          )}
           {onJumpToSituation && (
             <button
               onClick={() => void handleSparPosition()}
               className="w-full py-2 rounded-xl bg-[#24231f] hover:bg-[#2c2a26] text-zinc-200 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
             >
-              <Swords className="w-3.5 h-3.5 text-[#81b64c]" /> Play Out vs Stockfish
+              <Swords className="w-3.5 h-3.5 text-[#81b64c]" /> Play it out against Stockfish
             </button>
           )}
           <button
-            onClick={() => resetCard(activeCard)}
-            className="w-full py-2 rounded-xl bg-[#24231f] hover:bg-[#2c2a26] text-zinc-400 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+            onClick={() => {
+              const failed = failedAttempt;
+              resetCard(activeCard);
+              setFailedAttempt(failed); // a reset does not undo a failed try
+            }}
+            className="w-full py-2 rounded-xl bg-[#24231f] hover:bg-[#2c2a26] text-zinc-300 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
           >
-            <RotateCcw className="w-3.5 h-3.5" /> Reset Board
+            <RotateCcw className="w-3.5 h-3.5" /> Reset board
           </button>
         </div>
       </div>

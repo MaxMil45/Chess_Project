@@ -7,7 +7,7 @@
  *  - Surface personal strengths & weaknesses and tailored opening recommendations
  */
 import type { ArchiveGame, Color, ReviewedGame } from '../types/chess';
-import { computeAllTime, scoreOf, type Tally } from '../features/stats/allTime';
+import { computeAllTime, scoreOf, type AllTime, type Tally } from '../features/stats/allTime';
 import { aggregatePatterns, TAG_LABEL } from '../features/review/gameStats';
 import { detectHabits, HABIT_LABEL, type Habit } from '../features/review/progress';
 import { getOpeningInfo, type OpeningInfo } from '../data/openingEncyclopedia';
@@ -355,7 +355,8 @@ function diagnoseColor(color: Color, rows: OpeningStatRow[], totalGames: number)
 
 export function buildOpeningAdvisor(
   archiveGames: ArchiveGame[],
-  reviewedGames: ReviewedGame[]
+  reviewedGames: ReviewedGame[],
+  precomputedAllTime?: AllTime | null
 ): OpeningAdvisorReport {
   const useArchive = archiveGames.length > 0;
   const totalGames = useArchive ? archiveGames.length : reviewedGames.length;
@@ -436,7 +437,11 @@ export function buildOpeningAdvisor(
   const blackOpenings = toRows('b', blackGamesTotal);
 
   // Detect player style & build Strengths / Weaknesses
-  const allTime = useArchive ? computeAllTime(archiveGames) : null;
+  const allTime = useArchive
+    ? precomputedAllTime !== undefined
+      ? precomputedAllTime
+      : computeAllTime(archiveGames)
+    : null;
   const patterns = reviewedGames.length > 0 ? aggregatePatterns(reviewedGames) : null;
 
   const strengths: PlayerTrait[] = [];
@@ -570,7 +575,7 @@ export function buildOpeningAdvisor(
       weaknesses.push({
         title: TAG_LABEL[topTag[0]],
         metric: `${topTag[1]}× in reviews`,
-        detail: `Most frequent tactical leak in your Stockfish reviews — drill it in Tactics & Nemesis.`,
+        detail: `The mistake that comes up most in your reviewed games. Practise it in Tactics and My Mistakes.`,
       });
     }
 

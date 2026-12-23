@@ -1,7 +1,15 @@
 /** Chess.com public data: profile, all-time stats, and the full game archive. */
 import type { ArchiveGame, Color } from '../../types/chess';
 import { db } from '../../db/database';
-import { DRAW_RESULTS, getJson, openingFromEco, validUsername, ChessComError, type RawGame } from '../review/chesscom';
+import {
+  DRAW_RESULTS,
+  currentMonthArchiveUrl,
+  getJson,
+  openingFromEco,
+  validUsername,
+  ChessComError,
+  type RawGame,
+} from '../review/chesscom';
 
 const API = 'https://api.chess.com/pub/player';
 
@@ -40,8 +48,10 @@ export function checkUsername(name: string): string {
   return name.trim().toLowerCase();
 }
 
-export const fetchProfile = (u: string, signal?: AbortSignal) => getJson<ChessComProfile>(base(u), signal);
-export const fetchStats = (u: string, signal?: AbortSignal) => getJson<ChessComStats>(`${base(u)}/stats`, signal);
+export const fetchProfile = (u: string, signal?: AbortSignal) =>
+  getJson<ChessComProfile>(base(checkUsername(u)), signal);
+export const fetchStats = (u: string, signal?: AbortSignal) =>
+  getJson<ChessComStats>(`${base(checkUsername(u))}/stats`, signal);
 
 /** The family part of an opening name, e.g. "Sicilian Defense Najdorf Variation" -> "Sicilian Defense". */
 export function openingFamily(name?: string): string | undefined {
@@ -85,16 +95,42 @@ export async function syncArchive(
   signal?: AbortSignal
 ): Promise<void> {
   const user = checkUsername(username);
-  const { archives } = await getJson<{ archives: string[] }>(`${base(user)}/games/archives`, signal);
+  const { archives = [] } = await getJson<{ archives?: string[] }>(`${base(user)}/games/archives`, signal);
+  const archiveRe = new RegExp(
+    `^https://api\\.chess\\.com/pub/player/${user.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/games/\\d{4}/\\d{2}$`,
+    'i'
+  );
+  const sorted = archives.filter((u): u is string => typeof u === 'string' && archiveRe.test(u)).sort();
+  const thisMonth = currentMonthArchiveUrl(user);
+  const speculativeThisMonth = !sorted.some((u) => u.toLowerCase() === thisMonth.toLowerCase());
+  const allUrls = speculativeThisMonth ? [...sorted, thisMonth] : sorted;
+
   const have = new Set((await db.archiveMonths.where('user').equals(user).toArray()).map((m) => m.key));
-  const recent = new Set(archives.slice(-2));
-  const todo = archives.filter((url) => recent.has(url) || !have.has(`${user}/${monthOf(url)}`));
+  const recent = new Set(allUrls.slice(-2));
+  const todo = allUrls.filter((url) => recent.has(url) || !have.has(`${user}/${monthOf(url)}`));
   onProgress(0, todo.length);
   for (let i = 0; i < todo.length; i++) {
     if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
-    const month = monthOf(todo[i]);
-    const data = await getJson<{ games: RawGame[] }>(todo[i], signal);
-    const rows = data.games.map((g) => toArchiveGame(g, user, month)).filter((g): g is ArchiveGame => g !== null);
+    const url = todo[i];
+    const month = monthOf(url);
+    const isSpeculative = speculativeThisMonth && url === thisMonth;
+    let data: { games?: RawGame[] };
+    try {
+      data = await getJson<{ games?: RawGame[] }>(url, signal, {
+        cache: recent.has(url) ? 'no-store' : 'default',
+        retries: isSpeculative ? 0 : 1,
+      });
+    } catch (e) {
+      if ((e as Error).name === 'AbortError') throw e;
+      if (isSpeculative) {
+        onProgress(i + 1, todo.length);
+        continue;
+      }
+      throw e;
+    }
+    const rows = (data.games ?? [])
+      .map((g) => toArchiveGame(g, user, month))
+      .filter((g): g is ArchiveGame => g !== null);
     await db.archiveGames.bulkPut(rows);
     await db.archiveMonths.put({ key: `${user}/${month}`, user, fetchedAt: Date.now() });
     onProgress(i + 1, todo.length);

@@ -17,6 +17,14 @@ import { buildOpeningAdvisor, type OpeningStatRow } from '../../analysis/opening
 import type { ArchiveGame } from '../../types/chess';
 
 const USER_KEY = 'kf-chesscom-user';
+
+function readSavedChessComUser(): string {
+  try {
+    return localStorage.getItem(USER_KEY) || '';
+  } catch {
+    return '';
+  }
+}
 const CLASSES = [
   { id: 'chess_rapid', cls: 'rapid', label: 'Rapid' },
   { id: 'chess_blitz', cls: 'blitz', label: 'Blitz' },
@@ -47,7 +55,7 @@ const Card: React.FC<{ title?: string; children: React.ReactNode; className?: st
   className = '',
 }) => (
   <div className={`rounded-2xl bg-[#1e1d1a] border border-white/[0.07] p-4 ${className}`}>
-    {title && <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 mb-2.5">{title}</div>}
+    {title && <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400 mb-2.5">{title}</div>}
     {children}
   </div>
 );
@@ -72,12 +80,12 @@ const Bars: React.FC<{
   return (
     <div className="space-y-1.5">
       {rows.map((r) => (
-        <div key={r.label} className="flex items-center gap-2 text-[11px]">
-          <span className="w-32 shrink-0 text-zinc-300 truncate">{r.label}</span>
+        <div key={r.label} className="flex items-center gap-2 text-xs">
+          <span className="w-24 sm:w-32 shrink-0 text-zinc-300 truncate">{r.label}</span>
           <div className="flex-1 h-2 rounded bg-[#161512] overflow-hidden">
             <div className="h-full" style={{ width: `${(r.value / max) * 100}%`, backgroundColor: color }} />
           </div>
-          <span className="w-20 text-right font-mono text-zinc-400">{r.note ?? r.value}</span>
+          <span className="w-16 sm:w-20 text-right font-mono text-zinc-400 shrink-0">{r.note ?? r.value}</span>
         </div>
       ))}
     </div>
@@ -102,7 +110,7 @@ const RatingChart: React.FC<{ series: [number, number][] }> = ({ series }) => {
           <polyline fill="none" stroke="#81b64c" strokeWidth="2" points={line} />
         </svg>
       </div>
-      <div className="mt-1.5 flex justify-between text-[10px] text-zinc-500 font-mono">
+      <div className="mt-1.5 flex flex-wrap justify-between gap-x-2 gap-y-0.5 text-[11px] text-zinc-500 font-mono">
         <span>{fmtDate(t0)}</span>
         <span>
           low {lo} • high {hi} • now {series[series.length - 1][1]}
@@ -115,9 +123,9 @@ const RatingChart: React.FC<{ series: [number, number][] }> = ({ series }) => {
 
 const Record: React.FC<{ label: string; value: string; sub?: string }> = ({ label, value, sub }) => (
   <div className="rounded-xl bg-[#24231f] border border-white/[0.05] p-3">
-    <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">{label}</div>
+    <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-500">{label}</div>
     <div className="text-base font-black text-white mt-0.5">{value}</div>
-    {sub && <div className="text-[11px] text-zinc-400 mt-0.5 leading-snug">{sub}</div>}
+    {sub && <div className="text-xs text-zinc-400 mt-0.5 leading-snug">{sub}</div>}
   </div>
 );
 
@@ -135,7 +143,7 @@ const OpeningColorCard: React.FC<{
   <Card title={title}>
     {diagnosis && (
       <div
-        className={`mb-3 rounded-xl p-2.5 border text-[11px] leading-snug ${
+        className={`mb-3 rounded-xl p-2.5 border text-xs leading-snug ${
           diagnosis.isReactionary
             ? 'bg-amber-500/10 border-amber-500/30 text-amber-200'
             : 'bg-emerald-500/10 border-emerald-500/25 text-emerald-200'
@@ -149,7 +157,7 @@ const OpeningColorCard: React.FC<{
           )}
           {diagnosis.headline}
         </div>
-        <p className="mt-1 text-[11px] opacity-90">{diagnosis.detail}</p>
+        <p className="mt-1 text-xs opacity-90">{diagnosis.detail}</p>
       </div>
     )}
 
@@ -163,7 +171,7 @@ const OpeningColorCard: React.FC<{
             scorePct >= 53 ? 'text-emerald-300' : scorePct < 45 ? 'text-rose-300' : 'text-zinc-300';
           return (
             <div key={o.name} className="space-y-1">
-              <div className="flex items-center justify-between gap-2 text-[11px]">
+              <div className="flex items-center justify-between gap-2 text-xs">
                 <button
                   type="button"
                   onClick={() => onJumpToCourse?.(o.courseName)}
@@ -173,7 +181,7 @@ const OpeningColorCard: React.FC<{
                 >
                   {o.name}
                 </button>
-                <div className="flex items-center gap-2 shrink-0 font-mono text-[10px]">
+                <div className="flex items-center gap-2 shrink-0 font-mono text-[11px]">
                   <span className="text-zinc-400">
                     {o.tally.games}g ({Math.round(o.share * 100)}%)
                   </span>
@@ -184,7 +192,7 @@ const OpeningColorCard: React.FC<{
                 <div className="flex-1">
                   <WdlBar t={o.tally} />
                 </div>
-                <span className="text-[10px] font-mono text-zinc-500 w-20 text-right shrink-0">
+                <span className="text-[11px] font-mono text-zinc-500 w-20 text-right shrink-0">
                   {o.tally.win}W {o.tally.draw}D {o.tally.loss}L
                 </span>
               </div>
@@ -199,7 +207,7 @@ const OpeningColorCard: React.FC<{
 export const StatsView: React.FC<StatsViewProps> = ({ onJumpToCourse }) => {
   const { defaultAccount, setDefaultAccount } = useAppStore();
   const defaultChessCom = defaultAccount?.site === 'chesscom' ? defaultAccount.username : '';
-  const [username, setUsername] = useState(() => defaultChessCom || localStorage.getItem(USER_KEY) || '');
+  const [username, setUsername] = useState(() => defaultChessCom || readSavedChessComUser());
   const [profile, setProfile] = useState<ChessComProfile | null>(null);
   const [stats, setStats] = useState<ChessComStats | null>(null);
   const [archive, setArchive] = useState<ArchiveGame[]>([]);
@@ -211,7 +219,7 @@ export const StatsView: React.FC<StatsViewProps> = ({ onJumpToCourse }) => {
   const reviewedGames = useReviewedGames();
 
   const allTime: AllTime | null = useMemo(() => computeAllTime(archive), [archive]);
-  const advisor = useMemo(() => buildOpeningAdvisor(archive, reviewedGames), [archive, reviewedGames]);
+  const advisor = useMemo(() => buildOpeningAdvisor(archive, reviewedGames, allTime), [archive, reviewedGames, allTime]);
 
   const load = useCallback(async (name: string) => {
     abortRef.current?.abort();
@@ -221,22 +229,26 @@ export const StatsView: React.FC<StatsViewProps> = ({ onJumpToCourse }) => {
     setError('');
     try {
       const user = checkUsername(name);
-      const [p, s] = await Promise.all([fetchProfile(user, ac.signal), fetchStats(user, ac.signal)]);
+      // Chess.com allows unlimited serial requests but can 429 on parallel bursts.
+      const p = await fetchProfile(user, ac.signal);
+      const s = await fetchStats(user, ac.signal);
+      const archived = await loadArchive(user);
+      if (abortRef.current !== ac || ac.signal.aborted) return;
       setProfile(p);
       setStats(s);
-      setArchive(await loadArchive(user));
+      setArchive(archived);
     } catch (e) {
-      if ((e as Error).name === 'AbortError') return;
+      if ((e as Error).name === 'AbortError' || abortRef.current !== ac) return;
       setProfile(null);
       setStats(null);
       setError(e instanceof ChessComError ? e.message : 'Something went wrong loading stats.');
     } finally {
-      setLoading(false);
+      if (abortRef.current === ac) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    const initial = defaultChessCom || localStorage.getItem(USER_KEY) || '';
+    const initial = defaultChessCom || readSavedChessComUser();
     if (initial) void load(initial);
     return () => abortRef.current?.abort();
   }, [load, defaultChessCom]);
@@ -247,19 +259,23 @@ export const StatsView: React.FC<StatsViewProps> = ({ onJumpToCourse }) => {
     profile.username.toLowerCase() !== defaultChessCom.toLowerCase();
 
   const runSync = async () => {
+    const targetUser = profile?.username ?? username;
     abortRef.current?.abort();
     const ac = new AbortController();
     abortRef.current = ac;
     setError('');
     setSync({ done: 0, total: 0 });
     try {
-      await syncArchive(username, (done, total) => setSync({ done, total }), ac.signal);
-      setArchive(await loadArchive(username));
+      await syncArchive(targetUser, (done, total) => {
+        if (abortRef.current === ac) setSync({ done, total });
+      }, ac.signal);
+      const archived = await loadArchive(targetUser);
+      if (abortRef.current === ac) setArchive(archived);
     } catch (e) {
-      if ((e as Error).name !== 'AbortError')
+      if ((e as Error).name !== 'AbortError' && abortRef.current === ac)
         setError(e instanceof ChessComError ? e.message : 'Downloading your history failed. Try again.');
     } finally {
-      setSync(null);
+      if (abortRef.current === ac) setSync(null);
     }
   };
 
@@ -269,9 +285,9 @@ export const StatsView: React.FC<StatsViewProps> = ({ onJumpToCourse }) => {
   const tallyText = (t: Tally) => `${t.win}W ${t.draw}D ${t.loss}L`;
 
   return (
-    <div className="h-full overflow-y-auto bg-[#161512] p-6">
+    <div className="h-full overflow-y-auto bg-[#161512] p-3.5 sm:p-6">
       <div className="max-w-4xl mx-auto space-y-4">
-        <div className="flex items-end justify-between gap-4 flex-wrap">
+        <div className="flex items-end justify-between gap-3 sm:gap-4 flex-wrap">
           <div>
             <h2 className="text-lg font-bold text-white flex items-center gap-2">
               <BarChart3 className="w-5 h-5 text-[#81b64c]" /> Your Chess.com stats
@@ -279,7 +295,7 @@ export const StatsView: React.FC<StatsViewProps> = ({ onJumpToCourse }) => {
             <p className="text-xs text-zinc-400">All-time records and trends from Chess.com’s free public data.</p>
           </div>
           <form
-            className="flex gap-2"
+            className="flex flex-wrap gap-2 w-full sm:w-auto"
             onSubmit={(e) => {
               e.preventDefault();
               void load(username);
@@ -290,7 +306,7 @@ export const StatsView: React.FC<StatsViewProps> = ({ onJumpToCourse }) => {
               onChange={(e) => setUsername(e.target.value)}
               placeholder="Chess.com username"
               spellCheck={false}
-              className="w-52 rounded-lg bg-[#1e1d1a] border border-white/10 px-3 py-2 text-xs text-zinc-100 focus:outline-none focus:border-[#81b64c]"
+              className="flex-1 min-w-0 sm:flex-none sm:w-52 rounded-lg bg-[#1e1d1a] border border-white/10 px-3 py-2 text-xs text-zinc-100 focus:outline-none focus:border-[#81b64c]"
             />
             <button
               type="submit"
@@ -316,7 +332,7 @@ export const StatsView: React.FC<StatsViewProps> = ({ onJumpToCourse }) => {
         </div>
 
         {profile && (!defaultAccount || profile.username.toLowerCase() !== defaultAccount.username.toLowerCase() || defaultAccount.site !== 'chesscom') && (
-          <div className="flex items-center justify-between gap-2 rounded-xl bg-[#1e1d1a] border border-white/[0.06] px-3.5 py-2 text-[11px] text-zinc-400">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#1e1d1a] border border-white/[0.06] px-3.5 py-2 text-xs text-zinc-400">
             <span>
               Viewing <b className="text-zinc-200">@{profile.username}</b> — checking another player won’t change your default Home account.
             </span>
@@ -334,11 +350,18 @@ export const StatsView: React.FC<StatsViewProps> = ({ onJumpToCourse }) => {
 
         {!profile && !loading && !error && (
           <Card>
-            <p className="text-xs text-zinc-400 leading-relaxed">
-              Type your Chess.com username to see your best ratings, records for every time control, puzzle highs,
-              and, after downloading your history, streaks, openings and when you play best. Only the username is
-              sent to Chess.com.
-            </p>
+            <div className="space-y-2 text-xs text-zinc-400 leading-relaxed">
+              {defaultAccount?.site === 'lichess' && (
+                <p className="rounded-xl bg-amber-500/10 border border-amber-500/25 px-3 py-2 text-amber-200">
+                  Your default account is Lichess (<b className="font-mono">@{defaultAccount.username}</b>). All-Time Stats currently syncs Chess.com archives; your Lichess games are fully supported in <b>Home</b>, <b>Game Review</b>, and <b>Progress &amp; Plan</b>.
+                </p>
+              )}
+              <p>
+                Type your Chess.com username to see your best ratings, records for every time control, puzzle highs,
+                and, after downloading your history, streaks, openings and when you play best. Only the username is
+                sent to Chess.com.
+              </p>
+            </div>
           </Card>
         )}
 
@@ -347,15 +370,15 @@ export const StatsView: React.FC<StatsViewProps> = ({ onJumpToCourse }) => {
             <div className="flex items-center gap-4 flex-wrap">
               <div className="flex-1 min-w-[200px]">
                 <div className="text-base font-extrabold text-white">
-                  {profile.title && <span className="mr-1.5 px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[10px] font-black align-middle">{profile.title}</span>}
+                  {profile.title && <span className="mr-1.5 px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[11px] font-black align-middle">{profile.title}</span>}
                   {profile.name || profile.username}
                 </div>
-                <div className="text-[11px] text-zinc-400">
+                <div className="text-xs text-zinc-400">
                   @{profile.username}
                   {profile.location ? ` • ${profile.location}` : ''}
                 </div>
               </div>
-              <div className="flex gap-6 text-[11px] text-zinc-400">
+              <div className="flex gap-6 text-xs text-zinc-400">
                 {profile.joined && (
                   <div>
                     <div className="font-bold text-zinc-200">{fmtDate(profile.joined * 1000)}</div>joined
@@ -389,20 +412,20 @@ export const StatsView: React.FC<StatsViewProps> = ({ onJumpToCourse }) => {
                     <div className="flex items-end justify-between">
                       <div>
                         <div className="text-3xl font-black font-mono text-white">{s.last?.rating ?? '—'}</div>
-                        <div className="text-[10px] text-zinc-500">current</div>
+                        <div className="text-[11px] text-zinc-500">current</div>
                       </div>
                       {s.best && (
                         <div className="text-right">
                           <div className="text-sm font-black font-mono text-amber-300 flex items-center gap-1 justify-end">
                             <Trophy className="w-3.5 h-3.5" /> {s.best.rating}
                           </div>
-                          <div className="text-[10px] text-zinc-500">best • {fmtDate(s.best.date * 1000)}</div>
+                          <div className="text-[11px] text-zinc-500">best • {fmtDate(s.best.date * 1000)}</div>
                         </div>
                       )}
                     </div>
                     <div className="mt-3 space-y-1.5">
                       <WdlBar t={r} />
-                      <div className="flex justify-between text-[11px] text-zinc-400">
+                      <div className="flex justify-between text-xs text-zinc-400">
                         <span className="font-mono">{r.win.toLocaleString()}W {r.draw.toLocaleString()}D {r.loss.toLocaleString()}L</span>
                         <span>
                           {games ? `${pct((r.win + r.draw / 2) / games)} score` : ''}
@@ -437,7 +460,7 @@ export const StatsView: React.FC<StatsViewProps> = ({ onJumpToCourse }) => {
                   {sync ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5 text-[#81b64c]" />}
                   {sync ? 'Stop' : archive.length ? 'Update my history' : 'Download my full game history'}
                 </button>
-                <span className="text-[11px] text-zinc-400">
+                <span className="text-xs text-zinc-400">
                   {sync
                     ? sync.total
                       ? `Month ${Math.min(sync.done + 1, sync.total)} of ${sync.total}…`
@@ -462,16 +485,16 @@ export const StatsView: React.FC<StatsViewProps> = ({ onJumpToCourse }) => {
               <div className="grid sm:grid-cols-4 gap-4">
                 <div>
                   <div className="text-3xl font-black font-mono text-white">{allTime.total.games.toLocaleString()}</div>
-                  <div className="text-[11px] text-zinc-400">games since {fmtDate(allTime.firstGame)}</div>
+                  <div className="text-xs text-zinc-400">games since {fmtDate(allTime.firstGame)}</div>
                 </div>
                 <div>
                   <div className="text-3xl font-black font-mono text-white">{pct(scoreOf(allTime.total))}</div>
-                  <div className="text-[11px] text-zinc-400">score • {tallyText(allTime.total)}</div>
+                  <div className="text-xs text-zinc-400">score • {tallyText(allTime.total)}</div>
                 </div>
                 {(['w', 'b'] as const).map((c) => (
                   <div key={c}>
                     <div className="text-3xl font-black font-mono text-white">{pct(scoreOf(allTime.byColor[c]))}</div>
-                    <div className="text-[11px] text-zinc-400">as {c === 'w' ? 'White' : 'Black'} • {allTime.byColor[c].games.toLocaleString()} games</div>
+                    <div className="text-xs text-zinc-400">as {c === 'w' ? 'White' : 'Black'} • {allTime.byColor[c].games.toLocaleString()} games</div>
                   </div>
                 ))}
               </div>
@@ -479,7 +502,7 @@ export const StatsView: React.FC<StatsViewProps> = ({ onJumpToCourse }) => {
             </Card>
 
             <div>
-              <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 mb-2">Records</div>
+              <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400 mb-2">Records</div>
               <div className="grid sm:grid-cols-3 gap-3">
                 <Record
                   label="Longest win streak"
@@ -520,12 +543,12 @@ export const StatsView: React.FC<StatsViewProps> = ({ onJumpToCourse }) => {
 
             {activeClass && (
               <Card title="Rating history (rated games)">
-                <div className="flex gap-1 mb-3">
+                <div className="flex flex-wrap gap-1 mb-3">
                   {classes.map((c) => (
                     <button
                       key={c}
                       onClick={() => setChartClass(c)}
-                      className={`px-2.5 py-1 rounded-md text-[11px] font-bold capitalize cursor-pointer ${
+                      className={`px-2.5 py-1 rounded-md text-xs font-bold capitalize cursor-pointer ${
                         activeClass === c ? 'bg-[#81b64c]/20 text-[#9ad163] ring-1 ring-[#81b64c]/50' : 'bg-[#252420] text-zinc-400'
                       }`}
                     >
@@ -556,23 +579,23 @@ export const StatsView: React.FC<StatsViewProps> = ({ onJumpToCourse }) => {
                       Your Strengths &amp; Weaknesses
                     </span>
                   </div>
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#262522] border border-white/10 text-zinc-300">
+                  <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#262522] border border-white/10 text-zinc-300">
                     Style profile: {advisor.playerStyle} · {advisor.sourceLabel}
                   </span>
                 </div>
                 <div className="grid md:grid-cols-2 gap-3">
                   <div className="rounded-xl bg-[#161512] border border-emerald-500/20 p-3 space-y-2">
-                    <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-400 flex items-center gap-1.5">
+                    <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-400 flex items-center gap-1.5">
                       <CheckCircle2 className="w-3.5 h-3.5" /> Where you’re strong
                     </div>
                     {advisor.strengths.length === 0 ? (
-                      <p className="text-[11px] text-zinc-500">Play or review a few more games to highlight clear strengths.</p>
+                      <p className="text-xs text-zinc-500">Play or review a few more games to highlight clear strengths.</p>
                     ) : (
                       advisor.strengths.map((s) => (
-                        <div key={s.title} className="text-[11px] leading-snug">
+                        <div key={s.title} className="text-xs leading-snug">
                           <div className="flex items-center justify-between gap-2">
                             <span className="font-bold text-zinc-100">{s.title}</span>
-                            {s.metric && <span className="font-mono text-[10px] text-emerald-300 shrink-0">{s.metric}</span>}
+                            {s.metric && <span className="font-mono text-[11px] text-emerald-300 shrink-0">{s.metric}</span>}
                           </div>
                           <p className="text-zinc-400 mt-0.5">{s.detail}</p>
                         </div>
@@ -580,17 +603,17 @@ export const StatsView: React.FC<StatsViewProps> = ({ onJumpToCourse }) => {
                     )}
                   </div>
                   <div className="rounded-xl bg-[#161512] border border-rose-500/20 p-3 space-y-2">
-                    <div className="text-[10px] font-bold uppercase tracking-wider text-rose-400 flex items-center gap-1.5">
+                    <div className="text-[11px] font-bold uppercase tracking-wider text-rose-400 flex items-center gap-1.5">
                       <ShieldAlert className="w-3.5 h-3.5" /> Where you lose points
                     </div>
                     {advisor.weaknesses.length === 0 ? (
-                      <p className="text-[11px] text-zinc-500">No major recurring leaks detected yet.</p>
+                      <p className="text-xs text-zinc-500">No major recurring leaks detected yet.</p>
                     ) : (
                       advisor.weaknesses.map((w) => (
-                        <div key={w.title} className="text-[11px] leading-snug">
+                        <div key={w.title} className="text-xs leading-snug">
                           <div className="flex items-center justify-between gap-2">
                             <span className="font-bold text-zinc-100">{w.title}</span>
-                            {w.metric && <span className="font-mono text-[10px] text-rose-300 shrink-0">{w.metric}</span>}
+                            {w.metric && <span className="font-mono text-[11px] text-rose-300 shrink-0">{w.metric}</span>}
                           </div>
                           <p className="text-zinc-400 mt-0.5">{w.detail}</p>
                         </div>
@@ -637,7 +660,7 @@ export const StatsView: React.FC<StatsViewProps> = ({ onJumpToCourse }) => {
                       <div className="md:w-52 shrink-0">
                         <div className="flex items-center gap-1.5">
                           <span
-                            className={`text-[9px] font-black uppercase px-1.5 py-0.5 rounded ${
+                            className={`text-[11px] font-black uppercase px-1.5 py-0.5 rounded ${
                               m.color === 'w' ? 'bg-zinc-200 text-zinc-900' : 'bg-zinc-800 text-zinc-200 border border-white/15'
                             }`}
                           >
@@ -648,7 +671,7 @@ export const StatsView: React.FC<StatsViewProps> = ({ onJumpToCourse }) => {
                           </span>
                         </div>
                         <div className="text-xs font-bold text-white mt-1">{m.openingName}</div>
-                        <div className="text-[10px] text-zinc-500 font-mono">
+                        <div className="text-[11px] text-zinc-500 font-mono">
                           {m.tally.loss}L / {m.tally.games}g ({m.tally.win}W {m.tally.draw}D {m.tally.loss}L)
                         </div>
                       </div>
@@ -657,21 +680,18 @@ export const StatsView: React.FC<StatsViewProps> = ({ onJumpToCourse }) => {
 
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
-                          <span className="text-[10px] font-bold uppercase tracking-wider text-[#9ad163]">
+                          <span className="text-[11px] font-bold uppercase tracking-wider text-[#9ad163]">
                             Try instead:
                           </span>
                           <span className="text-xs font-extrabold text-white">{m.suggestedCourse}</span>
-                          <span className="text-[10px] font-mono text-zinc-500">
-                            W {m.info.wdl[0]}% · D {m.info.wdl[1]}% · B {m.info.wdl[2]}%
-                          </span>
                         </div>
-                        <p className="text-[11px] text-zinc-400 mt-0.5 leading-snug">{m.reason}</p>
+                        <p className="text-xs text-zinc-400 mt-0.5 leading-snug">{m.reason}</p>
                       </div>
 
                       {onJumpToCourse && (
                         <button
                           onClick={() => onJumpToCourse(m.suggestedCourse)}
-                          className="shrink-0 px-3 py-1.5 rounded-lg bg-[#81b64c] hover:bg-[#95c961] text-[#161512] text-[11px] font-extrabold cursor-pointer self-start md:self-center"
+                          className="shrink-0 px-3 py-1.5 rounded-lg bg-[#81b64c] hover:bg-[#95c961] text-[#161512] text-xs font-extrabold cursor-pointer self-start md:self-center"
                         >
                           Learn fix
                         </button>
@@ -698,36 +718,24 @@ export const StatsView: React.FC<StatsViewProps> = ({ onJumpToCourse }) => {
                       className="rounded-xl bg-[#161512] border border-white/[0.07] p-3.5 flex flex-col gap-2"
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#81b64c]/15 text-[#9ad163]">
+                        <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#81b64c]/15 text-[#9ad163]">
                           {rec.badge}
                         </span>
-                        <span className="text-[10px] font-bold text-zinc-400">
+                        <span className="text-[11px] font-bold text-zinc-400">
                           {rec.info.style} · {rec.info.difficulty}
                         </span>
                       </div>
                       <div className="text-sm font-extrabold text-white">{rec.courseName}</div>
-                      <p className="text-[11px] text-zinc-400 leading-snug">{rec.reason}</p>
-                      <div className="space-y-1">
-                        <div className="flex h-1.5 rounded-full overflow-hidden bg-[#262522]">
-                          <div className="bg-zinc-200" style={{ width: `${rec.info.wdl[0]}%` }} />
-                          <div className="bg-zinc-500" style={{ width: `${rec.info.wdl[1]}%` }} />
-                          <div className="bg-zinc-800" style={{ width: `${rec.info.wdl[2]}%` }} />
-                        </div>
-                        <div className="flex justify-between text-[10px] font-mono text-zinc-500">
-                          <span>White {rec.info.wdl[0]}%</span>
-                          <span>Draw {rec.info.wdl[1]}%</span>
-                          <span>Black {rec.info.wdl[2]}%</span>
-                        </div>
-                      </div>
+                      <p className="text-xs text-zinc-400 leading-snug">{rec.reason}</p>
                       <div className="flex items-center justify-between gap-2 pt-1 mt-auto">
-                        <span className="text-[10px] text-zinc-500 flex items-center gap-1 truncate">
-                          <Users className="w-3 h-3 shrink-0" />
+                        <span className="text-[11px] text-zinc-500 flex items-center gap-1 truncate">
+                          {rec.info.famousPlayers.length > 0 && <Users className="w-3 h-3 shrink-0" />}
                           {rec.info.famousPlayers.slice(0, 2).join(', ')}
                         </span>
                         {onJumpToCourse && (
                           <button
                             onClick={() => onJumpToCourse(rec.courseName)}
-                            className="shrink-0 px-3 py-1.5 rounded-lg bg-[#2c2a26] hover:bg-[#81b64c] hover:text-[#161512] text-zinc-100 text-[11px] font-bold transition cursor-pointer"
+                            className="shrink-0 px-3 py-1.5 rounded-lg bg-[#2c2a26] hover:bg-[#81b64c] hover:text-[#161512] text-zinc-100 text-xs font-bold transition cursor-pointer"
                           >
                             Open course
                           </button>
@@ -784,18 +792,18 @@ export const StatsView: React.FC<StatsViewProps> = ({ onJumpToCourse }) => {
                     From your Stockfish-reviewed games
                   </span>
                 </div>
-                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#262522] border border-white/10 text-zinc-300">
+                <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#262522] border border-white/10 text-zinc-300">
                   {advisor.sourceLabel}
                 </span>
               </div>
               <div className="grid md:grid-cols-2 gap-3">
                 <div className="rounded-xl bg-[#161512] border border-emerald-500/20 p-3 space-y-2">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-400">Where you’re strong</div>
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-400">Where you’re strong</div>
                   {advisor.strengths.length === 0 ? (
-                    <p className="text-[11px] text-zinc-500">Download your full history above for deeper opening &amp; color trends.</p>
+                    <p className="text-xs text-zinc-500">Download your full history above for deeper opening &amp; color trends.</p>
                   ) : (
                     advisor.strengths.map((s) => (
-                      <div key={s.title} className="text-[11px]">
+                      <div key={s.title} className="text-xs">
                         <div className="font-bold text-zinc-100">{s.title} {s.metric ? <span className="font-mono text-emerald-300 ml-1">{s.metric}</span> : null}</div>
                         <p className="text-zinc-400">{s.detail}</p>
                       </div>
@@ -803,12 +811,12 @@ export const StatsView: React.FC<StatsViewProps> = ({ onJumpToCourse }) => {
                   )}
                 </div>
                 <div className="rounded-xl bg-[#161512] border border-rose-500/20 p-3 space-y-2">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-rose-400">Where you lose points</div>
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-rose-400">Where you lose points</div>
                   {advisor.weaknesses.length === 0 ? (
-                    <p className="text-[11px] text-zinc-500">No recurring patterns flagged yet.</p>
+                    <p className="text-xs text-zinc-500">No recurring patterns flagged yet.</p>
                   ) : (
                     advisor.weaknesses.map((w) => (
-                      <div key={w.title} className="text-[11px]">
+                      <div key={w.title} className="text-xs">
                         <div className="font-bold text-zinc-100">{w.title} {w.metric ? <span className="font-mono text-rose-300 ml-1">{w.metric}</span> : null}</div>
                         <p className="text-zinc-400">{w.detail}</p>
                       </div>
@@ -822,13 +830,13 @@ export const StatsView: React.FC<StatsViewProps> = ({ onJumpToCourse }) => {
                 <div className="grid md:grid-cols-2 gap-3">
                   {advisor.recommendations.map((rec) => (
                     <div key={`${rec.color}-${rec.courseName}`} className="rounded-xl bg-[#161512] border border-white/[0.07] p-3 flex flex-col gap-1.5">
-                      <span className="text-[10px] font-bold text-[#9ad163]">{rec.badge}</span>
+                      <span className="text-[11px] font-bold text-[#9ad163]">{rec.badge}</span>
                       <div className="text-sm font-extrabold text-white">{rec.courseName}</div>
-                      <p className="text-[11px] text-zinc-400">{rec.reason}</p>
+                      <p className="text-xs text-zinc-400">{rec.reason}</p>
                       {onJumpToCourse && (
                         <button
                           onClick={() => onJumpToCourse(rec.courseName)}
-                          className="mt-1 self-start px-3 py-1.5 rounded-lg bg-[#81b64c] hover:bg-[#95c961] text-[#161512] text-[11px] font-extrabold cursor-pointer"
+                          className="mt-1 self-start px-3 py-1.5 rounded-lg bg-[#81b64c] hover:bg-[#95c961] text-[#161512] text-xs font-extrabold cursor-pointer"
                         >
                           Open course
                         </button>

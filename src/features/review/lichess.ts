@@ -71,19 +71,53 @@ export async function fetchLichessGames(
   const max = opts.limit ?? 40;
   const url = `https://lichess.org/api/games/user/${encodeURIComponent(
     name
-  )}?max=${max}&pgnInJson=true&clocks=true&opening=true&perfType=bullet,blitz,rapid,classical`;
+  )}?max=${max}&pgnInJson=true&clocks=true&opening=true&perfType=ultraBullet,bullet,blitz,rapid,classical,correspondence`;
 
-  let res: Response;
-  try {
-    res = await fetch(url, {
-      signal: opts.signal,
-      headers: { Accept: 'application/x-ndjson' },
-    });
-  } catch (e) {
-    if ((e as Error).name === 'AbortError') throw e;
-    throw new ChessComError('Could not reach Lichess. Check your internet connection and try again.');
+  let res: Response | null = null;
+  for (let attempt = 0; attempt <= 1; attempt++) {
+    try {
+      res = await fetch(url, {
+        signal: opts.signal,
+        cache: 'no-store',
+        headers: { Accept: 'application/x-ndjson' },
+      });
+    } catch (e) {
+      if ((e as Error).name === 'AbortError') throw e;
+      if (attempt === 0) {
+        await new Promise<void>((resolve, reject) => {
+          const timer = window.setTimeout(() => {
+            opts.signal?.removeEventListener('abort', onAbort);
+            resolve();
+          }, 700);
+          const onAbort = () => {
+            window.clearTimeout(timer);
+            reject(new DOMException('Aborted', 'AbortError'));
+          };
+          opts.signal?.addEventListener('abort', onAbort, { once: true });
+        });
+        continue;
+      }
+      throw new ChessComError('Could not reach Lichess. Check your internet connection and try again.');
+    }
+
+    if ((res.status === 429 || res.status >= 500) && attempt === 0) {
+      await new Promise<void>((resolve, reject) => {
+        const timer = window.setTimeout(() => {
+          opts.signal?.removeEventListener('abort', onAbort);
+          resolve();
+        }, 1000);
+        const onAbort = () => {
+          window.clearTimeout(timer);
+          reject(new DOMException('Aborted', 'AbortError'));
+        };
+        opts.signal?.addEventListener('abort', onAbort, { once: true });
+      });
+      continue;
+    }
+    break;
   }
 
+  if (!res) throw new ChessComError('Could not reach Lichess. Check your internet connection and try again.');
   if (res.status === 404) throw new ChessComError('No Lichess player with that username.');
   if (res.status === 429) throw new ChessComError('Lichess is rate limiting requests. Wait a minute and retry.');
   if (!res.ok) throw new ChessComError(`Lichess returned an error (${res.status}).`);

@@ -475,11 +475,17 @@ export interface VariationDeck {
 }
 
 /** Fill short or terminal book entries with labelled Stockfish continuations so they can teach a real line. */
-export async function extendShortDeck(tree: OpeningTree, deck: VariationDeck, minPlies = 10): Promise<VariationDeck> {
+export async function extendShortDeck(
+  tree: OpeningTree,
+  deck: VariationDeck,
+  minPlies = 10,
+  isCancelled?: () => boolean
+): Promise<VariationDeck> {
   const extended: VariationLine[] = [];
   let generatedAny = false;
 
   for (const variation of deck.variations) {
+    if (isCancelled?.()) return deck;
     if (variation.steps.length >= minPlies) {
       extended.push(variation);
       continue;
@@ -487,6 +493,7 @@ export async function extendShortDeck(tree: OpeningTree, deck: VariationDeck, mi
 
     const fen = variation.steps.at(-1)?.fenAfter ?? new Chess().fen();
     const analysis = await stockfishEngine.analyze({ fen, depth: 12, multipv: 4 });
+    if (isCancelled?.()) return deck;
     const candidates: VariationLine[] = [];
     const seen = new Set<string>();
 

@@ -31,6 +31,7 @@ import { buildRepertoire, collectCards, loadCardProgress, loadChoices, repertoir
 import { removeSaved, saveOpening, savedId, useSavedOpenings } from './savedOpenings';
 import type { PlayRequest } from './OpeningPlayView';
 import type { PlayLaunch } from './courses';
+import type { ImportedGame } from '../review/chesscom';
 
 const OpeningPlayView = lazy(() => import('./OpeningPlayView').then((m) => ({ default: m.OpeningPlayView })));
 const OpeningExplorerView = lazy(() =>
@@ -81,11 +82,13 @@ export const OpeningPage: React.FC<{
   target: OpeningTarget;
   onBack: () => void;
   onNemesisUpdated: () => void;
-}> = ({ tree, target, onBack, onNemesisUpdated }) => {
+  onReviewGame?: (game: ImportedGame) => void;
+}> = ({ tree, target, onBack, onNemesisUpdated, onReviewGame }) => {
   const [color, setColor] = useState<Color>(target.color);
   const [tab, setTab] = useState<OpeningTab>(target.tab ?? 'overview');
   const [playLaunch, setPlayLaunch] = useState<PlayLaunch | null>(null);
   const [busy, setBusy] = useState(false);
+  const [saveError, setSaveError] = useState('');
   const saved = useSavedOpenings();
 
   // A new launch (e.g. from the dashboard) resets the page.
@@ -103,11 +106,13 @@ export const OpeningPage: React.FC<{
   const toggleSave = async () => {
     if (busy) return;
     setBusy(true);
+    setSaveError('');
     try {
       if (isSaved) await removeSaved(id);
       else await saveOpening(tree, { name: deck.name, ucis: deck.baseUcis, color });
     } catch (err) {
       console.error(err);
+      setSaveError('Could not update saved openings in local storage.');
     } finally {
       setBusy(false);
     }
@@ -140,64 +145,80 @@ export const OpeningPage: React.FC<{
     <div className="h-full flex flex-col min-h-0 bg-[#161512] text-[#e8e6e1]">
       {/* Header: which opening, which side, saved or not */}
       <div className="shrink-0 border-b border-white/[0.07] bg-[#1b1a17]">
-        <div className="max-w-6xl mx-auto px-4 lg:px-6 pt-3 pb-2 space-y-2.5">
-          <div className="flex flex-wrap items-center gap-3">
+        <div className="max-w-6xl mx-auto px-3 sm:px-4 lg:px-6 pt-2.5 sm:pt-3 pb-2 space-y-2 sm:space-y-2.5">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-3">
             <button
               onClick={onBack}
-              className="px-2.5 py-1.5 rounded-lg bg-[#262522] hover:bg-[#33312d] text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+              className="px-2 sm:px-2.5 py-1.5 rounded-lg bg-[#262522] hover:bg-[#33312d] text-xs font-semibold flex items-center gap-1 cursor-pointer shrink-0"
+              aria-label="Back to openings"
             >
-              <ArrowLeft className="w-3.5 h-3.5" /> Openings
+              <ArrowLeft className="w-3.5 h-3.5" /> <span className="hidden sm:inline">Openings</span>
             </button>
             <div className="min-w-0 flex-1">
-              <h1 className="text-lg font-extrabold text-white truncate leading-tight">
+              <h1 className="text-base sm:text-lg font-extrabold text-white truncate leading-tight">
                 {deck.name}
-                {deck.eco && <span className="ml-2 text-xs font-mono font-semibold text-zinc-500">{deck.eco}</span>}
+                {deck.eco && <span className="ml-1.5 sm:ml-2 text-xs sm:text-xs font-mono font-semibold text-zinc-500">{deck.eco}</span>}
               </h1>
-              <p className="text-[11px] text-zinc-400 truncate">{info.tagline}</p>
+              <p className="hidden sm:block text-xs text-zinc-400 truncate">{info.tagline}</p>
             </div>
-            <div className="flex items-center gap-1 rounded-xl bg-[#161512] border border-white/[0.08] p-0.5 text-[11px] font-bold">
-              {(['w', 'b'] as Color[]).map((c) => (
-                <button
-                  key={c}
-                  onClick={() => setColor(c)}
-                  className={`px-2.5 py-1.5 rounded-lg flex items-center gap-1 cursor-pointer ${
-                    color === c ? 'bg-[#81b64c] text-[#161512]' : 'text-zinc-400 hover:text-zinc-200'
-                  }`}
-                  title={`Study this opening from ${c === 'w' ? "White's" : "Black's"} side`}
-                >
-                  <span className="text-sm leading-none">{c === 'w' ? '♔' : '♚'}</span> I play {c === 'w' ? 'White' : 'Black'}
-                </button>
-              ))}
+            <div className="flex items-center gap-1.5 sm:gap-2 w-full sm:w-auto justify-between sm:justify-end">
+              <div className="flex items-center gap-1 rounded-xl bg-[#161512] border border-white/[0.08] p-0.5 text-xs font-bold">
+                {(['w', 'b'] as Color[]).map((c) => (
+                  <button
+                    key={c}
+                    aria-pressed={color === c}
+                    onClick={() => setColor(c)}
+                    className={`px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-lg flex items-center gap-1 cursor-pointer ${
+                      color === c ? 'bg-[#81b64c] text-[#161512]' : 'text-zinc-400 hover:text-zinc-200'
+                    }`}
+                    title={`Study this opening from ${c === 'w' ? "White's" : "Black's"} side`}
+                  >
+                    <span className="text-sm leading-none">{c === 'w' ? '♔' : '♚'}</span>
+                    <span className="hidden sm:inline">I play </span>
+                    {c === 'w' ? 'White' : 'Black'}
+                  </button>
+                ))}
+              </div>
+              <button
+                onClick={() => void toggleSave()}
+                disabled={busy}
+                aria-pressed={isSaved}
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer shrink-0 ${
+                  isSaved ? 'bg-amber-500/15 text-amber-300 border border-amber-500/30' : 'bg-[#262522] hover:bg-[#33312d] text-zinc-200'
+                }`}
+              >
+                <Star className={`w-3.5 h-3.5 ${isSaved ? 'fill-current' : ''}`} />
+                <span className="sm:hidden">{isSaved ? 'Saved' : 'Save'}</span>
+                <span className="hidden sm:inline">{isSaved ? 'In my openings' : 'Add to my openings'}</span>
+              </button>
             </div>
-            <button
-              onClick={() => void toggleSave()}
-              disabled={busy}
-              className={`px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer ${
-                isSaved ? 'bg-amber-500/15 text-amber-300 border border-amber-500/30' : 'bg-[#262522] hover:bg-[#33312d] text-zinc-200'
-              }`}
-            >
-              <Star className={`w-3.5 h-3.5 ${isSaved ? 'fill-current' : ''}`} /> {isSaved ? 'In my openings' : 'Add to my openings'}
-            </button>
           </div>
+          {saveError && <p className="text-xs text-rose-400">{saveError}</p>}
 
           {/* Learning path tabs */}
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 overflow-x-auto">
+          <div
+            role="tablist"
+            aria-label="Opening study modes"
+            className="grid grid-cols-4 gap-1 lg:flex lg:flex-wrap lg:items-center lg:gap-x-3 lg:gap-y-1.5"
+          >
             {GROUPS.map((g, gi) => (
-              <div key={g.label} className="flex items-center gap-1">
-                {gi > 0 && <span className="w-px h-5 bg-white/10 mr-2" />}
-                <span className="text-[9px] font-extrabold uppercase tracking-wider text-zinc-600 mr-1">{g.label}</span>
+              <div key={g.label} className="contents lg:flex lg:items-center lg:gap-1 lg:shrink-0">
+                {gi > 0 && <span className="hidden lg:block w-px h-5 bg-white/10 mr-2" />}
+                <span className="hidden lg:inline text-[11px] font-extrabold uppercase tracking-wider text-zinc-500 mr-1">{g.label}</span>
                 {g.tabs.map(({ id: tid, label, Icon }) => (
                   <button
                     key={tid}
+                    role="tab"
+                    aria-selected={tab === tid}
                     onClick={() => {
                       if (tid === 'play') setPlayLaunch(null);
                       setTab(tid);
                     }}
-                    className={`px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition ${
+                    className={`px-1 lg:px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap transition ${
                       tab === tid ? 'bg-[#2c2a26] text-white ring-1 ring-[#81b64c]/50' : 'text-zinc-400 hover:text-zinc-200'
                     }`}
                   >
-                    <Icon className={`w-3.5 h-3.5 ${tab === tid ? 'text-[#81b64c]' : ''}`} /> {label}
+                    <Icon className={`hidden sm:block w-3.5 h-3.5 ${tab === tid ? 'text-[#81b64c]' : ''}`} /> {label}
                   </button>
                 ))}
               </div>
@@ -234,7 +255,13 @@ export const OpeningPage: React.FC<{
         )}
         {tab === 'play' && (
           <Suspense fallback={null}>
-            <OpeningPlayView active request={playRequest} onNemesisUpdated={onNemesisUpdated} onBrowse={onBack} />
+            <OpeningPlayView
+              active
+              request={playRequest}
+              onNemesisUpdated={onNemesisUpdated}
+              onBrowse={onBack}
+              onReviewGame={onReviewGame}
+            />
           </Suspense>
         )}
         {tab === 'explore' && (
@@ -366,30 +393,14 @@ const OpeningOverview: React.FC<{
               <span className="px-2 py-0.5 rounded-full bg-[#262522] font-bold text-zinc-200">{info.difficulty}</span>
               <span className="px-2 py-0.5 rounded-full bg-[#262522] font-bold text-zinc-200">{info.role}</span>
             </div>
-            <div>
-              <div className="flex justify-between text-[10px] font-bold uppercase tracking-wider text-zinc-500 mb-1">
-                <span>Typical results</span>
-                <span className="font-mono">White / Draw / Black</span>
-              </div>
-              <div className="flex h-2 rounded-full overflow-hidden">
-                <div className="bg-zinc-100" style={{ width: `${info.wdl[0]}%` }} />
-                <div className="bg-zinc-500" style={{ width: `${info.wdl[1]}%` }} />
-                <div className="bg-zinc-800" style={{ width: `${info.wdl[2]}%` }} />
-              </div>
-              <div className="flex justify-between text-[10px] font-mono text-zinc-400 mt-0.5">
-                <span>{info.wdl[0]}%</span>
-                <span>{info.wdl[1]}%</span>
-                <span>{info.wdl[2]}%</span>
-              </div>
-            </div>
             {info.famousPlayers.length > 0 && (
               <div>
-                <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-500 flex items-center gap-1 mb-1">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-500 flex items-center gap-1 mb-1">
                   <Users className="w-3 h-3" /> Played by
                 </div>
                 <div className="flex flex-wrap gap-1">
                   {info.famousPlayers.map((p) => (
-                    <span key={p} className="px-2 py-0.5 rounded-md bg-[#262522] text-[10px] font-semibold text-zinc-200">
+                    <span key={p} className="px-2 py-0.5 rounded-md bg-[#262522] text-[11px] font-semibold text-zinc-200">
                       {p}
                     </span>
                   ))}
@@ -402,9 +413,9 @@ const OpeningOverview: React.FC<{
         {/* Right: why, the path, the ideas */}
         <div className="space-y-4 min-w-0">
           <div className="rounded-2xl bg-[#1e1d1a] border border-[#81b64c]/25 p-4 space-y-1.5">
-            <div className="text-[10px] font-bold uppercase tracking-wider text-[#9ad163]">Why play it</div>
+            <div className="text-[11px] font-bold uppercase tracking-wider text-[#9ad163]">Why play it</div>
             <p className="text-sm text-white leading-relaxed">{info.whyPlay}</p>
-            <p className="text-[11px] text-zinc-400">Best for: {info.bestFor}</p>
+            <p className="text-xs text-zinc-400">Best for: {info.bestFor}</p>
           </div>
 
           <div className="rounded-2xl bg-[#1e1d1a] border border-white/[0.08] p-4 space-y-3">
@@ -432,13 +443,13 @@ const OpeningOverview: React.FC<{
                   </span>
                   <div className="min-w-0 flex-1">
                     <div className="text-xs font-extrabold text-white">{s.title}</div>
-                    <div className="text-[11px] text-zinc-400 leading-relaxed">{s.desc}</div>
-                    <div className="text-[10px] font-bold text-zinc-500 mt-0.5">{s.status}</div>
+                    <div className="text-xs text-zinc-400 leading-relaxed">{s.desc}</div>
+                    <div className="text-[11px] font-bold text-zinc-500 mt-0.5">{s.status}</div>
                   </div>
                   {s.tab !== 'overview' && (
                     <button
                       onClick={() => onGo(s.tab)}
-                      className="px-2.5 py-1.5 rounded-lg bg-[#262522] hover:bg-[#33312d] text-[11px] font-bold text-zinc-100 cursor-pointer shrink-0"
+                      className="px-2.5 py-1.5 rounded-lg bg-[#262522] hover:bg-[#33312d] text-xs font-bold text-zinc-100 cursor-pointer shrink-0"
                     >
                       {s.cta}
                     </button>

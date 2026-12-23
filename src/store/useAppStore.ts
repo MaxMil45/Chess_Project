@@ -11,24 +11,50 @@ export interface DefaultAccount {
 }
 
 const DEFAULT_ACCOUNT_KEY = 'kf-default-account';
+const USERNAME_RE = /^[a-zA-Z0-9_-]{2,32}$/;
+
+function safeGetItem(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function safeSetItem(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    /* ignore storage blocked/quota errors */
+  }
+}
+
+function safeRemoveItem(key: string): void {
+  try {
+    localStorage.removeItem(key);
+  } catch {
+    /* ignore storage blocked errors */
+  }
+}
 
 function loadDefaultAccount(): DefaultAccount | null {
   try {
-    const raw = localStorage.getItem(DEFAULT_ACCOUNT_KEY);
+    const raw = safeGetItem(DEFAULT_ACCOUNT_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<DefaultAccount>;
-      if ((parsed.site === 'chesscom' || parsed.site === 'lichess') && typeof parsed.username === 'string' && parsed.username.trim()) {
-        return { site: parsed.site, username: parsed.username.trim() };
+      const user = typeof parsed.username === 'string' ? parsed.username.trim() : '';
+      if ((parsed.site === 'chesscom' || parsed.site === 'lichess') && USERNAME_RE.test(user)) {
+        return { site: parsed.site, username: user };
       }
     }
   } catch {
     /* ignore malformed storage */
   }
   // Seamless migration from earlier single-user key
-  const legacyChessCom = (localStorage.getItem('kf-chesscom-user') ?? '').trim();
-  if (legacyChessCom) return { site: 'chesscom', username: legacyChessCom };
-  const legacyLichess = (localStorage.getItem('kf-lichess-user') ?? '').trim();
-  if (legacyLichess) return { site: 'lichess', username: legacyLichess };
+  const legacyChessCom = (safeGetItem('kf-chesscom-user') ?? '').trim();
+  if (USERNAME_RE.test(legacyChessCom)) return { site: 'chesscom', username: legacyChessCom };
+  const legacyLichess = (safeGetItem('kf-lichess-user') ?? '').trim();
+  if (USERNAME_RE.test(legacyLichess)) return { site: 'lichess', username: legacyLichess };
   return null;
 }
 
@@ -41,6 +67,7 @@ interface AppState {
   showPawnGeometry: boolean;
   showBoardVision: boolean;
   engineReady: boolean;
+  engineError: string | null;
   nemesisDueCount: number;
   defaultAccount: DefaultAccount | null;
 
@@ -53,12 +80,15 @@ interface AppState {
   setShowPawnGeometry: (show: boolean) => void;
   setShowBoardVision: (show: boolean) => void;
   setEngineReady: (ready: boolean) => void;
+  setEngineError: (error: string | null) => void;
   setNemesisDueCount: (count: number) => void;
   setDefaultAccount: (account: DefaultAccount | null) => void;
 }
 
-const savedTheme = (localStorage.getItem('kf-board-theme') as BoardTheme) || 'green';
-const savedSound = localStorage.getItem('kf-sound') !== 'false';
+const VALID_THEMES = new Set<BoardTheme>(['green', 'walnut', 'slate', 'midnight']);
+const rawSavedTheme = safeGetItem('kf-board-theme') as BoardTheme | null;
+const savedTheme: BoardTheme = rawSavedTheme && VALID_THEMES.has(rawSavedTheme) ? rawSavedTheme : 'green';
+const savedSound = safeGetItem('kf-sound') !== 'false';
 soundFX.enabled = savedSound;
 
 const initialRoute = typeof window !== 'undefined' ? parseLocation() : { tab: 'dashboard' as ActiveTab, section: null };
@@ -72,6 +102,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   showPawnGeometry: false,
   showBoardVision: false,
   engineReady: false,
+  engineError: null,
   nemesisDueCount: 0,
   defaultAccount: loadDefaultAccount(),
 
@@ -94,28 +125,34 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ activeTab: norm.tab, activeSection: norm.section });
   },
   setBoardTheme: (boardTheme) => {
-    localStorage.setItem('kf-board-theme', boardTheme);
+    safeSetItem('kf-board-theme', boardTheme);
     set({ boardTheme });
   },
   setSoundEnabled: (soundEnabled) => {
-    localStorage.setItem('kf-sound', String(soundEnabled));
+    safeSetItem('kf-sound', String(soundEnabled));
     soundFX.enabled = soundEnabled;
     set({ soundEnabled });
   },
   setShowEvalBar: (showEvalBar) => set({ showEvalBar }),
   setShowPawnGeometry: (showPawnGeometry) => set({ showPawnGeometry }),
   setShowBoardVision: (showBoardVision) => set({ showBoardVision }),
-  setEngineReady: (engineReady) => set({ engineReady }),
+  setEngineReady: (engineReady) => {
+    // Every set() re-renders the whole app, so ignore repeats.
+    const cur = get();
+    if (cur.engineReady === engineReady && !(engineReady && cur.engineError)) return;
+    set({ engineReady, ...(engineReady ? { engineError: null } : {}) });
+  },
+  setEngineError: (engineError) => set({ engineError }),
   setNemesisDueCount: (nemesisDueCount) => set({ nemesisDueCount }),
   setDefaultAccount: (account) => {
     const clean =
-      account && account.username.trim()
+      account && USERNAME_RE.test(account.username.trim())
         ? { site: account.site, username: account.username.trim() }
         : null;
     if (clean) {
-      localStorage.setItem(DEFAULT_ACCOUNT_KEY, JSON.stringify(clean));
+      safeSetItem(DEFAULT_ACCOUNT_KEY, JSON.stringify(clean));
     } else {
-      localStorage.removeItem(DEFAULT_ACCOUNT_KEY);
+      safeRemoveItem(DEFAULT_ACCOUNT_KEY);
     }
     set({ defaultAccount: clean });
   },

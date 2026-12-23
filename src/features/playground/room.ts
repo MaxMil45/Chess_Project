@@ -1,22 +1,33 @@
 /**
- * Shared study rooms over Supabase Realtime (broadcast + presence). There is no database:
- * the board lives in the players' browsers and every change is broadcast to the room.
+ * Shared study rooms over serverless WebRTC (Trystero + public Nostr relays for signaling).
+ * There is no backend server or database: peers exchange encrypted WebRTC offers over public
+ * relays using the room code as the password, then sync the board directly peer-to-peer.
  *
  * Conflicts are settled by a revision counter: a change carries `rev`; a client accepts a
  * state whose rev is higher than its own. Ties go to the board with more moves (so a restored
  * game beats an empty board), then to the higher client id, so everyone converges.
  */
-import type { RealtimeChannel, SupabaseClient } from '@supabase/supabase-js';
 import type { BoardState } from './gameState';
 
-const SUPABASE_URL = (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.trim() ?? '';
-const SUPABASE_KEY = (
-  (import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string | undefined) ??
-  (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined) ??
-  ''
-).trim();
+/**
+ * Curated subset of Trystero's default public Nostr relays used purely for WebRTC signaling.
+ * Every origin here MUST also be listed in `connect-src` in both `vercel.json` and
+ * `src-tauri/tauri.conf.json`.
+ */
+export const RELAY_URLS: readonly string[] = [
+  'wss://relay.primal.net',
+  'wss://relay.snort.social',
+  'wss://relay.ditto.pub',
+  'wss://relay.nostr.net',
+  'wss://nostr-pub.wellorder.net',
+  'wss://bucket.coracle.social',
+  'wss://yabu.me',
+  'wss://no.str.cr',
+];
 
-export const roomsConfigured = (): boolean => Boolean(SUPABASE_URL && SUPABASE_KEY);
+const APP_ID = 'knightforge-chess-v1';
+
+export const roomsConfigured = (): boolean => typeof RTCPeerConnection !== 'undefined';
 
 export interface SyncedState extends BoardState {
   rev: number;
@@ -34,7 +45,7 @@ export interface RoomHandlers {
   onState: (state: SyncedState) => void;
   onMembers: (members: RoomMember[]) => void;
   onStatus: (status: RoomStatus, message?: string) => void;
-  /** Someone joined and asked for the board: reply with the current state. */
+  /** Someone joined: send them our current board state so both peers converge. */
   getState: () => SyncedState;
 }
 
@@ -46,8 +57,19 @@ export interface RoomConnection {
 const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // no 0/O, 1/I/L
 
 export function newRoomCode(): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(6));
-  return Array.from(bytes, (b) => CODE_ALPHABET[b % CODE_ALPHABET.length]).join('');
+  // Rejection sampling avoids modulo bias across the 31-character alphabet; 8 chars = ~39.6 bits.
+  const limit = 256 - (256 % CODE_ALPHABET.length);
+  const chars: string[] = [];
+  while (chars.length < 8) {
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    for (const b of bytes) {
+      if (b < limit) {
+        chars.push(CODE_ALPHABET[b % CODE_ALPHABET.length]);
+        if (chars.length === 8) break;
+      }
+    }
+  }
+  return chars.join('');
 }
 
 export const normalizeRoomCode = (raw: string): string =>
@@ -68,8 +90,8 @@ export function isNewer(incoming: SyncedState, current: SyncedState): boolean {
   return incoming.by > current.by;
 }
 
-/** Supabase allows ~10 messages a second per client; batch bursts (e.g. holding an arrow key). */
-const SEND_INTERVAL_MS = 120;
+/** Batch rapid bursts (e.g. holding an arrow key to scrub through moves). */
+const SEND_INTERVAL_MS = 100;
 
 // ── Remember each room's board on this device, so a room survives everyone leaving. ──
 const ROOMS_KEY = 'kf-rooms';
@@ -103,30 +125,39 @@ export function saveRoomBoard(code: string, board: BoardState): void {
   }
 }
 
+const MAX_REV = 1_000_000_000;
+
 function isSyncedState(x: unknown): x is SyncedState {
+  if (!x || typeof x !== 'object' || Array.isArray(x)) return false;
   const s = x as SyncedState;
   return (
-    !!s &&
     typeof s.startFen === 'string' &&
+    s.startFen.length > 0 &&
+    s.startFen.length <= 128 &&
+    !/[\r\n]/.test(s.startFen) &&
     Array.isArray(s.moves) &&
     s.moves.length <= 600 &&
     s.moves.every((m) => typeof m === 'string' && /^[a-h][1-8][a-h][1-8][qrbn]?$/.test(m)) &&
-    typeof s.cursor === 'number' &&
-    typeof s.rev === 'number' &&
-    typeof s.by === 'string'
+    Number.isInteger(s.cursor) &&
+    s.cursor >= 0 &&
+    s.cursor <= s.moves.length &&
+    Number.isSafeInteger(s.rev) &&
+    s.rev >= 0 &&
+    s.rev <= MAX_REV &&
+    typeof s.by === 'string' &&
+    s.by.length <= 64
   );
 }
 
-let clientPromise: Promise<SupabaseClient> | null = null;
-function getClient(): Promise<SupabaseClient> {
-  if (!clientPromise) {
-    clientPromise = import('@supabase/supabase-js').then(({ createClient }) =>
-      createClient(SUPABASE_URL, SUPABASE_KEY, {
-        auth: { persistSession: false, autoRefreshToken: false },
-      })
-    );
-  }
-  return clientPromise;
+interface ProfilePayload {
+  clientId: string;
+  name: string;
+}
+
+function sanitizeMemberName(raw: unknown): string {
+  if (typeof raw !== 'string') return 'Guest';
+  const cleaned = raw.trim().slice(0, 30);
+  return cleaned || 'Guest';
 }
 
 export async function joinRoom(
@@ -135,37 +166,106 @@ export async function joinRoom(
   handlers: RoomHandlers
 ): Promise<RoomConnection> {
   handlers.onStatus('connecting');
-  const client = await getClient();
-  const channel: RealtimeChannel = client.channel(`kf-room-${code}`, {
-    config: { broadcast: { self: false }, presence: { key: me.clientId } },
-  });
 
-  channel
-    .on('broadcast', { event: 'state' }, ({ payload }) => {
-      if (isSyncedState(payload)) handlers.onState(payload);
-    })
-    .on('broadcast', { event: 'hello' }, () => {
-      void channel.send({ type: 'broadcast', event: 'state', payload: handlers.getState() });
-    })
-    .on('presence', { event: 'sync' }, () => {
-      const presence = channel.presenceState<{ name?: string }>();
-      const members: RoomMember[] = Object.entries(presence).map(([clientId, metas]) => ({
-        clientId,
-        name: String(metas[0]?.name ?? 'Guest').slice(0, 30),
-      }));
-      handlers.onMembers(members);
-    })
-    .subscribe(async (status, err) => {
-      if (status === 'SUBSCRIBED') {
-        handlers.onStatus('connected');
-        await channel.track({ name: me.name });
-        // Ask whoever is already here for the board; they answer with a 'state'.
-        void channel.send({ type: 'broadcast', event: 'hello', payload: {} });
-      } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
-        handlers.onStatus('error', err?.message ?? 'Could not reach the room server.');
-      } else if (status === 'CLOSED') {
-        handlers.onStatus('closed');
+  const { joinRoom: trysteroJoin } = await import('trystero');
+  const room = trysteroJoin(
+    {
+      appId: APP_ID,
+      password: code,
+      identity: 'none',
+      maxUsers: 16,
+      maxReceiveBytes: 64 * 1024,
+      relayConfig: {
+        urls: [...RELAY_URLS],
+        redundancy: 5,
+      },
+    },
+    code
+  );
+
+  const selfMember: RoomMember = {
+    clientId: me.clientId,
+    name: sanitizeMemberName(me.name),
+  };
+
+  let closed = false;
+  const peers = new Map<string, RoomMember>();
+
+  const emitMembers = () => {
+    if (closed) return;
+    handlers.onMembers([selfMember, ...peers.values()]);
+  };
+
+  const stateAction = room.makeAction<SyncedState>('state');
+  const profileAction = room.makeAction<ProfilePayload>('profile');
+
+  const unsubs: Array<() => void> = [];
+
+  unsubs.push(
+    stateAction.onMessage((payload) => {
+      if (!closed && isSyncedState(payload)) {
+        handlers.onState(payload);
       }
+    })
+  );
+
+  unsubs.push(
+    profileAction.onMessage((payload, { peerId }) => {
+      if (closed || !payload || typeof payload !== 'object') return;
+      const clientId =
+        typeof payload.clientId === 'string' && payload.clientId.length > 0 && payload.clientId.length <= 64
+          ? payload.clientId
+          : peerId;
+      peers.set(peerId, {
+        clientId,
+        name: sanitizeMemberName(payload.name),
+      });
+      emitMembers();
+    })
+  );
+
+  unsubs.push(
+    room.onPeerJoin(({ peerId }) => {
+      if (closed) return;
+      if (!peers.has(peerId)) {
+        peers.set(peerId, { clientId: peerId, name: 'Guest' });
+        emitMembers();
+      }
+      // Share our display name and current board directly with the newly joined peer.
+      void profileAction.send(selfMember, { target: peerId }).catch(() => {});
+      void stateAction.send(handlers.getState(), { target: peerId }).catch(() => {});
+    })
+  );
+
+  unsubs.push(
+    room.onPeerLeave(({ peerId }) => {
+      if (closed) return;
+      if (peers.delete(peerId)) {
+        emitMembers();
+      }
+    })
+  );
+
+  unsubs.push(
+    room.onError((err) => {
+      if (closed) return;
+      if (err.code === 'relay-failed') {
+        handlers.onStatus('error', 'Could not reach signaling relays. Check your internet connection.');
+      } else if (err.code === 'room-full') {
+        handlers.onStatus('error', 'This study room is full.');
+      }
+    })
+  );
+
+  void room.ready
+    .then(() => {
+      if (closed) return;
+      handlers.onStatus('connected');
+      emitMembers();
+    })
+    .catch(() => {
+      if (closed) return;
+      handlers.onStatus('error', 'Could not connect to study room relays.');
     });
 
   // Send at most one state per interval; the latest one always goes out.
@@ -177,12 +277,14 @@ export async function joinRoom(
     if (!pending) return;
     const payload = pending;
     pending = null;
+    if (closed || peers.size === 0) return;
     lastSent = Date.now();
-    void channel.send({ type: 'broadcast', event: 'state', payload });
+    void stateAction.send(payload).catch(() => {});
   };
 
   return {
     send: (state) => {
+      if (closed) return;
       pending = state;
       if (timer !== null) return;
       const wait = Math.max(0, SEND_INTERVAL_MS - (Date.now() - lastSent));
@@ -190,9 +292,27 @@ export async function joinRoom(
       else timer = window.setTimeout(flush, wait);
     },
     leave: async () => {
-      if (timer !== null) window.clearTimeout(timer);
+      if (closed) return;
+      if (timer !== null) {
+        window.clearTimeout(timer);
+        timer = null;
+      }
       flush();
-      await client.removeChannel(channel);
+      closed = true;
+      for (const unsub of unsubs) {
+        try {
+          unsub();
+        } catch {
+          /* ignore */
+        }
+      }
+      peers.clear();
+      try {
+        await room.leave();
+      } catch {
+        /* ignore */
+      }
+      handlers.onStatus('closed');
     },
   };
 }

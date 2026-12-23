@@ -1,12 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Download, Flame, Loader2, Square, Target, TrendingUp, Compass } from 'lucide-react';
 import type { ReviewedGame } from '../../types/chess';
-import { addNemesisMistake } from '../../db/database';
+import { addReviewMistakes } from '../../db/database';
 import { useAppStore } from '../../store/useAppStore';
 import { soundFX } from '../../utils/sound';
 import { stockfishEngine } from '../../engine/stockfishController';
 import { ChessComError, fetchRecentGames, validUsername } from './chesscom';
-import { analyseAndSave, metaFromImported } from './library';
+import { fetchLichessGames, validLichessUsername } from './lichess';
+import { analyseAndSaveAll, metaFromImported } from './library';
 import { aggregatePatterns, PHASES, summarize, TAG_LABEL } from './gameStats';
 import {
   buildPlan,
@@ -26,6 +27,23 @@ interface Props {
 }
 
 const USER_KEY = 'kf-chesscom-user';
+const LICHESS_USER_KEY = 'kf-lichess-user';
+
+function readStoredUser(site: 'chesscom' | 'lichess'): string {
+  try {
+    return localStorage.getItem(site === 'lichess' ? LICHESS_USER_KEY : USER_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+function writeStoredUser(site: 'chesscom' | 'lichess', value: string): void {
+  try {
+    localStorage.setItem(site === 'lichess' ? LICHESS_USER_KEY : USER_KEY, value);
+  } catch {
+    /* ignore storage errors */
+  }
+}
 
 const Card: React.FC<{ title?: string; children: React.ReactNode; className?: string }> = ({
   title,
@@ -33,7 +51,7 @@ const Card: React.FC<{ title?: string; children: React.ReactNode; className?: st
   className = '',
 }) => (
   <div className={`rounded-2xl bg-[#1e1d1a] border border-white/[0.07] p-4 ${className}`}>
-    {title && <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 mb-2.5">{title}</div>}
+    {title && <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400 mb-2.5">{title}</div>}
     {children}
   </div>
 );
@@ -47,13 +65,16 @@ export const ProgressView: React.FC<Props> = ({
 }) => {
   const { setActiveTab, defaultAccount } = useAppStore();
   const [windowSize, setWindowSize] = useState(10);
-  const [username, setUsername] = useState(
-    () => (defaultAccount?.site === 'chesscom' ? defaultAccount.username : '') || localStorage.getItem(USER_KEY) || ''
-  );
+  const [site, setSite] = useState<'chesscom' | 'lichess'>(() => defaultAccount?.site ?? 'chesscom');
+  const [username, setUsername] = useState(() => {
+    const initialSite = defaultAccount?.site ?? 'chesscom';
+    return (defaultAccount?.site === initialSite ? defaultAccount.username : '') || readStoredUser(initialSite);
+  });
   const [batch, setBatch] = useState<{ done: number; total: number } | null>(null);
   const [message, setMessage] = useState('');
   const [notice, setNotice] = useState('');
   const tokenRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
 
   const games = useMemo(() => saved.slice(0, windowSize), [saved, windowSize]);
   const rating = useMemo(() => estimateRating(games), [games]);
@@ -71,6 +92,7 @@ export const ProgressView: React.FC<Props> = ({
 
   const stopBatch = () => {
     tokenRef.current += 1;
+    abortRef.current?.abort();
     stockfishEngine.stop();
   };
 
@@ -78,26 +100,44 @@ export const ProgressView: React.FC<Props> = ({
   useEffect(
     () => () => {
       tokenRef.current += 1;
+      abortRef.current?.abort();
       stockfishEngine.stop();
     },
     []
   );
 
+  const switchSite = (next: 'chesscom' | 'lichess') => {
+    if (next === site) return;
+    setSite(next);
+    setMessage('');
+    const savedName = (defaultAccount?.site === next ? defaultAccount.username : '') || readStoredUser(next);
+    setUsername(savedName);
+  };
+
   const analyseRecent = async () => {
     const name = username.trim();
-    if (!validUsername(name)) {
-      setMessage('Enter your Chess.com username first.');
+    const valid = site === 'lichess' ? validLichessUsername(name) : validUsername(name);
+    if (!valid) {
+      setMessage(`Enter your ${site === 'lichess' ? 'Lichess' : 'Chess.com'} username first.`);
       return;
     }
     tokenRef.current += 1;
     const token = tokenRef.current;
     const cancelled = () => token !== tokenRef.current;
-    setMessage('Loading your recent games…');
+    abortRef.current?.abort();
+    const ac = new AbortController();
+    abortRef.current = ac;
+    setMessage(`Loading your recent ${site === 'lichess' ? 'Lichess' : 'Chess.com'} games…`);
     onBusyChange(true);
     setBatch({ done: 0, total: 0 });
     try {
-      const recent = (await fetchRecentGames(name, { limit: windowSize })).slice(0, windowSize);
-      localStorage.setItem(USER_KEY, name);
+      const fetched =
+        site === 'lichess'
+          ? await fetchLichessGames(name, { limit: windowSize, signal: ac.signal })
+          : await fetchRecentGames(name, { limit: windowSize, signal: ac.signal });
+      const recent = fetched.slice(0, windowSize);
+      if (cancelled()) return;
+      writeStoredUser(site, name);
       const have = new Set(saved.map((g) => g.id));
       const todo = recent.filter((g) => !have.has(g.id));
       if (todo.length === 0) {
@@ -106,12 +146,9 @@ export const ProgressView: React.FC<Props> = ({
       }
       setBatch({ done: 0, total: todo.length });
       setMessage('');
-      for (let i = 0; i < todo.length; i++) {
-        if (cancelled()) break;
-        await analyseAndSave(metaFromImported(todo[i]), 12, cancelled);
-        if (cancelled()) break;
-        setBatch({ done: i + 1, total: todo.length });
-      }
+      await analyseAndSaveAll(todo.map(metaFromImported), 12, cancelled, (done) =>
+        setBatch({ done, total: todo.length })
+      );
       if (!cancelled()) {
         soundFX.playSuccess();
         setMessage(`Analysed ${todo.length} new game${todo.length === 1 ? '' : 's'}.`);
@@ -128,9 +165,11 @@ export const ProgressView: React.FC<Props> = ({
 
   const makePuzzles = async (tags?: MistakeTag[], openAfter = false) => {
     const sources = collectPuzzleSources(games, tags);
-    for (const { game, move } of sources) {
-      const opp = game.userColor === 'w' ? game.black : game.white;
-      await addNemesisMistake({
+    // Positions already saved keep their schedule.
+    const added = await addReviewMistakes(
+      sources.map(({ game, move }) => {
+        const opp = game.userColor === 'w' ? game.black : game.white;
+        return {
         fen: move.fenBefore,
         playerColor: move.color,
         bestMoveUci: move.bestMoveUci!,
@@ -142,13 +181,14 @@ export const ProgressView: React.FC<Props> = ({
         winProbDrop: move.winProbDrop ?? 15,
         why: move.reason,
         tags: move.tags,
-        sourceModule: 'review',
+        sourceModule: 'review' as const,
         sourceTitle: `vs ${opp} • move ${Math.ceil(move.ply / 2)}`,
-      });
-    }
+        };
+      })
+    );
     onNemesisUpdated();
     soundFX.playSuccess();
-    setNotice(`Added ${sources.length} puzzle${sources.length === 1 ? '' : 's'} to your Nemesis Deck.`);
+    setNotice(added > 0 ? `Added ${added} to My Mistakes.` : 'These are already in My Mistakes.');
     if (openAfter && sources.length > 0 && onOpenNemesis) {
       onOpenNemesis(tags?.length === 1 ? tags[0] : undefined);
     }
@@ -174,7 +214,7 @@ export const ProgressView: React.FC<Props> = ({
     .join(' ');
 
   return (
-    <div className="flex-1 min-w-0 overflow-y-auto bg-[#161512] p-6">
+    <div className="flex-1 min-w-0 overflow-y-auto bg-[#161512] p-3.5 sm:p-6">
       <div className="max-w-3xl mx-auto space-y-4">
         <div className="flex items-end justify-between gap-4 flex-wrap">
           <div>
@@ -190,7 +230,7 @@ export const ProgressView: React.FC<Props> = ({
               <button
                 key={n}
                 onClick={() => setWindowSize(n)}
-                className={`px-2.5 py-1 rounded-md text-[11px] font-bold cursor-pointer ${
+                className={`px-2.5 py-1 rounded-md text-xs font-bold cursor-pointer ${
                   windowSize === n ? 'bg-[#81b64c]/20 text-[#9ad163] ring-1 ring-[#81b64c]/50' : 'bg-[#252420] text-zinc-400'
                 }`}
               >
@@ -202,6 +242,27 @@ export const ProgressView: React.FC<Props> = ({
 
         {/* Analyse recent games */}
         <Card title="Analyse your recent games">
+          <div className="flex gap-1.5 mb-2.5">
+            {([
+              { id: 'chesscom', label: 'Chess.com' },
+              { id: 'lichess', label: 'Lichess' },
+            ] as const).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                aria-pressed={site === opt.id}
+                disabled={!!batch}
+                onClick={() => switchSite(opt.id)}
+                className={`px-2.5 py-1 rounded-md text-xs font-bold cursor-pointer disabled:opacity-50 ${
+                  site === opt.id
+                    ? 'bg-[#81b64c]/20 text-[#9ad163] ring-1 ring-[#81b64c]/50'
+                    : 'bg-[#252420] text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
           <form
             className="flex gap-2 flex-wrap items-center"
             onSubmit={(e) => {
@@ -213,9 +274,9 @@ export const ProgressView: React.FC<Props> = ({
               value={username}
               onChange={(e) => {
                 setUsername(e.target.value);
-                localStorage.setItem(USER_KEY, e.target.value);
+                writeStoredUser(site, e.target.value);
               }}
-              placeholder="Chess.com username"
+              placeholder={site === 'lichess' ? 'Lichess username' : 'Chess.com username'}
               spellCheck={false}
               className="flex-1 min-w-[160px] rounded-lg bg-[#161512] border border-white/10 px-3 py-2 text-xs text-zinc-100 focus:outline-none focus:border-[#81b64c]"
             />
@@ -244,13 +305,13 @@ export const ProgressView: React.FC<Props> = ({
                   style={{ width: `${batch.total ? (batch.done / batch.total) * 100 : 5}%` }}
                 />
               </div>
-              <div className="text-[11px] text-zinc-400 flex items-center gap-1.5">
+              <div className="text-xs text-zinc-400 flex items-center gap-1.5">
                 <Loader2 className="w-3 h-3 animate-spin" />
                 {batch.total ? `Analysing game ${Math.min(batch.done + 1, batch.total)} of ${batch.total}…` : 'Loading games…'}
               </div>
             </div>
           )}
-          {message && <p className="mt-2 text-[11px] text-zinc-300">{message}</p>}
+          {message && <p className="mt-2 text-xs text-zinc-300">{message}</p>}
         </Card>
 
         {games.length === 0 ? (
@@ -267,11 +328,11 @@ export const ProgressView: React.FC<Props> = ({
                 <div className="flex items-end gap-6 flex-wrap">
                   <div>
                     <div className="text-4xl font-black font-mono text-white">{rating.rating}</div>
-                    <div className="text-[11px] text-zinc-400">
+                    <div className="text-xs text-zinc-400">
                       likely between {rating.low} and {rating.high}
                     </div>
                   </div>
-                  <div className="flex-1 min-w-[200px] grid grid-cols-2 gap-x-6 gap-y-1 text-[11px]">
+                  <div className="flex-1 min-w-[200px] grid grid-cols-2 gap-x-6 gap-y-1 text-xs">
                     <span className="text-zinc-400">Record</span>
                     <span className="font-mono text-zinc-200">
                       {rating.record.win}W {rating.record.draw}D {rating.record.loss}L
@@ -296,7 +357,7 @@ export const ProgressView: React.FC<Props> = ({
                     )}
                   </div>
                 </div>
-                <p className="mt-3 text-[10px] text-zinc-500 leading-snug">
+                <p className="mt-3 text-[11px] text-zinc-500 leading-snug">
                   An estimate, not an official rating. It blends how you score against your opponents’ ratings with
                   how many centipawns your moves lose on average. More games make it steadier.
                 </p>
@@ -311,7 +372,7 @@ export const ProgressView: React.FC<Props> = ({
                     <polyline fill="none" stroke="#81b64c" strokeWidth="2" points={spark} />
                   </svg>
                 </div>
-                <div className="mt-1.5 flex justify-between text-[10px] text-zinc-500 font-mono">
+                <div className="mt-1.5 flex justify-between text-[11px] text-zinc-500 font-mono">
                   <span>{accuracies[0] ?? '—'}%</span>
                   <span>{accuracies[accuracies.length - 1] ?? '—'}%</span>
                 </div>
@@ -322,7 +383,7 @@ export const ProgressView: React.FC<Props> = ({
                     const ph = patterns.phases[p];
                     const rate = ph.moves ? Math.round((ph.errors / ph.moves) * 100) : 0;
                     return (
-                      <div key={p} className="flex items-center gap-2 text-[11px]">
+                      <div key={p} className="flex items-center gap-2 text-xs">
                         <span className="w-20 capitalize text-zinc-300">{p}</span>
                         <div className="flex-1 h-2 rounded bg-[#161512] overflow-hidden">
                           <div className="h-full bg-amber-400" style={{ width: `${Math.min(100, rate * 3)}%` }} />
@@ -338,7 +399,7 @@ export const ProgressView: React.FC<Props> = ({
                       .sort((a, b) => b[1] - a[1])
                       .slice(0, 5)
                       .map(([t, n]) => (
-                        <span key={t} className="px-2 py-0.5 rounded-full bg-[#2a2925] text-[10px] text-zinc-300">
+                        <span key={t} className="px-2 py-0.5 rounded-full bg-[#2a2925] text-[11px] text-zinc-300">
                           {TAG_LABEL[t]} ×{n}
                         </span>
                       ))}
@@ -351,33 +412,33 @@ export const ProgressView: React.FC<Props> = ({
             <Card title="Middlegame breakdown — where games slip away">
               <div className="grid sm:grid-cols-3 gap-2.5 mb-3">
                 <div className="rounded-xl bg-[#161512] border border-white/[0.06] p-3">
-                  <div className="text-[10px] uppercase font-bold text-zinc-400">Advantage Conversion</div>
+                  <div className="text-[11px] uppercase font-bold text-zinc-400">Advantage Conversion</div>
                   <div className="text-xl font-black font-mono text-white mt-0.5">
                     {midDiag.capitalization.total > 0
                       ? `${Math.round((midDiag.capitalization.won / midDiag.capitalization.total) * 100)}%`
                       : '—'}
                   </div>
-                  <div className="text-[10px] text-zinc-500 mt-0.5">
+                  <div className="text-[11px] text-zinc-500 mt-0.5">
                     {midDiag.capitalization.total > 0
                       ? `Won ${midDiag.capitalization.won} of ${midDiag.capitalization.total} winning games`
                       : 'No winning spots yet'}
                   </div>
                 </div>
                 <div className="rounded-xl bg-[#161512] border border-white/[0.06] p-3">
-                  <div className="text-[10px] uppercase font-bold text-zinc-400">Defensive Resilience</div>
+                  <div className="text-[11px] uppercase font-bold text-zinc-400">Defensive Resilience</div>
                   <div className="text-xl font-black font-mono text-white mt-0.5">
                     {midDiag.resilience.total > 0
                       ? `${Math.round((midDiag.resilience.saved / midDiag.resilience.total) * 100)}%`
                       : '—'}
                   </div>
-                  <div className="text-[10px] text-zinc-500 mt-0.5">
+                  <div className="text-[11px] text-zinc-500 mt-0.5">
                     {midDiag.resilience.total > 0
                       ? `Saved ${midDiag.resilience.saved} of ${midDiag.resilience.total} tough games`
                       : 'No tough defenses yet'}
                   </div>
                 </div>
                 <div className="rounded-xl bg-[#161512] border border-white/[0.06] p-3">
-                  <div className="text-[10px] uppercase font-bold text-zinc-400">Win% Trajectory</div>
+                  <div className="text-[11px] uppercase font-bold text-zinc-400">Win% Trajectory</div>
                   <div className="text-sm font-black font-mono text-white mt-1 flex items-center gap-1 flex-wrap">
                     {midDiag.trajectory.length > 0
                       ? midDiag.trajectory.map((t, i) => (
@@ -398,7 +459,7 @@ export const ProgressView: React.FC<Props> = ({
                         ))
                       : '—'}
                   </div>
-                  <div className="text-[10px] text-zinc-500 mt-0.5">
+                  <div className="text-[11px] text-zinc-500 mt-0.5">
                     {midDiag.trajectory.map((t) => `M${t.move}`).join(' → ') || 'Move 10 → 20 → 30'}
                   </div>
                 </div>
@@ -406,14 +467,14 @@ export const ProgressView: React.FC<Props> = ({
 
               <div className="grid sm:grid-cols-2 gap-3">
                 <div>
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 mb-1.5">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400 mb-1.5">
                     When your first major slip hits
                   </div>
                   <div className="space-y-1">
                     {midDiag.firstErrorWindows.map((w) => {
                       const maxC = Math.max(1, ...midDiag.firstErrorWindows.map((x) => x.count));
                       return (
-                        <div key={w.label} className="flex items-center gap-2 text-[11px]">
+                        <div key={w.label} className="flex items-center gap-2 text-xs">
                           <span className="w-20 text-zinc-400">{w.label}</span>
                           <div className="flex-1 h-2 rounded bg-[#161512] overflow-hidden">
                             <div
@@ -428,7 +489,7 @@ export const ProgressView: React.FC<Props> = ({
                   </div>
                 </div>
                 <div>
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 mb-1.5">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400 mb-1.5">
                     Top middlegame leaks ({midDiag.middlegameErrorCount} errors)
                   </div>
                   {midDiag.middlegameTags.length > 0 ? (
@@ -436,18 +497,18 @@ export const ProgressView: React.FC<Props> = ({
                       {midDiag.middlegameTags.map(([t, count]) => (
                         <span
                           key={t}
-                          className="px-2 py-0.5 rounded-full bg-[#2a2925] border border-white/[0.06] text-[10px] text-zinc-200"
+                          className="px-2 py-0.5 rounded-full bg-[#2a2925] border border-white/[0.06] text-[11px] text-zinc-200"
                         >
                           {TAG_LABEL[t]} ×{count}
                         </span>
                       ))}
                     </div>
                   ) : (
-                    <div className="text-[11px] text-zinc-500">No middlegame errors recorded yet.</div>
+                    <div className="text-xs text-zinc-500">No middlegame errors recorded yet.</div>
                   )}
                   <button
                     onClick={() => setActiveTab('middlegame')}
-                    className="mt-2.5 px-3 py-1.5 rounded-lg bg-[#81b64c]/20 hover:bg-[#81b64c]/30 border border-[#81b64c]/40 text-[#9ad163] text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                    className="mt-2.5 px-3 py-1.5 rounded-lg bg-[#81b64c]/20 hover:bg-[#81b64c]/30 border border-[#81b64c]/40 text-[#9ad163] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
                   >
                     <Compass className="w-3.5 h-3.5" /> Train Middlegame Plans
                   </button>
@@ -471,15 +532,15 @@ export const ProgressView: React.FC<Props> = ({
                         </span>
                         <div className="flex-1 min-w-0">
                           <div className="text-sm font-bold text-white">{item.title}</div>
-                          <div className="text-[11px] text-amber-300/90 mt-0.5">{item.evidence}</div>
-                          <p className="text-[11px] text-zinc-400 mt-1 leading-snug">{item.advice}</p>
+                          <div className="text-xs text-amber-300/90 mt-0.5">{item.evidence}</div>
+                          <p className="text-xs text-zinc-400 mt-1 leading-snug">{item.advice}</p>
                           <div className="mt-2 flex gap-2 flex-wrap">
                             {item.actions.map((a) => (
                               <button
                                 key={a.label}
                                 disabled={a.kind === 'puzzles' && a.count === 0}
                                 onClick={() => runAction(a)}
-                                className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold flex items-center gap-1 cursor-pointer disabled:opacity-40 ${
+                                className={`px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1 cursor-pointer disabled:opacity-40 ${
                                   a.kind === 'puzzles'
                                     ? 'bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-200'
                                     : 'bg-[#2c2a26] hover:bg-[#383631] text-zinc-100'
@@ -512,7 +573,7 @@ export const ProgressView: React.FC<Props> = ({
                   Make puzzles from all my mistakes ({allPuzzles})
                 </button>
                 {notice && (
-                  <span className="text-[11px] text-emerald-300">
+                  <span className="text-xs text-emerald-300">
                     {notice}{' '}
                     <button onClick={() => setActiveTab('nemesis')} className="underline text-sky-300 cursor-pointer">
                       Practise now

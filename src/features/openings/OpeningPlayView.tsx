@@ -9,6 +9,7 @@ import {
   Eye,
   Shuffle,
   BookOpen,
+  FileSearch,
   Trophy,
   Star,
   Check,
@@ -22,6 +23,7 @@ import { useAppStore } from '../../store/useAppStore';
 import { ChessBoardStage, type BoardArrow } from '../../components/board/ChessBoardStage';
 import { EvalBar } from '../../components/board/EvalBar';
 import { MoveListPanel } from '../../components/board/MoveListPanel';
+import { MobileTopBar, ResponsiveSidebar } from '../../components/layout/MobileDrawer';
 import { stockfishEngine } from '../../engine/stockfishController';
 import {
   classifyMove,
@@ -31,6 +33,7 @@ import {
 } from '../../engine/moveClassifier';
 import { loadOpeningTree, type ChildInfo, type OpeningTree } from '../../data/openingTree';
 import { playMoveSound, tryMove, uciToSan } from '../../utils/chessHelpers';
+import { coachMistake, nextTimeTip } from '../../analysis/mistakeCoach';
 import { addNemesisMistake } from '../../db/database';
 import { soundFX } from '../../utils/sound';
 import {
@@ -42,6 +45,7 @@ import {
 } from './openingStats';
 import { fetchHuman, getBracketId } from './humanExplorer';
 import { removeSaved, saveOpening, savedId, useSavedOpenings } from './savedOpenings';
+import type { ImportedGame } from '../review/chesscom';
 
 export interface PlayRequest {
   /** Moves that define the opening (the position the game starts from). */
@@ -58,6 +62,7 @@ interface Props {
   onNemesisUpdated: () => void;
   /** Go to the Courses tab to choose an opening. */
   onBrowse: () => void;
+  onReviewGame?: (game: ImportedGame) => void;
 }
 
 type Variety = 'fresh' | 'main' | 'random' | 'human';
@@ -86,7 +91,7 @@ interface OppOptions {
   }[];
 }
 
-export const OpeningPlayView: React.FC<Props> = ({ active, request, onNemesisUpdated, onBrowse }) => {
+export const OpeningPlayView: React.FC<Props> = ({ active, request, onNemesisUpdated, onBrowse, onReviewGame }) => {
   const { boardTheme, showEvalBar } = useAppStore();
   const savedOpenings = useSavedOpenings();
 
@@ -104,6 +109,7 @@ export const OpeningPlayView: React.FC<Props> = ({ active, request, onNemesisUpd
   const [exploreBothSides, setExploreBothSides] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
 
   // ── game ──
   const gameRef = useRef<Game | null>(null);
@@ -150,6 +156,7 @@ export const OpeningPlayView: React.FC<Props> = ({ active, request, onNemesisUpd
   useEffect(() => {
     if (active) return;
     tokenRef.current += 1;
+    if (gameRef.current) gameRef.current.token = tokenRef.current;
     stockfishEngine.stop();
     setThinking(false);
   }, [active]);
@@ -407,7 +414,8 @@ export const OpeningPlayView: React.FC<Props> = ({ active, request, onNemesisUpd
     async (from: string, to: string, promotion?: string) => {
       const g = gameRef.current;
       if (!tree || !g || g.over || thinking || (!exploreBothSides && g.chess.turn() !== g.color)) return;
-      const token = g.token;
+      const token = tokenRef.current;
+      g.token = token;
       const fenBefore = g.chess.fen();
       const curNode = g.trail[g.trail.length - 1];
       const kidsBefore = curNode !== null ? tree.children(curNode) : [];
@@ -446,80 +454,98 @@ export const OpeningPlayView: React.FC<Props> = ({ active, request, onNemesisUpd
       if (finishIfOver(g)) return;
       setThinking(true);
 
-      // Off-book moves get a Stockfish verdict (and bad ones go to the Nemesis Deck).
-      if (!res.inBook) {
-        const pre = await stockfishEngine.analyze({ fen: fenBefore, depth: 10, multipv: 2 });
-        if (token !== tokenRef.current) return;
-        const post = await stockfishEngine.analyze({ fen: g.chess.fen(), depth: 10, multipv: 1 });
-        if (token !== tokenRef.current) return;
-        if (post.lines[0]) setEngineEval(post.lines[0].score);
-        if (pre.lines[0] && post.lines[0]) {
-          const winBefore = evalToPlayerWinPercent(pre.lines[0].score, g.color);
-          const winAfter = evalToPlayerWinPercent(post.lines[0].score, g.color);
-          const bestUci = pre.lines[0].uciMove;
-          const bestSan = uciToSan(fenBefore, bestUci);
-          const { classification, drop } = classifyMove({
-            winProbBefore: winBefore,
-            winProbAfter: winAfter,
-            playedUci: res.entry.uci,
-            bestUci,
-            sharpness: computeSharpness(pre.lines, g.color),
-          });
-          res.entry.classification = classification;
-          res.entry.winProbDrop = drop;
-          res.entry.bestMoveUci = bestUci;
-          res.entry.bestMoveSan = bestSan;
-          res.entry.evalAfter = post.lines[0].score;
-          sync();
-          if (drop >= 12 && bestUci !== res.entry.uci) {
-            await addNemesisMistake({
-              fen: fenBefore,
-              playerColor: g.color,
-              bestMoveUci: bestUci,
-              bestMoveSan: bestSan,
-              yourBadMoveSan: res.mv.san,
-              yourBadMoveUci: res.entry.uci,
-              bestPv: pre.lines[0].pv.slice(0, 6),
-              replyPv: post.lines[0].pv.slice(0, 6),
-              winProbDrop: drop,
-              sourceModule: 'openings',
-              sourceTitle: scopeName || 'Opening game',
+      try {
+        // Off-book moves get a Stockfish verdict (and bad ones go to My Mistakes).
+        if (!res.inBook) {
+          const pre = await stockfishEngine.analyze({ fen: fenBefore, depth: 10, multipv: 2 });
+          if (token !== tokenRef.current) return;
+          const post = await stockfishEngine.analyze({ fen: g.chess.fen(), depth: 10, multipv: 1 });
+          if (token !== tokenRef.current) return;
+          if (post.lines[0]) setEngineEval(post.lines[0].score);
+          if (pre.lines[0] && post.lines[0]) {
+            const winBefore = evalToPlayerWinPercent(pre.lines[0].score, g.color);
+            const winAfter = evalToPlayerWinPercent(post.lines[0].score, g.color);
+            const bestUci = pre.lines[0].uciMove;
+            const bestSan = uciToSan(fenBefore, bestUci);
+            const { classification, drop } = classifyMove({
+              winProbBefore: winBefore,
+              winProbAfter: winAfter,
+              playedUci: res.entry.uci,
+              bestUci,
+              sharpness: computeSharpness(pre.lines, g.color),
             });
-            onNemesisUpdated();
-
-            if (coachMode && drop >= 15) {
-              soundFX.playError();
-              const oppCol: Color = g.color === 'w' ? 'b' : 'w';
-              const threats = detectImmediateThreats(g.chess.fen(), oppCol);
-              const hintText =
-                threats[0]?.text ??
-                `opponent can answer with ${uciToSan(g.chess.fen(), post.lines[0].uciMove)}`;
-              setThinking(false);
-              setBlunderPause({
-                san: res.mv.san,
-                drop: Math.round(drop),
-                hint: hintText,
-                proceed: () => {
-                  setBlunderPause(null);
-                  void opponentTurn(g, token);
-                },
+            res.entry.classification = classification;
+            res.entry.winProbDrop = drop;
+            res.entry.bestMoveUci = bestUci;
+            res.entry.bestMoveSan = bestSan;
+            res.entry.evalAfter = post.lines[0].score;
+            sync();
+            if (drop >= 12 && bestUci !== res.entry.uci) {
+              const coaching = coachMistake({
+                fen: fenBefore,
+                playedUci: res.entry.uci,
+                bestUci,
+                bestPv: pre.lines[0].pv.slice(0, 6),
+                replyPv: post.lines[0].pv.slice(0, 6),
+                evalBefore: pre.lines[0].score,
+                evalAfter: post.lines[0].score,
               });
+              await addNemesisMistake({
+                fen: fenBefore,
+                playerColor: g.color,
+                bestMoveUci: bestUci,
+                bestMoveSan: bestSan,
+                yourBadMoveSan: res.mv.san,
+                yourBadMoveUci: res.entry.uci,
+                bestPv: pre.lines[0].pv.slice(0, 6),
+                replyPv: post.lines[0].pv.slice(0, 6),
+                why: coaching?.why,
+                tags: coaching?.tags,
+                winProbDrop: drop,
+                sourceModule: 'openings',
+                sourceTitle: scopeName || 'Opening game',
+              });
+              onNemesisUpdated();
+
+              if (coachMode && drop >= 15) {
+                soundFX.playError();
+                const oppCol: Color = g.color === 'w' ? 'b' : 'w';
+                const threats = detectImmediateThreats(g.chess.fen(), oppCol);
+                const hintText =
+                  threats[0]?.text ??
+                  `opponent can answer with ${uciToSan(g.chess.fen(), post.lines[0].uciMove)}`;
+                setThinking(false);
+                setBlunderPause({
+                  san: res.mv.san,
+                  drop: Math.round(drop),
+                  hint: hintText,
+                  proceed: () => {
+                    setBlunderPause(null);
+                    void opponentTurn(g, token);
+                  },
+                });
+                setFeedback({
+                  type: 'warning',
+                  text: `${res.mv.san} loses ${Math.round(drop)}% of your winning chances: ${hintText}. Take it back or continue below.`,
+                });
+                return;
+              }
+
               setFeedback({
-                type: 'warning',
-                text: `Coach Shield: ${res.mv.san} drops ${Math.round(drop)}% (${hintText}). Take back or continue below.`,
+                type: 'error',
+                text: `${coaching?.why ?? `${res.mv.san} was a mistake. Best was ${bestSan}.`} Next time: ${coaching?.nextTime ?? nextTimeTip()} Saved to My Mistakes.`,
               });
-              return;
             }
-
-            setFeedback({
-              type: 'error',
-              text: `${res.mv.san} dropped ${Math.round(drop)}% win chance (best: ${bestSan}). Saved to your Nemesis Deck.`,
-            });
           }
         }
-      }
 
-      await opponentTurn(g, token);
+        await opponentTurn(g, token);
+      } catch {
+        if (token === tokenRef.current) {
+          setThinking(false);
+          setFeedback({ type: 'error', text: 'Stockfish stopped answering. Try again or restart the game.' });
+        }
+      }
     },
     [tree, thinking, coachMode, exploreBothSides, applyMove, sync, finishIfOver, opponentTurn, onNemesisUpdated, scopeName]
   );
@@ -659,24 +685,46 @@ export const OpeningPlayView: React.FC<Props> = ({ active, request, onNemesisUpd
   ];
 
   return (
-    <div className="h-full min-h-0 flex flex-col lg:flex-row overflow-y-auto lg:overflow-hidden bg-[#161512] text-[#e8e6e1]">
+    <div className="h-full min-h-0 flex flex-col lg:flex-row overflow-y-auto lg:overflow-hidden bg-[#161512] text-[#e8e6e1] relative">
+      <MobileTopBar
+        buttonLabel="Setup"
+        title={currentName ? currentName.n : scopeName || 'Play vs bot'}
+        subtitle={phase === 'playing' ? (node !== null ? 'In book' : `Stockfish ${elo}`) : `Bot ${elo} · ${color === 'w' ? 'White' : 'Black'}`}
+        onOpen={() => setDrawerOpen(true)}
+        rightSlot={
+          scopeUcis.length > 0 ? (
+            <button
+              onClick={() => startGame(scopeUcis, scopeName, color)}
+              className="px-2.5 py-1 rounded-lg bg-[#81b64c] text-[#161512] text-xs font-extrabold flex items-center gap-1 cursor-pointer"
+            >
+              <Shuffle className="w-3 h-3" /> {phase === 'idle' ? 'Start' : 'New'}
+            </button>
+          ) : undefined
+        }
+      />
+
       {/* ───────── Setup column ───────── */}
-      <div className="w-full lg:w-[280px] xl:w-[300px] shrink-0 bg-[#1d1c19] border-b lg:border-b-0 lg:border-r border-white/[0.07] flex flex-col min-h-0 max-h-[42vh] lg:max-h-none">
+      <ResponsiveSidebar
+        open={drawerOpen}
+        onClose={() => setDrawerOpen(false)}
+        title="Game Setup"
+        desktopWidthClass="lg:w-[280px] xl:w-[300px]"
+      >
         <div className="p-3.5 border-b border-white/[0.07]">
-          <h2 className="text-sm font-bold text-white tracking-tight">Play</h2>
-          <p className="text-[11px] text-zinc-400">A full game from your opening. The opponent varies its replies.</p>
+          <h2 className="hidden lg:block text-sm font-bold text-white tracking-tight">Play</h2>
+          <p className="text-xs text-zinc-400">A full game from your opening. The opponent varies its replies.</p>
         </div>
 
         <div className="p-3 space-y-4 overflow-y-auto min-h-0 flex-1">
           <div>
-            <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-500 mb-1.5">Opening</div>
+            <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-500 mb-1.5">Opening</div>
             {scopeName ? (
               <div className="rounded-xl bg-[#262522] border border-[#81b64c]/30 px-3 py-2.5 flex items-center gap-2">
                 <span className="text-xs font-semibold text-white leading-snug flex-1 min-w-0">{scopeName}</span>
                 {phase !== 'playing' && (
                   <button
                     onClick={() => setPickerOpen((o) => !o)}
-                    className="text-[10px] font-bold text-[#9ad163] hover:text-white shrink-0 flex items-center gap-0.5 cursor-pointer"
+                    className="text-[11px] font-bold text-[#9ad163] hover:text-white shrink-0 flex items-center gap-0.5 cursor-pointer"
                   >
                     Change <ChevronDown className={`w-3 h-3 transition ${pickerOpen ? 'rotate-180' : ''}`} />
                   </button>
@@ -692,7 +740,7 @@ export const OpeningPlayView: React.FC<Props> = ({ active, request, onNemesisUpd
               <div className="mt-2 rounded-xl border border-white/[0.06] bg-[#1a1917] overflow-hidden">
                 {savedOpenings.length > 0 && (
                   <div className="max-h-48 overflow-y-auto">
-                    <div className="px-2.5 pt-2 pb-1 text-[10px] font-bold uppercase tracking-wider text-amber-400/80 flex items-center gap-1">
+                    <div className="px-2.5 pt-2 pb-1 text-[11px] font-bold uppercase tracking-wider text-amber-400/80 flex items-center gap-1">
                       <Star className="w-3 h-3" /> My openings
                     </div>
                     {savedOpenings.map((s) => (
@@ -705,7 +753,7 @@ export const OpeningPlayView: React.FC<Props> = ({ active, request, onNemesisUpd
                           setOrientation(s.color === 'w' ? 'white' : 'black');
                           setPickerOpen(false);
                         }}
-                        className="w-full text-left px-2.5 py-1.5 text-[11px] hover:bg-[#2a2925] cursor-pointer flex items-center gap-2"
+                        className="w-full text-left px-2.5 py-1.5 text-xs hover:bg-[#2a2925] cursor-pointer flex items-center gap-2"
                       >
                         <span
                           className={`w-2.5 h-2.5 rounded-full shrink-0 border ${
@@ -718,13 +766,13 @@ export const OpeningPlayView: React.FC<Props> = ({ active, request, onNemesisUpd
                   </div>
                 )}
                 {savedOpenings.length === 0 && (
-                  <div className="px-2.5 py-2 text-[11px] text-zinc-500 leading-relaxed">
+                  <div className="px-2.5 py-2 text-xs text-zinc-500 leading-relaxed">
                     Nothing saved yet. Save an opening from its course page and it will be listed here.
                   </div>
                 )}
                 <button
                   onClick={onBrowse}
-                  className="w-full px-2.5 py-2 text-[11px] font-bold text-[#9ad163] hover:bg-[#2a2925] border-t border-white/[0.06] flex items-center gap-1.5 cursor-pointer"
+                  className="w-full px-2.5 py-2 text-xs font-bold text-[#9ad163] hover:bg-[#2a2925] border-t border-white/[0.06] flex items-center gap-1.5 cursor-pointer"
                 >
                   <GraduationCap className="w-3.5 h-3.5" /> Browse all openings
                 </button>
@@ -733,7 +781,7 @@ export const OpeningPlayView: React.FC<Props> = ({ active, request, onNemesisUpd
           </div>
 
           <div>
-            <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-500 mb-1.5">I play</div>
+            <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-500 mb-1.5">I play</div>
             <div className="grid grid-cols-2 gap-1.5">
               {(['w', 'b'] as const).map((c) => (
                 <button
@@ -753,7 +801,7 @@ export const OpeningPlayView: React.FC<Props> = ({ active, request, onNemesisUpd
             </div>
           </div>
 
-          <label className="flex items-start gap-2 rounded-xl bg-[#262522] border border-white/[0.06] p-2.5 text-[11px] text-zinc-300 cursor-pointer select-none">
+          <label className="flex items-start gap-2 rounded-xl bg-[#262522] border border-white/[0.06] p-2.5 text-xs text-zinc-300 cursor-pointer select-none">
             <input
               type="checkbox"
               checked={exploreBothSides}
@@ -762,6 +810,7 @@ export const OpeningPlayView: React.FC<Props> = ({ active, request, onNemesisUpd
                 setExploreBothSides(enabled);
                 if (phase !== 'playing') return;
                 tokenRef.current += 1;
+                if (gameRef.current) gameRef.current.token = tokenRef.current;
                 stockfishEngine.stop();
                 setThinking(false);
                 setBlunderPause(null);
@@ -776,13 +825,13 @@ export const OpeningPlayView: React.FC<Props> = ({ active, request, onNemesisUpd
           </label>
 
           <div>
-            <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-500 mb-1.5 flex justify-between">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-500 mb-1.5 flex justify-between">
               <span>Opponent after book</span>
               <span className="text-zinc-300 normal-case font-mono">{elo}</span>
             </div>
             <input
               type="range"
-              min={1350}
+              min={600}
               max={2600}
               step={50}
               value={elo}
@@ -794,14 +843,14 @@ export const OpeningPlayView: React.FC<Props> = ({ active, request, onNemesisUpd
           <div>
             <button
               onClick={() => setMoreOpen((o) => !o)}
-              className="text-[11px] font-semibold text-zinc-400 hover:text-zinc-200 flex items-center gap-1 cursor-pointer"
+              className="text-xs font-semibold text-zinc-400 hover:text-zinc-200 flex items-center gap-1 cursor-pointer"
             >
               <ChevronDown className={`w-3.5 h-3.5 transition ${moreOpen ? '' : '-rotate-90'}`} /> More options
             </button>
             {moreOpen && (
               <div className="mt-2.5 space-y-3">
                 <div>
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-500 mb-1.5">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-500 mb-1.5">
                     Opponent variety
                   </div>
                   <select
@@ -815,7 +864,7 @@ export const OpeningPlayView: React.FC<Props> = ({ active, request, onNemesisUpd
                     <option value="human">Like real players at my level (needs Lichess token)</option>
                   </select>
                 </div>
-                <label className="flex items-start gap-2 text-[11px] text-zinc-300 cursor-pointer select-none">
+                <label className="flex items-start gap-2 text-xs text-zinc-300 cursor-pointer select-none">
                   <input
                     type="checkbox"
                     checked={soundOnly}
@@ -826,7 +875,7 @@ export const OpeningPlayView: React.FC<Props> = ({ active, request, onNemesisUpd
                     Sound replies only <span className="text-zinc-500">— turn off to face traps and sidelines.</span>
                   </span>
                 </label>
-                <label className="flex items-start gap-2 text-[11px] text-zinc-300 cursor-pointer select-none">
+                <label className="flex items-start gap-2 text-xs text-zinc-300 cursor-pointer select-none">
                   <input
                     type="checkbox"
                     checked={showBook}
@@ -843,7 +892,7 @@ export const OpeningPlayView: React.FC<Props> = ({ active, request, onNemesisUpd
 
           {coverage && coverage.total > 0 && (
             <div className="rounded-xl bg-[#23221e] border border-white/[0.06] p-3">
-              <div className="flex items-center justify-between text-[11px]">
+              <div className="flex items-center justify-between text-xs">
                 <span className="font-bold text-zinc-200 flex items-center gap-1">
                   <Trophy className="w-3.5 h-3.5 text-[#81b64c]" /> Variations faced
                 </span>
@@ -863,7 +912,7 @@ export const OpeningPlayView: React.FC<Props> = ({ active, request, onNemesisUpd
                   saveVisits({});
                   setVisitsTick((t) => t + 1);
                 }}
-                className="mt-2 text-[10px] text-zinc-500 hover:text-zinc-300 cursor-pointer"
+                className="mt-2 text-[11px] text-zinc-500 hover:text-zinc-300 cursor-pointer"
               >
                 Reset progress
               </button>
@@ -874,18 +923,21 @@ export const OpeningPlayView: React.FC<Props> = ({ active, request, onNemesisUpd
         <div className="p-3 border-t border-white/[0.07]">
           <button
             disabled={scopeUcis.length === 0}
-            onClick={() => startGame(scopeUcis, scopeName, color)}
+            onClick={() => {
+              setDrawerOpen(false);
+              startGame(scopeUcis, scopeName, color);
+            }}
             className="w-full py-2.5 rounded-xl bg-[#81b64c] hover:bg-[#8fc455] disabled:opacity-40 text-[#161512] text-sm font-extrabold flex items-center justify-center gap-2 cursor-pointer"
           >
             <Shuffle className="w-4 h-4" /> {phase === 'idle' ? 'Start game' : 'New game — different variation'}
           </button>
         </div>
-      </div>
+      </ResponsiveSidebar>
 
       {/* ───────── Board column ───────── */}
-      <div className="flex-1 min-w-0 min-h-[min(620px,75vh)] lg:min-h-0 flex flex-col items-center p-3 sm:p-4 lg:p-6 overflow-y-auto">
+      <div className="shrink-0 lg:flex-1 min-w-0 lg:min-h-0 flex flex-col items-center p-2.5 sm:p-4 lg:p-6 lg:overflow-y-auto">
         {phase === 'idle' ? (
-          <div className="h-full flex flex-col items-center justify-center text-center gap-3 max-w-md">
+          <div className="py-10 lg:h-full flex flex-col items-center justify-center text-center gap-3 max-w-md">
             <BookOpen className="w-8 h-8 text-[#81b64c]" />
             <h3 className="text-lg font-extrabold text-white">
               {scopeName ? scopeName : 'Choose an opening to practise'}
@@ -897,7 +949,22 @@ export const OpeningPlayView: React.FC<Props> = ({ active, request, onNemesisUpd
                   : 'Pick your side and press Start game. The opponent answers with a different book variation each game, and when the book runs out Stockfish keeps playing, so you always finish a whole game.'
                 : 'Open an opening course to see every variation, or play one of your saved openings.'}
             </p>
-            {!scopeName && (
+            {scopeName ? (
+              <div className="flex flex-wrap justify-center gap-2 lg:hidden">
+                <button
+                  onClick={() => startGame(scopeUcis, scopeName, color)}
+                  className="px-4 py-2 rounded-xl bg-[#81b64c] hover:bg-[#8fc455] text-[#161512] text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Shuffle className="w-4 h-4" /> Start game
+                </button>
+                <button
+                  onClick={() => setDrawerOpen(true)}
+                  className="px-4 py-2 rounded-xl bg-[#262522] hover:bg-[#33312d] text-zinc-100 text-xs font-bold cursor-pointer"
+                >
+                  Game setup
+                </button>
+              </div>
+            ) : (
               <button
                 onClick={onBrowse}
                 className="px-4 py-2 rounded-xl bg-[#81b64c] hover:bg-[#8fc455] text-[#161512] text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
@@ -907,13 +974,13 @@ export const OpeningPlayView: React.FC<Props> = ({ active, request, onNemesisUpd
             )}
           </div>
         ) : (
-          <div className="w-full max-w-[640px] space-y-3">
+          <div className="w-full max-w-[min(62dvh,560px)] lg:max-w-[640px] space-y-2.5 sm:space-y-3">
             <div className="flex items-center justify-between">
               <div className="min-w-0">
                 <div className="text-sm font-extrabold text-white truncate">
                   {currentName ? currentName.n : scopeName}
                 </div>
-                <div className="text-[11px] text-zinc-400">
+                <div className="text-xs text-zinc-400">
                   {currentName ? `${currentName.e} · ` : ''}
                   {node !== null ? 'in book' : `out of book — Stockfish ${elo}`}
                   {thinking && ' · thinking…'}
@@ -927,7 +994,7 @@ export const OpeningPlayView: React.FC<Props> = ({ active, request, onNemesisUpd
                 )}
                 <button
                   onClick={() => void toggleSaveScope()}
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold flex items-center gap-1 cursor-pointer ${
+                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1 cursor-pointer ${
                     scopeSaved
                       ? 'bg-[#81b64c]/20 text-[#9ad163] ring-1 ring-[#81b64c]/40'
                       : 'bg-[#262522] hover:bg-[#33312d] text-zinc-200'
@@ -940,9 +1007,9 @@ export const OpeningPlayView: React.FC<Props> = ({ active, request, onNemesisUpd
               </div>
             </div>
 
-            <div className="flex gap-2.5">
+            <div className="flex gap-1.5 sm:gap-2.5">
               {showEvalBar && (
-                <div className="w-7 shrink-0 self-stretch">
+                <div className="w-5 sm:w-7 shrink-0 self-stretch">
                   <EvalBar score={boardEval} orientation={orientation} />
                 </div>
               )}
@@ -968,13 +1035,13 @@ export const OpeningPlayView: React.FC<Props> = ({ active, request, onNemesisUpd
                 <div className="flex gap-2">
                   <button
                     onClick={handleTakeback}
-                    className="px-3 py-1.5 rounded-lg bg-[#81b64c] hover:bg-[#95c961] text-[#161512] text-[11px] font-extrabold cursor-pointer"
+                    className="px-3 py-1.5 rounded-lg bg-[#81b64c] hover:bg-[#95c961] text-[#161512] text-xs font-extrabold cursor-pointer"
                   >
                     Take Back & Rethink
                   </button>
                   <button
                     onClick={blunderPause.proceed}
-                    className="px-3 py-1.5 rounded-lg bg-[#2c2a26] hover:bg-[#383631] text-zinc-200 text-[11px] font-bold cursor-pointer"
+                    className="px-3 py-1.5 rounded-lg bg-[#2c2a26] hover:bg-[#383631] text-zinc-200 text-xs font-bold cursor-pointer"
                   >
                     Play Anyway
                   </button>
@@ -999,14 +1066,47 @@ export const OpeningPlayView: React.FC<Props> = ({ active, request, onNemesisUpd
             )}
 
             {phase === 'over' && (
-              <div className="rounded-xl bg-[#1f1e1a] border border-[#81b64c]/40 p-4 text-center space-y-2">
+              <div className="rounded-xl bg-[#1f1e1a] border border-[#81b64c]/40 p-4 text-center space-y-2.5">
                 <div className="text-sm font-extrabold text-white">{result}</div>
-                <button
-                  onClick={() => startGame(scopeUcis, scopeName, color)}
-                  className="px-4 py-2 rounded-xl bg-[#81b64c] hover:bg-[#8fc455] text-[#161512] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Shuffle className="w-4 h-4" /> Play again — different variation
-                </button>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <button
+                    onClick={() => startGame(scopeUcis, scopeName, color)}
+                    className="px-4 py-2 rounded-xl bg-[#81b64c] hover:bg-[#8fc455] text-[#161512] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Shuffle className="w-4 h-4" /> Play again — different variation
+                  </button>
+                  {onReviewGame && moves.length > 0 && (
+                    <button
+                      onClick={() => {
+                        const pgn = moves
+                          .map((m, idx) => (idx % 2 === 0 ? `${Math.floor(idx / 2) + 1}. ${m.san}` : m.san))
+                          .join(' ');
+                        onReviewGame({
+                          id: `opening-play-${Date.now()}`,
+                          url: '',
+                          pgn,
+                          white: color === 'w' ? 'You' : `Stockfish (${elo})`,
+                          black: color === 'b' ? 'You' : `Stockfish (${elo})`,
+                          userColor: color,
+                          result: result.toLowerCase().includes('you win')
+                            ? 'win'
+                            : result.toLowerCase().includes('draw')
+                            ? 'draw'
+                            : 'loss',
+                          how: result || 'finished',
+                          timeControl: 'untimed',
+                          timeClass: 'opening',
+                          rated: false,
+                          endTime: Date.now(),
+                          opening: currentName?.n ?? scopeName,
+                        });
+                      }}
+                      className="px-3.5 py-2 rounded-xl bg-[#262522] hover:bg-[#33312d] text-zinc-100 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <FileSearch className="w-4 h-4 text-[#81b64c]" /> Review this game
+                    </button>
+                  )}
+                </div>
               </div>
             )}
 
@@ -1029,31 +1129,31 @@ export const OpeningPlayView: React.FC<Props> = ({ active, request, onNemesisUpd
                 label="Flip"
               />
               <CtlBtn onClick={handleResign} disabled={phase !== 'playing'} icon={<Flag className="w-4 h-4" />} label="Resign" />
-              <span className="ml-auto text-[10px] text-zinc-500">Games this session: {gamesThisSession}</span>
+              <span className="ml-auto text-[11px] text-zinc-500">Games this session: {gamesThisSession}</span>
             </div>
           </div>
         )}
       </div>
 
       {/* ───────── Book + moves column ───────── */}
-      <div className="w-full lg:w-[320px] xl:w-[350px] shrink-0 bg-[#1e1d1a] border-t lg:border-t-0 lg:border-l border-white/[0.07] flex flex-col min-h-0 max-h-[55vh] lg:max-h-none">
-        <div className="p-3 border-b border-white/[0.07] space-y-2.5 overflow-y-auto max-h-[58%]">
+      <div className="w-full lg:w-[320px] xl:w-[350px] shrink-0 bg-[#1e1d1a] border-t lg:border-t-0 lg:border-l border-white/[0.07] flex flex-col lg:min-h-0">
+        <div className="p-3 border-b border-white/[0.07] space-y-2.5 lg:overflow-y-auto lg:max-h-[58%]">
           {phase === 'idle' ? (
-            <div className="text-[11px] text-zinc-500">
+            <div className="text-xs text-zinc-500">
               The book panel shows every move the opening theory allows once a game starts.
             </div>
           ) : (
             <>
               {lastOpp && lastOpp.rows.length > 1 && (
                 <div>
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-sky-400 mb-1.5">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-sky-400 mb-1.5">
                     Their options at move {lastOpp.atMove}
                   </div>
                   <div className="space-y-1">
                     {lastOpp.rows.map((r) => (
                       <div
                         key={r.uci}
-                        className={`flex items-center gap-2 px-2 py-1 rounded-md text-[11px] border ${
+                        className={`flex items-center gap-2 px-2 py-1 rounded-md text-xs border ${
                           r.chosen ? 'bg-sky-500/10 border-sky-500/30' : 'bg-[#23221e] border-white/[0.05]'
                         }`}
                       >
@@ -1069,13 +1169,13 @@ export const OpeningPlayView: React.FC<Props> = ({ active, request, onNemesisUpd
               {bookRows.length > 0 && (
                 <div>
                   <div className="flex items-center justify-between mb-1.5">
-                    <div className="text-[10px] font-bold uppercase tracking-wider text-[#9ad163]">
+                    <div className="text-[11px] font-bold uppercase tracking-wider text-[#9ad163]">
                       Book moves for you
                     </div>
                     {!showBook && !revealBook && (
                       <button
                         onClick={() => setRevealBook(true)}
-                        className="text-[10px] text-zinc-400 hover:text-white flex items-center gap-1 cursor-pointer"
+                        className="text-[11px] text-zinc-400 hover:text-white flex items-center gap-1 cursor-pointer"
                       >
                         <Eye className="w-3 h-3" /> Reveal
                       </button>
@@ -1088,7 +1188,7 @@ export const OpeningPlayView: React.FC<Props> = ({ active, request, onNemesisUpd
                           key={r.uci}
                           disabled={!canMove}
                           onClick={() => handleUserMove(r.uci.slice(0, 2), r.uci.slice(2, 4), r.uci[4])}
-                          className="w-full flex items-center gap-2 px-2 py-1 rounded-md text-[11px] bg-[#23221e] border border-white/[0.05] hover:bg-[#2c2b26] disabled:cursor-default cursor-pointer text-left"
+                          className="w-full flex items-center gap-2 px-2 py-1 rounded-md text-xs bg-[#23221e] border border-white/[0.05] hover:bg-[#2c2b26] disabled:cursor-default cursor-pointer text-left"
                         >
                           <span className="font-mono font-bold text-zinc-100 w-12 shrink-0">{r.san}</span>
                           <span className="text-zinc-400 truncate flex-1">{r.name ? r.name.n : `${r.size} lines`}</span>
@@ -1097,18 +1197,18 @@ export const OpeningPlayView: React.FC<Props> = ({ active, request, onNemesisUpd
                       ))}
                     </div>
                   ) : (
-                    <div className="text-[11px] text-zinc-500 italic">Hidden — recall the theory, or press Hint.</div>
+                    <div className="text-xs text-zinc-500 italic">Hidden — recall the theory, or press Hint.</div>
                   )}
                 </div>
               )}
 
               {bookRows.length === 0 && node !== null && phase === 'playing' && !myTurn && (
-                <div className="text-[11px] text-zinc-500">Waiting for the opponent…</div>
+                <div className="text-xs text-zinc-500">Waiting for the opponent…</div>
               )}
               {node === null && (
-                <div className="text-[11px] text-zinc-400 flex items-start gap-1.5">
+                <div className="text-xs text-zinc-400 flex items-start gap-1.5">
                   <RotateCcw className="w-3.5 h-3.5 mt-0.5 shrink-0" /> Out of book. Every move you make is now
-                  graded by Stockfish; big mistakes land in your Nemesis Deck.
+                  graded by Stockfish; big mistakes are saved to My Mistakes.
                 </div>
               )}
             </>
@@ -1123,10 +1223,10 @@ export const OpeningPlayView: React.FC<Props> = ({ active, request, onNemesisUpd
 };
 
 const DeltaTag: React.FC<{ delta: number }> = ({ delta }) => {
-  if (delta >= -10) return <span className="text-[10px] font-bold text-[#9ad163] shrink-0">best</span>;
+  if (delta >= -10) return <span className="text-[11px] font-bold text-[#9ad163] shrink-0">best</span>;
   const bad = delta < -SOUND_TOLERANCE_CP;
   return (
-    <span className={`text-[10px] font-mono shrink-0 ${bad ? 'text-rose-300' : 'text-zinc-400'}`}>
+    <span className={`text-[11px] font-mono shrink-0 ${bad ? 'text-rose-300' : 'text-zinc-400'}`}>
       {(delta / 100).toFixed(1)}
     </span>
   );

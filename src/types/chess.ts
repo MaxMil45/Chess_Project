@@ -142,12 +142,12 @@ export const MASTERY_TIERS: TierConfig[] = [
   {
     tier: 1,
     name: 'Learn',
-    elo: 1350,
+    elo: 950,
     botStyle: 'standard',
     timeSeconds: null,
     incrementSeconds: 0,
     allowHints: true,
-    description: '1350 Engine • Untimed • Overlays & hints unlocked',
+    description: '950 Beginner-Friendly Engine • Untimed • Overlays & hints unlocked',
   },
   {
     tier: 2,
@@ -222,6 +222,8 @@ export interface SituationDrill {
   playerColor: Color;
   goal: 'win' | 'draw' | 'survive';
   surviveMoves?: number;
+  /** Winning chances (0-100) still needed at the end of a survive goal. Default 25. */
+  surviveWinPct?: number;
   structureTag: string;
   description: string;
   planPoints: string[];
@@ -289,7 +291,7 @@ export interface NemesisCard {
 
 export interface DrillProgress {
   drillId: string;
-  module: 'situations' | 'pawn-races' | 'openings' | 'tactics' | 'middlegame';
+  module: 'basics' | 'situations' | 'pawn-races' | 'openings' | 'tactics' | 'middlegame';
   completedTiers: MasteryTier[];
   attempts: number;
   solves: number;
@@ -314,6 +316,7 @@ export interface ActivityDay {
 export type ActiveTab =
   | 'dashboard'
   | 'train'
+  | 'basics'
   | 'middlegame'
   | 'situations'
   | 'tactics'

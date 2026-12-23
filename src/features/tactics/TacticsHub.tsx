@@ -31,7 +31,7 @@ interface Props {
 
 /** Tactics hub: rated puzzles, Puzzle Rush, the theme radar, and the hand-made motif lessons. */
 export const TacticsHub: React.FC<Props> = ({ onNemesisUpdated, onEngineReady, initialNemesis, onJumpToSituation }) => {
-  const { activeSection, setActiveSection } = useAppStore();
+  const { activeSection, setActiveSection, engineReady, setEngineError } = useAppStore();
   const initialSection: Section = extractTacticsSection(activeSection);
   const [section, setSection] = useState<Section>(initialSection);
   const [visited, setVisited] = useState<Set<Section>>(new Set([initialSection]));
@@ -39,9 +39,13 @@ export const TacticsHub: React.FC<Props> = ({ onNemesisUpdated, onEngineReady, i
   const [loadError, setLoadError] = useState('');
   const [attempts, setAttempts] = useState<PuzzleAttempt[]>([]);
   const [focusTheme, setFocusTheme] = useState<string | null>(() => {
-    const t = localStorage.getItem('kf-puzzle-focus');
-    if (t) localStorage.removeItem('kf-puzzle-focus');
-    return t;
+    try {
+      const t = localStorage.getItem('kf-puzzle-focus');
+      if (t) localStorage.removeItem('kf-puzzle-focus');
+      return t;
+    } catch {
+      return null;
+    }
   });
 
   useEffect(() => {
@@ -66,13 +70,8 @@ export const TacticsHub: React.FC<Props> = ({ onNemesisUpdated, onEngineReady, i
       setSection(s);
       setVisited((v) => (v.has(s) ? v : new Set(v).add(s)));
       if (recordHistory) setActiveSection(s === 'puzzles' ? null : `tactics:${s}`);
-      if (s === 'motifs' || s === 'mistakes') {
-        void stockfishEngine.init().then(onEngineReady).catch((error) => {
-          console.error('Failed to boot local Stockfish 19 WASM:', error);
-        });
-      }
     },
-    [onEngineReady, setActiveSection]
+    [setActiveSection]
   );
 
   // Sync when Browser Back/Forward changes the sub-section hash.
@@ -82,6 +81,16 @@ export const TacticsHub: React.FC<Props> = ({ onNemesisUpdated, onEngineReady, i
       go(next, false);
     }
   }, [activeSection, section, go]);
+
+  // Motifs and My Mistakes check moves with Stockfish.
+  useEffect(() => {
+    if (!engineReady && (section === 'motifs' || section === 'mistakes')) {
+      void stockfishEngine.init().then(onEngineReady).catch((error) => {
+        console.error('Failed to boot local Stockfish 19 WASM:', error);
+        setEngineError(error instanceof Error ? error.message : 'Stockfish engine failed to start.');
+      });
+    }
+  }, [section, engineReady, onEngineReady, setEngineError]);
 
   const addAttempt = useCallback((row: PuzzleAttempt) => setAttempts((a) => [...a, row]), []);
 
@@ -93,14 +102,18 @@ export const TacticsHub: React.FC<Props> = ({ onNemesisUpdated, onEngineReady, i
     [go]
   );
 
-  const tab = (id: Section, label: string, Icon: React.FC<{ className?: string }>) => (
+  const tab = (id: Section, label: string, Icon: React.FC<{ className?: string }>, shortLabel = label) => (
     <button
+      role="tab"
+      aria-selected={section === id}
       onClick={() => go(id)}
-      className={`px-3.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer transition ${
+      className={`min-w-0 whitespace-nowrap px-1 sm:px-3.5 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition ${
         section === id ? 'bg-[#2c2a26] text-white ring-1 ring-white/15' : 'text-zinc-400 hover:text-zinc-200'
       }`}
     >
-      <Icon className="w-4 h-4 text-amber-400" /> {label}
+      <Icon className="hidden sm:block w-4 h-4 text-amber-400 shrink-0" />
+      <span className="sm:hidden">{shortLabel}</span>
+      <span className="hidden sm:inline">{label}</span>
     </button>
   );
 
@@ -113,12 +126,16 @@ export const TacticsHub: React.FC<Props> = ({ onNemesisUpdated, onEngineReady, i
 
   return (
     <div className="h-full flex flex-col min-h-0">
-      <div className="shrink-0 flex items-center gap-1 px-2 sm:px-3 py-2 bg-[#1b1a17] border-b border-white/[0.07] overflow-x-auto">
+      <div
+        role="tablist"
+        aria-label="Tactics sections"
+        className="shrink-0 grid grid-cols-5 sm:flex items-center gap-0.5 sm:gap-1 px-1 sm:px-3 py-1 sm:py-2 bg-[#1b1a17] border-b border-white/[0.07]"
+      >
         {tab('puzzles', 'Puzzles', Puzzle)}
         {tab('rush', 'Rush', Flame)}
-        {tab('radar', 'Theme radar', Radar)}
+        {tab('radar', 'Theme radar', Radar, 'Radar')}
         {tab('motifs', 'Motifs', Zap)}
-        {tab('mistakes', 'My mistakes', Flame)}
+        {tab('mistakes', 'My mistakes', Flame, 'Mistakes')}
         <span className="ml-auto hidden md:flex items-center gap-1.5 text-[10px] text-zinc-500">
           <Crosshair className="w-3 h-3" /> {bank ? `${bank.count.toLocaleString()} Lichess puzzles` : 'Loading puzzles…'}
         </span>
@@ -138,11 +155,12 @@ export const TacticsHub: React.FC<Props> = ({ onNemesisUpdated, onEngineReady, i
               onAttempt={addAttempt}
               focusTheme={focusTheme}
               onFocusTheme={setFocusTheme}
+              onNemesisUpdated={onNemesisUpdated}
             />
           </div>
         )}
         {bank && section === 'rush' && (
-          <PuzzleRush bank={bank} attempts={attempts} onAttempt={addAttempt} onDrillTheme={drillTheme} />
+          <PuzzleRush bank={bank} attempts={attempts} onAttempt={addAttempt} onDrillTheme={drillTheme} onNemesisUpdated={onNemesisUpdated} />
         )}
         {bank && section === 'radar' && <ThemeRadar bank={bank} attempts={attempts} onDrillTheme={drillTheme} />}
         {(section === 'motifs' || section === 'mistakes') && (

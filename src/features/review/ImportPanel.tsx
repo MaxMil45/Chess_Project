@@ -1,6 +1,7 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { CheckCircle2, Download, Loader2, Trash2, UserCheck } from 'lucide-react';
 import type { Color, ReviewedGame } from '../../types/chess';
+import { enginePool } from '../../engine/enginePool';
 import { db } from '../../db/database';
 import { useAppStore } from '../../store/useAppStore';
 import { ChessComError, fetchRecentGames, type ImportedGame, validUsername } from './chesscom';
@@ -37,6 +38,22 @@ interface Props {
 const when = (ms: number) =>
   new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 
+function readStorage(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeStorage(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    /* ignore storage errors */
+  }
+}
+
 export const ImportPanel: React.FC<Props> = ({
   busy,
   analysedIds,
@@ -49,37 +66,44 @@ export const ImportPanel: React.FC<Props> = ({
   const { defaultAccount } = useAppStore();
   const [tab, setTab] = useState<Tab>('online');
   const [site, setSite] = useState<Site>(() =>
-    defaultAccount?.site ?? (localStorage.getItem(SITE_KEY) === 'lichess' ? 'lichess' : 'chesscom')
+    defaultAccount?.site ?? (readStorage(SITE_KEY) === 'lichess' ? 'lichess' : 'chesscom')
   );
   const [username, setUsername] = useState(() =>
     defaultAccount?.username ??
-    localStorage.getItem(site === 'lichess' ? LICHESS_KEY : USER_KEY) ??
+    readStorage(site === 'lichess' ? LICHESS_KEY : USER_KEY) ??
     ''
   );
   const [games, setGames] = useState<ImportedGame[]>(() => {
     const initialUser =
       defaultAccount?.username ??
-      localStorage.getItem((defaultAccount?.site ?? site) === 'lichess' ? LICHESS_KEY : USER_KEY) ??
+      readStorage((defaultAccount?.site ?? site) === 'lichess' ? LICHESS_KEY : USER_KEY) ??
       '';
     const key = `${defaultAccount?.site ?? site}:${initialUser.toLowerCase()}`;
     return gameCache.get(key) ?? [];
   });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [loadedNote, setLoadedNote] = useState('');
   const [pgn, setPgn] = useState(SAMPLE_PGN);
   const [color, setColor] = useState<Color>('w');
   const abortRef = useRef<AbortController | null>(null);
 
+  useEffect(() => () => abortRef.current?.abort(), []);
+
   const switchSite = (next: Site) => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setLoading(false);
     setSite(next);
-    localStorage.setItem(SITE_KEY, next);
+    writeStorage(SITE_KEY, next);
     const savedUser =
       (defaultAccount?.site === next ? defaultAccount.username : '') ||
-      localStorage.getItem(next === 'lichess' ? LICHESS_KEY : USER_KEY) ||
+      readStorage(next === 'lichess' ? LICHESS_KEY : USER_KEY) ||
       '';
     setUsername(savedUser);
     setGames(gameCache.get(`${next}:${savedUser.toLowerCase()}`) ?? []);
     setError('');
+    setLoadedNote('');
   };
 
   const loadFor = async (targetSite: Site, targetUser: string) => {
@@ -94,19 +118,25 @@ export const ImportPanel: React.FC<Props> = ({
     abortRef.current = ac;
     setLoading(true);
     setError('');
+    setLoadedNote('');
     try {
       const list =
         targetSite === 'lichess'
           ? await fetchLichessGames(name, { signal: ac.signal })
           : await fetchRecentGames(name, { signal: ac.signal });
+      if (abortRef.current !== ac || ac.signal.aborted) return;
       gameCache.set(`${targetSite}:${name.toLowerCase()}`, list);
       setGames(list);
-      if (list.length === 0) setError('No recent standard games found for that player.');
+      if (list.length === 0) {
+        setError('No recent standard games found for that player.');
+      } else {
+        setLoadedNote(`Updated · ${list.length} recent game${list.length === 1 ? '' : 's'}`);
+      }
     } catch (e) {
-      if ((e as Error).name === 'AbortError') return;
+      if ((e as Error).name === 'AbortError' || abortRef.current !== ac) return;
       setError(e instanceof ChessComError ? e.message : 'Something went wrong loading games.');
     } finally {
-      setLoading(false);
+      if (abortRef.current === ac) setLoading(false);
     }
   };
 
@@ -117,15 +147,18 @@ export const ImportPanel: React.FC<Props> = ({
     (site !== defaultAccount.site ||
       username.trim().toLowerCase() !== defaultAccount.username.toLowerCase());
 
-  const patterns = aggregatePatterns(saved);
-  const worstTags = (Object.entries(patterns.tags) as [MistakeTag, number][])
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 3);
+  const patterns = useMemo(() => aggregatePatterns(saved), [saved]);
+  const worstTags = useMemo(
+    () => (Object.entries(patterns.tags) as [MistakeTag, number][]).sort((a, b) => b[1] - a[1]).slice(0, 3),
+    [patterns]
+  );
 
   const tabBtn = (id: Tab, label: string) => (
     <button
+      role="tab"
+      aria-selected={tab === id}
       onClick={() => setTab(id)}
-      className={`flex-1 py-1.5 rounded-md text-[11px] font-bold cursor-pointer transition ${
+      className={`flex-1 py-1.5 rounded-md text-xs font-bold cursor-pointer transition ${
         tab === id ? 'bg-[#2c2a26] text-white ring-1 ring-white/15' : 'text-zinc-400 hover:text-zinc-200'
       }`}
     >
@@ -135,7 +168,7 @@ export const ImportPanel: React.FC<Props> = ({
 
   return (
     <div className="flex flex-col gap-2.5 min-h-0">
-      <div className="flex gap-1 p-1 rounded-lg bg-[#161512]">
+      <div role="tablist" aria-label="Game source" className="flex gap-1 p-1 rounded-lg bg-[#161512]">
         {tabBtn('online', 'Import')}
         {tabBtn('pgn', 'Paste PGN')}
         {tabBtn('saved', `My games${saved.length ? ` (${saved.length})` : ''}`)}
@@ -154,7 +187,7 @@ export const ImportPanel: React.FC<Props> = ({
                 key={s.id}
                 type="button"
                 onClick={() => switchSite(s.id)}
-                className={`py-1 rounded-md text-[10px] font-bold cursor-pointer transition ${
+                className={`py-1 rounded-md text-[11px] font-bold cursor-pointer transition ${
                   site === s.id ? 'bg-[#81b64c]/20 text-[#9ad163]' : 'text-zinc-400 hover:text-zinc-200'
                 }`}
               >
@@ -186,7 +219,7 @@ export const ImportPanel: React.FC<Props> = ({
             </button>
           </form>
           {isScoutingOther && defaultAccount && (
-            <div className="flex items-center justify-between gap-2 rounded-lg bg-[#161512] border border-white/[0.06] px-2.5 py-1.5 text-[10px] text-zinc-400">
+            <div className="flex items-center justify-between gap-2 rounded-lg bg-[#161512] border border-white/[0.06] px-2.5 py-1.5 text-[11px] text-zinc-400">
               <span>Scouting another player</span>
               <button
                 type="button"
@@ -201,13 +234,14 @@ export const ImportPanel: React.FC<Props> = ({
               </button>
             </div>
           )}
-          <p className="text-[10px] text-zinc-500 leading-snug">
+          <p className="text-[11px] text-zinc-500 leading-snug">
             Check your own games or scout any player on {site === 'lichess' ? 'Lichess' : 'Chess.com'} — searching
             someone else won’t change your default account.
           </p>
-          {error && <p className="text-[11px] text-rose-400">{error}</p>}
+          {error && <p className="text-xs text-rose-400">{error}</p>}
+          {!error && loadedNote && <p className="text-[11px] text-[#9ad163]">{loadedNote}</p>}
 
-          <div className="space-y-1 max-h-[340px] overflow-y-auto pr-0.5">
+          <div className="space-y-1 lg:max-h-[340px] lg:overflow-y-auto pr-0.5">
             {games.map((g) => {
               const opp = g.userColor === 'w' ? g.black : g.white;
               const oppElo = g.userColor === 'w' ? g.blackElo : g.whiteElo;
@@ -231,7 +265,7 @@ export const ImportPanel: React.FC<Props> = ({
                     </span>
                     {done && <CheckCircle2 className="w-3.5 h-3.5 text-[#81b64c] shrink-0 ml-auto" />}
                   </div>
-                  <div className="mt-0.5 text-[10px] text-zinc-500 truncate">
+                  <div className="mt-0.5 text-[11px] text-zinc-500 truncate">
                     {g.result === 'win' ? 'Won' : g.result === 'loss' ? 'Lost' : 'Drew'} by {g.how} •{' '}
                     {g.timeClass} • {when(g.endTime)}
                     {g.opening ? ` • ${g.opening}` : ''}
@@ -250,7 +284,7 @@ export const ImportPanel: React.FC<Props> = ({
               <button
                 key={c}
                 onClick={() => setColor(c)}
-                className={`py-1.5 rounded-lg text-[11px] font-bold border cursor-pointer transition ${
+                className={`py-1.5 rounded-lg text-xs font-bold border cursor-pointer transition ${
                   color === c
                     ? 'bg-[#81b64c]/20 border-[#81b64c] text-[#9ad163]'
                     : 'bg-[#252420] border-white/[0.06] text-zinc-400'
@@ -265,7 +299,7 @@ export const ImportPanel: React.FC<Props> = ({
             onChange={(e) => setPgn(e.target.value)}
             rows={6}
             placeholder="Paste a PGN from Chess.com, Lichess, or any site…"
-            className="w-full rounded-xl bg-[#161512] border border-white/10 p-2.5 text-[11px] font-mono text-zinc-200 focus:outline-none focus:border-[#81b64c] resize-none"
+            className="w-full rounded-xl bg-[#161512] border border-white/10 p-2.5 text-xs font-mono text-zinc-200 focus:outline-none focus:border-[#81b64c] resize-none"
           />
           <button
             disabled={busy}
@@ -280,7 +314,7 @@ export const ImportPanel: React.FC<Props> = ({
       {tab === 'saved' && (
         <div className="space-y-2.5">
           {saved.length === 0 ? (
-            <p className="text-[11px] text-zinc-500 leading-snug">
+            <p className="text-xs text-zinc-500 leading-snug">
               Every game you analyse is kept here, so you can reopen it without re-running the engine and see
               your habits across games.
             </p>
@@ -288,10 +322,10 @@ export const ImportPanel: React.FC<Props> = ({
             <>
               {patterns.games >= 2 && (
                 <div className="rounded-xl bg-[#22211d] border border-white/[0.06] p-2.5 space-y-1.5">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
                     Your habits • {patterns.games} games
                   </div>
-                  <div className="text-[11px] text-zinc-300">
+                  <div className="text-xs text-zinc-300">
                     {patterns.record.win}W {patterns.record.draw}D {patterns.record.loss}L
                     {patterns.accuracy !== null && ` • avg accuracy ${patterns.accuracy}%`}
                   </div>
@@ -300,7 +334,7 @@ export const ImportPanel: React.FC<Props> = ({
                       const ph = patterns.phases[p];
                       const rate = ph.moves ? Math.round((ph.errors / ph.moves) * 100) : 0;
                       return (
-                        <div key={p} className="flex items-center gap-2 text-[11px]">
+                        <div key={p} className="flex items-center gap-2 text-xs">
                           <span className="w-16 capitalize text-zinc-400">{p}</span>
                           <div className="flex-1 h-1.5 rounded bg-[#161512] overflow-hidden">
                             <div className="h-full bg-amber-400" style={{ width: `${Math.min(100, rate * 3)}%` }} />
@@ -311,13 +345,13 @@ export const ImportPanel: React.FC<Props> = ({
                     })}
                   </div>
                   {worstTags.length > 0 && (
-                    <div className="text-[11px] text-zinc-300">
+                    <div className="text-xs text-zinc-300">
                       Most common: {worstTags.map(([t, n]) => `${TAG_LABEL[t]} ×${n}`).join(', ')}
                     </div>
                   )}
                 </div>
               )}
-              <div className="space-y-1 max-h-[300px] overflow-y-auto pr-0.5">
+              <div className="space-y-1 lg:max-h-[300px] lg:overflow-y-auto pr-0.5">
                 {saved.map((g) => {
                   const opp = g.userColor === 'w' ? g.black : g.white;
                   return (
@@ -338,14 +372,19 @@ export const ImportPanel: React.FC<Props> = ({
                           <span className={`w-2 h-2 rounded-full shrink-0 ${RESULT_STYLE[g.result]}`} />
                           <span className="text-xs font-semibold text-zinc-100 truncate">vs {opp}</span>
                         </div>
-                        <div className="mt-0.5 text-[10px] text-zinc-500 truncate">
+                        <div className="mt-0.5 text-[11px] text-zinc-500 truncate">
                           {when(g.playedAt)}
                           {g.opening ? ` • ${g.opening}` : ''}
                         </div>
                       </button>
                       <button
                         title="Remove from library"
-                        onClick={() => void db.reviewedGames.delete(g.id)}
+                        aria-label={`Remove game vs ${opp}`}
+                        onClick={() => {
+                          if (window.confirm(`Remove saved review vs ${opp}?`)) {
+                            void db.reviewedGames.delete(g.id);
+                          }
+                        }}
                         className="p-2 text-zinc-600 hover:text-rose-400 cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />

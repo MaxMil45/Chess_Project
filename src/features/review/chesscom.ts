@@ -42,18 +42,59 @@ export function validUsername(name: string): boolean {
   return /^[A-Za-z0-9_-]{2,25}$/.test(name.trim());
 }
 
-export async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
-  let res: Response;
-  try {
-    res = await fetch(url, { signal, headers: { Accept: 'application/json' } });
-  } catch (e) {
-    if ((e as Error).name === 'AbortError') throw e;
-    throw new ChessComError('Could not reach Chess.com. Check your internet connection and try again.');
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new DOMException('Aborted', 'AbortError'));
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      window.clearTimeout(timer);
+      reject(new DOMException('Aborted', 'AbortError'));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+export async function getJson<T>(
+  url: string,
+  signal?: AbortSignal,
+  opts: { cache?: RequestCache; retries?: number } = {}
+): Promise<T> {
+  const cache = opts.cache ?? 'no-store';
+  const maxRetries = opts.retries ?? 1;
+
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    let res: Response;
+    try {
+      res = await fetch(url, { signal, cache, headers: { Accept: 'application/json' } });
+    } catch (e) {
+      if ((e as Error).name === 'AbortError') throw e;
+      if (attempt < maxRetries) {
+        await sleep(600 * (attempt + 1), signal);
+        continue;
+      }
+      throw new ChessComError('Could not reach Chess.com. Check your internet connection and try again.');
+    }
+
+    if ((res.status === 429 || res.status >= 500) && attempt < maxRetries) {
+      const retryAfter = Number(res.headers.get('Retry-After'));
+      const waitMs = Number.isFinite(retryAfter) && retryAfter > 0 ? Math.min(retryAfter * 1000, 3000) : 900;
+      await sleep(waitMs, signal);
+      continue;
+    }
+
+    if (res.status === 404) throw new ChessComError('No Chess.com player with that username.');
+    if (res.status === 429) throw new ChessComError('Chess.com is rate limiting requests. Wait a minute and retry.');
+    if (!res.ok) throw new ChessComError(`Chess.com returned an error (${res.status}).`);
+    return (await res.json()) as T;
   }
-  if (res.status === 404) throw new ChessComError('No Chess.com player with that username.');
-  if (res.status === 429) throw new ChessComError('Chess.com is rate limiting requests. Wait a minute and retry.');
-  if (!res.ok) throw new ChessComError(`Chess.com returned an error (${res.status}).`);
-  return (await res.json()) as T;
+
+  throw new ChessComError('Could not reach Chess.com. Please try again.');
 }
 
 export function openingFromEco(url?: string): string | undefined {
@@ -110,6 +151,13 @@ function toImported(g: RawGame, username: string): ImportedGame | null {
   };
 }
 
+export function currentMonthArchiveUrl(username: string): string {
+  const now = new Date();
+  const y = now.getUTCFullYear();
+  const m = String(now.getUTCMonth() + 1).padStart(2, '0');
+  return `${API}/${encodeURIComponent(username.trim().toLowerCase())}/games/${y}/${m}`;
+}
+
 /** Most recent standard-chess games, newest first. Reads the latest `months` monthly archives. */
 export async function fetchRecentGames(
   username: string,
@@ -117,20 +165,57 @@ export async function fetchRecentGames(
 ): Promise<ImportedGame[]> {
   const name = username.trim();
   if (!validUsername(name)) throw new ChessComError('Enter a valid Chess.com username.');
-  const { archives } = await getJson<{ archives: string[] }>(
+  const { archives = [] } = await getJson<{ archives?: string[] }>(
     `${API}/${encodeURIComponent(name.toLowerCase())}/games/archives`,
     opts.signal
   );
-  const months = archives.slice(-(opts.months ?? 2)).reverse();
+
+  // Validate every archive URL returned by the API so unexpected payloads never redirect fetches.
+  const archiveRe = new RegExp(
+    `^https://api\\.chess\\.com/pub/player/${name.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/games/\\d{4}/\\d{2}$`,
+    'i'
+  );
+  const validArchives = archives.filter((u): u is string => typeof u === 'string' && archiveRe.test(u));
+
+  // Sort chronologically so slice(-N) always picks the newest months.
+  const sorted = [...validArchives].sort();
+  const months = sorted.slice(-(opts.months ?? 2)).reverse();
+
+  // Chess.com can cache `/games/archives` for hours; probe the current UTC month
+  // directly if it isn't listed yet so brand-new games on a new month still load.
+  const thisMonth = currentMonthArchiveUrl(name);
+  const probeThisMonth = !months.some((u) => u.toLowerCase() === thisMonth.toLowerCase());
+  const urlsToFetch = probeThisMonth ? [thisMonth, ...months] : months;
+
+  const limit = opts.limit ?? 60;
+  const seen = new Set<string>();
   const out: ImportedGame[] = [];
-  for (const url of months) {
-    const data = await getJson<{ games: RawGame[] }>(url, opts.signal);
-    for (const g of data.games) {
-      const game = toImported(g, name);
-      if (game) out.push(game);
+
+  for (let i = 0; i < urlsToFetch.length; i++) {
+    const url = urlsToFetch[i];
+    const isSpeculative = probeThisMonth && i === 0;
+    let data: { games?: RawGame[] };
+    try {
+      data = await getJson<{ games?: RawGame[] }>(url, opts.signal, {
+        cache: 'no-store',
+        retries: isSpeculative ? 0 : 1,
+      });
+    } catch (e) {
+      if ((e as Error).name === 'AbortError') throw e;
+      if (isSpeculative) continue;
+      throw e;
     }
-    if (out.length >= (opts.limit ?? 60)) break;
+
+    for (const g of data.games ?? []) {
+      const game = toImported(g, name);
+      if (game && !seen.has(game.id)) {
+        seen.add(game.id);
+        out.push(game);
+      }
+    }
+    if (out.length >= limit) break;
   }
+
   out.sort((a, b) => b.endTime - a.endTime);
-  return out.slice(0, opts.limit ?? 60);
+  return out.slice(0, limit);
 }

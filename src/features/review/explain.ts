@@ -4,6 +4,7 @@
  */
 import { Chess } from 'chess.js';
 import type { Color, EvalScore, GamePhase, MistakeTag, MoveClassification, TacticMotif } from '../../types/chess';
+import { evalToPlayerWinPercent } from '../../engine/moveClassifier';
 import { tryMoveUci } from '../../utils/chessHelpers';
 import { detectMoveMotif } from '../../analysis/tacticalMotifs';
 import { diagnosePositionalMistake, explainGoodMove } from '../../analysis/positionalCoach';
@@ -17,6 +18,10 @@ const NAME: Record<string, string> = {
   q: 'queen',
   k: 'king',
 };
+
+/** "a fork", "a discovered attack", "removing the defender": reads naturally after "You missed". */
+const missedMotif = (motif: TacticMotif) =>
+  motif === 'Removing the Defender' ? 'the chance to remove a defender' : `a ${motif.toLowerCase()}`;
 
 /** Material balance from `color`'s point of view, in pawns. */
 function balance(chess: Chess, color: Color): number {
@@ -139,6 +144,9 @@ export function explainMove(input: ExplainInput): Explanation | null {
 
   const tags: MistakeTag[] = [];
   const notes: string[] = [];
+  const before = input.evalBefore ? evalToPlayerWinPercent(input.evalBefore, color) : 50;
+  const standing =
+    before >= 60 ? 'kept more of your advantage' : before <= 40 ? 'gave you better chances to fight back' : 'kept your position healthier';
 
   const myMate = mateFor(input.evalBefore, color);
   const theirMate = mateAgainst(input.evalAfter, color);
@@ -214,7 +222,7 @@ export function explainMove(input: ExplainInput): Explanation | null {
     tags.push('missed-win');
     if (bestMotif) {
       notes.push(
-        `You missed a ${bestMotif.motif.toLowerCase()}! ${bestMotif.description}, winning about ${wonMaterialByBest} pawns' worth.`
+        `You missed ${missedMotif(bestMotif.motif)}. ${bestMotif.description}, winning about ${wonMaterialByBest} pawns' worth.`
       );
     } else {
       notes.push(
@@ -229,7 +237,7 @@ export function explainMove(input: ExplainInput): Explanation | null {
   } else if (bestPlayed && (bestPlayed.captured || bestMove.inCheck()) && input.bestUci !== input.uci) {
     tags.push('missed-forcing');
     notes.push(
-      `${bestSan} was a ${bestMove.inCheck() ? 'check' : 'capture'} that kept more of your advantage. Look at forcing moves (checks, captures, threats) first.`
+      `${bestSan} was a ${bestMove.inCheck() ? 'check' : 'capture'} that ${standing}. Look at forcing moves (checks, captures, threats) first.`
     );
   } else {
     const diag = diagnosePositionalMistake({

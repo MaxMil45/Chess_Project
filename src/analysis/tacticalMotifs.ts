@@ -54,6 +54,7 @@ export function detectMoveMotif(fenBefore: string, uci: string): DetectedMotif |
     const after = new Chess(fenBefore);
     const mv = tryMoveUci(after, uci);
     if (!mv) return null;
+    const effectivePiece = mv.promotion ?? mv.piece;
 
     // 1. Back-rank checkmate or back-rank check trap
     if (after.isCheckmate()) {
@@ -61,7 +62,7 @@ export function detectMoveMotif(fenBefore: string, uci: string): DetectedMotif |
       if (enemyKingSq) {
         const [, ky] = sqToXY(enemyKingSq);
         const backRank = enemy === 'w' ? 0 : 7;
-        if (ky === backRank && (mv.piece === 'r' || mv.piece === 'q')) {
+        if (ky === backRank && (effectivePiece === 'r' || effectivePiece === 'q')) {
           return {
             motif: 'Back-Rank Mate',
             description: `${mv.san} delivers a back-rank checkmate while the enemy king is trapped behind its pawns`,
@@ -76,7 +77,7 @@ export function detectMoveMotif(fenBefore: string, uci: string): DetectedMotif |
 
     // 2. Check FORK: the moved piece itself attacks >= 2 valuable enemy targets (or King + piece >= 3)
     const [tx, ty] = sqToXY(mv.to);
-    const attackedByMoved = squaresAttackedByPiece(after, mv.to, mv.piece, mover);
+    const attackedByMoved = squaresAttackedByPiece(after, mv.to, effectivePiece, mover);
     const forkTargets: { sq: string; type: string; val: number }[] = [];
     for (const sq of attackedByMoved) {
       const p = after.get(sq as never);
@@ -84,7 +85,7 @@ export function detectMoveMotif(fenBefore: string, uci: string): DetectedMotif |
       const val = PIECE_VAL[p.type];
       const defended = after.attackers(sq as never, enemy).length > 0;
       // Count target if King, higher-value piece than attacker, or undefended piece >= 3
-      if (p.type === 'k' || val > PIECE_VAL[mv.piece] || (!defended && val >= 3)) {
+      if (p.type === 'k' || val > PIECE_VAL[effectivePiece] || (!defended && val >= 3)) {
         forkTargets.push({ sq, type: p.type, val });
       }
     }
@@ -99,10 +100,10 @@ export function detectMoveMotif(fenBefore: string, uci: string): DetectedMotif |
     }
 
     // 3. Check PIN or SKEWER along sliding rays from the moved piece (B, R, Q)
-    if (mv.piece === 'b' || mv.piece === 'r' || mv.piece === 'q') {
+    if (effectivePiece === 'b' || effectivePiece === 'r' || effectivePiece === 'q') {
       const dirs: [number, number][] = [];
-      if (mv.piece === 'b' || mv.piece === 'q') dirs.push([1, 1], [1, -1], [-1, 1], [-1, -1]);
-      if (mv.piece === 'r' || mv.piece === 'q') dirs.push([1, 0], [-1, 0], [0, 1], [0, -1]);
+      if (effectivePiece === 'b' || effectivePiece === 'q') dirs.push([1, 1], [1, -1], [-1, 1], [-1, -1]);
+      if (effectivePiece === 'r' || effectivePiece === 'q') dirs.push([1, 0], [-1, 0], [0, 1], [0, -1]);
 
       for (const [dx, dy] of dirs) {
         let x = tx + dx;

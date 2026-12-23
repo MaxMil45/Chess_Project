@@ -20,6 +20,8 @@ mkdirSync(outDir, { recursive: true });
 const files = [
   [join(srcDir, 'stockfish-19-lite-single.js'), 'stockfish-19-lite-single.js'],
   [join(srcDir, 'stockfish-19-lite-single.wasm'), 'stockfish-19-lite-single.wasm'],
+  // Served as immutable: rename (engine-boot-2.js, ...) when its content changes.
+  [join(__dirname, 'engine-boot.js'), 'engine-boot-1.js'],
   [join(pkgDir, 'Copying.txt'), 'Copying.txt'],
 ];
 

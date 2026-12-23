@@ -1,0 +1,289 @@
+[
+ {
+  "id": "single-40-moves",
+  "plies": 80,
+  "eco": "A00",
+  "elo": 1698,
+  "pgn": "[Event \"Bench single-40-moves\"]\n[White \"White1\"]\n[Black \"Black1\"]\n[Result \"0-1\"]\n[UTCDate \"2013.01.02\"]\n[UTCTime \"12:01:00\"]\n[WhiteElo \"1716\"]\n[BlackElo \"1679\"]\n[ECO \"A00\"]\n[TimeControl \"0+1\"]\n\n1. c3 e6 2. e3 d5 3. d3 Nf6 4. e4 dxe4 5. dxe4 Qxd1+ 6. Kxd1 Nxe4 7. Ke2 Nf6 8. f3 Bd6 9. b4 O-O 10. a3 c6 11. Kd2 Bd7 12. Kc2 Na6 13. Bd2 Nc7 14. Kb2 Nb5 15. Be3 Nc7 16. c4 Ncd5 17. c5 Nxe3 18. cxd6 Nxf1 19. Ne2 Ne3 20. Nbc3 Nxg2 21. Rhg1 Ne3 22. Rg3 Ned5 23. Nxd5 Nxd5 24. Rag1 g6 25. Nc3 Nxc3 26. Kxc3 Rad8 27. Kc4 Bc8 28. Kc5 b6+ 29. Kc4 Rxd6 30. f4 Ba6+ 31. Kb3 Rd3+ 32. Ka4 Rxg3 33. Rxg3 Rd8 34. h3 Bb7 35. h4 Rd4 36. h5 Rxf4 37. hxg6 fxg6 38. Re3 Rf6 39. Rd3 Rf7 40. Rd7 Rxd7 0-1"
+ },
+ {
+  "id": "e800-l20",
+  "plies": 28,
+  "eco": "C00",
+  "elo": 1259,
+  "pgn": "[Event \"Bench e800-l20\"]\n[White \"White2\"]\n[Black \"Black2\"]\n[Result \"0-1\"]\n[UTCDate \"2013.01.03\"]\n[UTCTime \"12:02:00\"]\n[WhiteElo \"1363\"]\n[BlackElo \"1154\"]\n[ECO \"C00\"]\n[TimeControl \"540+0\"]\n\n1. e4 e6 2. e5 f6 3. exf6 gxf6 4. Qh5+ Ke7 5. b3 Qe8 6. Qf3 Bg7 7. Bd3 f5 8. Ba3+ Kd8 9. Qh3 Bxa1 10. Qh4+ Bf6 11. Qb4 Nc6 12. Qf4 Ne5 13. Nc3 Nxd3+ 14. Ke2 Nxf4+ 0-1"
+ },
+ {
+  "id": "e800-l45",
+  "plies": 61,
+  "eco": "C50",
+  "elo": 1294,
+  "pgn": "[Event \"Bench e800-l45\"]\n[White \"White3\"]\n[Black \"Black3\"]\n[Result \"1-0\"]\n[UTCDate \"2013.01.04\"]\n[UTCTime \"12:03:00\"]\n[WhiteElo \"1420\"]\n[BlackElo \"1167\"]\n[ECO \"C50\"]\n[TimeControl \"300+1\"]\n\n1. e4 e5 2. Bc4 Bc5 3. Nc3 Nc6 4. Nf3 Nf6 5. d4 exd4 6. Nd5 a5 7. Bf4 Nxe4 8. Ne5 Nd6 9. Nxc6 dxc6 10. Nxc7+ Qxc7 11. Qf3 h6 12. h4 Qd8 13. Bxd6 Qxd6 14. Qxf7+ Kd8 15. Qxg7 Qc7 16. Qxh8+ Kd7 17. Qg7+ Kd8 18. Qxh6 Bf5 19. Qg5+ Be7 20. Qxf5 a4 21. h5 a3 22. bxa3 Rxa3 23. h6 Rc3 24. Be6 Rxc2 25. h7 Qa5+ 26. Kf1 c5 27. h8=Q+ Kc7 28. Qc8+ Kb6 29. Qxc2 c4 30. Rb1+ Ka7 31. Qxb7# 1-0"
+ },
+ {
+  "id": "e800-l70",
+  "plies": 70,
+  "eco": "C20",
+  "elo": 1260,
+  "pgn": "[Event \"Bench e800-l70\"]\n[White \"White4\"]\n[Black \"Black4\"]\n[Result \"0-1\"]\n[UTCDate \"2013.01.05\"]\n[UTCTime \"12:04:00\"]\n[WhiteElo \"1352\"]\n[BlackElo \"1168\"]\n[ECO \"C20\"]\n[TimeControl \"540+0\"]\n\n1. e4 e5 2. Qh5 Qf6 3. Nh3 g6 4. Qg4 Nh6 5. Qg5 Qxg5 6. Nxg5 f6 7. Nf3 Bg7 8. d4 exd4 9. Nxd4 f5 10. Nb5 Be5 11. exf5 gxf5 12. Bxh6 a6 13. N5c3 Bxc3+ 14. Nxc3 Nc6 15. Nd5 Kd8 16. Bg5+ Ke8 17. Nxc7+ Kf7 18. Nxa8 Re8+ 19. Be2 Nd4 20. Be3 Nxc2+ 21. Kd2 Nxa1 22. Rxa1 d5 23. Nb6 Be6 24. Rc1 Re7 25. f4 Kf6 26. Bd4+ Kf7 27. Bh5+ Kf8 28. Rc8+ Bxc8 29. Nxc8 Re4 30. Na7 Rxd4+ 31. Kc3 Rxf4 32. Nc8 Rf2 33. Nd6 b5 34. Nxf5 Rxf5 35. Bg4 Rf2 0-1"
+ },
+ {
+  "id": "e800-l81",
+  "plies": 109,
+  "eco": "C26",
+  "elo": 1298,
+  "pgn": "[Event \"Bench e800-l81\"]\n[White \"White5\"]\n[Black \"Black5\"]\n[Result \"1-0\"]\n[UTCDate \"2013.01.06\"]\n[UTCTime \"12:05:00\"]\n[WhiteElo \"1344\"]\n[BlackElo \"1252\"]\n[ECO \"C26\"]\n[TimeControl \"300+0\"]\n\n1. e4 e5 2. Nc3 Nf6 3. Bc4 Bc5 4. d3 c6 5. Bg5 h6 6. Bxf6 gxf6 7. f3 d5 8. exd5 cxd5 9. Bxd5 Nc6 10. Bxc6+ bxc6 11. Ne4 Qd4 12. c3 Qe3+ 13. Qe2 Bf5 14. Qxe3 Bxe3 15. Nxf6+ Ke7 16. Ne4 Rhd8 17. Ke2 Bf4 18. g3 Bg5 19. h4 Bxe4 20. fxe4 Bf6 21. Nf3 Rab8 22. b3 Rb5 23. g4 Rc5 24. Rac1 Rb8 25. g5 Bg7 26. Rc2 hxg5 27. Nxg5 f6 28. Nf3 f5 29. exf5 e4 30. dxe4 Bxc3 31. h5 Kf6 32. h6 Rh8 33. h7 Re5 34. Nxe5 Kxe5 35. Rxc3 Kxe4 36. Rxc6 Kxf5 37. Rc7 a6 38. Ra7 Ke4 39. Rxa6 Kd4 40. Rc6 Kd5 41. Rcc1 Kd4 42. a4 Kd5 43. a5 Kd6 44. b4 Ke7 45. a6 Kd6 46. b5 Ke7 47. a7 Kf6 48. b6 Ke7 49. b7 Kd7 50. a8=Q Rc8 51. Rxc8 Ke6 52. Re8+ Kd6 53. Qd8+ Kc6 54. Rh6+ Kxb7 55. Re7# 1-0"
+ },
+ {
+  "id": "e800-l110",
+  "plies": 132,
+  "eco": "C40",
+  "elo": 1254,
+  "pgn": "[Event \"Bench e800-l110\"]\n[White \"White6\"]\n[Black \"Black6\"]\n[Result \"0-1\"]\n[UTCDate \"2013.01.07\"]\n[UTCTime \"12:06:00\"]\n[WhiteElo \"1283\"]\n[BlackElo \"1224\"]\n[ECO \"C40\"]\n[TimeControl \"900+0\"]\n\n1. e4 e5 2. Nf3 f6 3. Nc3 c5 4. d3 Qa5 5. Be2 d6 6. O-O g5 7. g3 h5 8. h3 g4 9. Nh4 Ne7 10. hxg4 hxg4 11. Bxg4 Bxg4 12. Qxg4 Rg8 13. Qh5+ Kd7 14. Bh6 Nbc6 15. Bxf8 Raxf8 16. Nf5 Ng6 17. Ne3 Qd8 18. Ned5 a6 19. Qf5+ Ke8 20. Qe6+ Nge7 21. Qxe7+ Nxe7 22. b3 Rh8 23. a4 Ng6 24. Rab1 Rfg8 25. b4 b5 26. axb5 Nh4 27. bxa6 Qd7 28. bxc5 Qa7 29. Nxf6+ Kf7 30. Nxg8 Rxg8 31. Ra1 Nf3+ 32. Kg2 Nd2 33. Rfd1 Nxe4 34. dxe4 Qxc5 35. Rd3 Qc8 36. Ra2 Rh8 37. a7 Qb7 38. Nd5 Qb1 39. Raa3 Qxc2 40. Nc3 Qxd3 41. f3 Qd2+ 42. Kf1 Rh2 43. Ra2 Qd3+ 44. Kg1 Rxa2 45. Nxa2 Qa6 46. g4 Qxa2 47. a8=Q Qxa8 48. Kf2 Qa7+ 49. Kg3 Kg6 50. f4 Qc5 51. Kf3 d5 52. exd5 Qxd5+ 53. Ke3 e4 54. f5+ Kg5 55. Kf2 Qd4+ 56. Kg3 e3 57. f6 Qxf6 58. Kg2 e2 59. Kg3 e1=Q+ 60. Kh3 Qh1+ 61. Kg3 Qh5 62. Kg2 Qxg4+ 63. Kh2 Kh4 64. Kh1 Qff3+ 65. Kh2 Qf2+ 66. Kh1 Qgg2# 0-1"
+ },
+ {
+  "id": "e1300-l20",
+  "plies": 37,
+  "eco": "C24",
+  "elo": 1472,
+  "pgn": "[Event \"Bench e1300-l20\"]\n[White \"White7\"]\n[Black \"Black7\"]\n[Result \"1-0\"]\n[UTCDate \"2013.01.08\"]\n[UTCTime \"12:07:00\"]\n[WhiteElo \"1492\"]\n[BlackElo \"1451\"]\n[ECO \"C24\"]\n[TimeControl \"420+0\"]\n\n1. e4 e5 2. Bc4 Nf6 3. d3 Bc5 4. Bg5 Bxf2+ 5. Kxf2 Nxe4+ 6. dxe4 Qxg5 7. Nf3 Qf6 8. Qd5 Nc6 9. Rf1 O-O 10. Kg1 Nb4 11. Qxe5 Qxe5 12. Nxe5 Nxc2 13. Bxf7+ Kh8 14. Bc4 Rxf1+ 15. Bxf1 Nxa1 16. Nc3 Nc2 17. Nd5 c6 18. Ne7 d6 19. Nf7# 1-0"
+ },
+ {
+  "id": "e1300-l45",
+  "plies": 63,
+  "eco": "B00",
+  "elo": 1482,
+  "pgn": "[Event \"Bench e1300-l45\"]\n[White \"White8\"]\n[Black \"Black8\"]\n[Result \"1-0\"]\n[UTCDate \"2013.01.09\"]\n[UTCTime \"12:08:00\"]\n[WhiteElo \"1477\"]\n[BlackElo \"1487\"]\n[ECO \"B00\"]\n[TimeControl \"300+3\"]\n\n1. e4 b6 2. Bc4 Bb7 3. d3 Nh6 4. Bxh6 gxh6 5. Qf3 e6 6. Nh3 Bg7 7. c3 Nc6 8. Qg3 Rg8 9. Qf3 Ne5 10. Qe3 Nxc4 11. dxc4 Qe7 12. O-O Qc5 13. Qxc5 b5 14. Qxb5 Bxe4 15. Nd2 Bc6 16. Qb3 Bxc3 17. g3 Bxd2 18. Rad1 Bg5 19. Nxg5 hxg5 20. Qd3 h6 21. b4 Ba4 22. Rd2 Rb8 23. b5 d6 24. Qa3 Bxb5 25. cxb5 Rxb5 26. Qxa7 Rc5 27. Qa8+ Ke7 28. Qxg8 e5 29. Qh8 d5 30. Qxe5+ Kd7 31. Rxd5+ Rxd5 32. Qxd5+ 1-0"
+ },
+ {
+  "id": "e1300-l70",
+  "plies": 73,
+  "eco": "A43",
+  "elo": 1307,
+  "pgn": "[Event \"Bench e1300-l70\"]\n[White \"White9\"]\n[Black \"Black9\"]\n[Result \"1-0\"]\n[UTCDate \"2013.01.10\"]\n[UTCTime \"12:09:00\"]\n[WhiteElo \"1445\"]\n[BlackElo \"1169\"]\n[ECO \"A43\"]\n[TimeControl \"900+0\"]\n\n1. d4 c5 2. c4 d6 3. Bf4 g6 4. Nf3 Bh6 5. Bxh6 Nxh6 6. Nc3 Nf5 7. d5 O-O 8. e4 Nd4 9. Bd3 Bd7 10. O-O a6 11. Ng5 h5 12. Re1 e6 13. dxe6 Nxe6 14. Nxe6 Bxe6 15. Nd5 h4 16. h3 Bxh3 17. gxh3 Qg5+ 18. Kf1 Nd7 19. Qa4 Nf6 20. Ne7+ Kh8 21. f3 Qg3 22. Ke2 Qxh3 23. Rh1 Qg2+ 24. Ke3 h3 25. Qd1 Rae8 26. Bf1 Ng4+ 27. Kd3 Ne5+ 28. Kc3 Qg3 29. Rxh3+ Qxh3 30. Bxh3 Rxe7 31. Qxd6 Nc6 32. Rh1 Rd8 33. Qxc5 a5 34. Bd7+ Kg7 35. Bxc6 Rc7 36. Qe5+ f6 37. Qxc7+ 1-0"
+ },
+ {
+  "id": "e1300-l81",
+  "plies": 90,
+  "eco": "A40",
+  "elo": 1475,
+  "pgn": "[Event \"Bench e1300-l81\"]\n[White \"White10\"]\n[Black \"Black10\"]\n[Result \"0-1\"]\n[UTCDate \"2013.01.11\"]\n[UTCTime \"12:10:00\"]\n[WhiteElo \"1522\"]\n[BlackElo \"1428\"]\n[ECO \"A40\"]\n[TimeControl \"180+5\"]\n\n1. d4 e5 2. dxe5 d6 3. exd6 Bxd6 4. Nf3 Nf6 5. Nc3 O-O 6. a3 Nc6 7. e3 a6 8. Be2 h6 9. O-O Ne5 10. Bd2 Nxf3+ 11. Bxf3 Be5 12. Rc1 c6 13. Qe2 Qd6 14. Rfd1 Bxh2+ 15. Kh1 Be5 16. e4 Bxc3 17. Bxc3 Qe6 18. Rd3 Bd7 19. Rcd1 Rad8 20. Bxf6 gxf6 21. Rd6 Qe7 22. R1d2 Be6 23. Rxd8 Rxd8 24. Rxd8+ Qxd8 25. c4 Qd4 26. c5 Qxc5 27. Qd2 f5 28. exf5 Bxf5 29. Qxh6 Bg6 30. Be4 Bxe4 31. Qh4 Bg6 32. Qd8+ Kg7 33. Qc7 b5 34. b4 Qc1+ 35. Kh2 Qxa3 36. Qe5+ Kg8 37. Qe8+ Kg7 38. Qxc6 Qxb4 39. Qxa6 Qh4+ 40. Kg1 b4 41. Qa1+ Qf6 42. Qa4 Qc3 43. f3 b3 44. Qa3 Qc2 45. Kh2 b2 0-1"
+ },
+ {
+  "id": "e1300-l110",
+  "plies": 159,
+  "eco": "B01",
+  "elo": 1473,
+  "pgn": "[Event \"Bench e1300-l110\"]\n[White \"White11\"]\n[Black \"Black11\"]\n[Result \"1-0\"]\n[UTCDate \"2013.01.12\"]\n[UTCTime \"12:11:00\"]\n[WhiteElo \"1542\"]\n[BlackElo \"1404\"]\n[ECO \"B01\"]\n[TimeControl \"480+8\"]\n\n1. e4 d5 2. exd5 Nf6 3. Nc3 Nxd5 4. Nxd5 Qxd5 5. b3 e5 6. Bb2 Nc6 7. Nf3 Bd6 8. Bc4 Qa5 9. Bc3 Qb6 10. a4 a5 11. Bb5 O-O 12. Bxc6 bxc6 13. O-O Re8 14. Ng5 Bf5 15. Qf3 Bg6 16. Rae1 h6 17. Ne4 Rad8 18. Nxd6 cxd6 19. d3 Qc5 20. Bb2 Qxc2 21. Re2 Qxd3 22. Re3 Qd5 23. Qxd5 cxd5 24. Rfe1 d4 25. Rf3 f6 26. Bc1 Rc8 27. Bd2 Ra8 28. g4 Bf7 29. h3 Reb8 30. Rb1 e4 31. Rf4 d5 32. h4 Rb4 33. Bxb4 axb4 34. Rd1 d3 35. Kf1 Kf8 36. Rd2 Ke7 37. f3 g5 38. hxg5 hxg5 39. Rf5 Be6 40. fxe4 Bxf5 41. exf5 Kd6 42. Rxd3 Ke5 43. Kf2 Kf4 44. Rd4+ Ke5 45. Ke3 Rc8 46. Rxb4 Rc3+ 47. Ke2 d4 48. a5 Rc1 49. Ra4 Rb1 50. a6 Rxb3 51. a7 Re3+ 52. Kd2 Rg3 53. a8=Q Rxg4 54. Ra5+ Kf4 55. Qb8+ Ke4 56. Qb7+ Kf4 57. Qc7+ Ke4 58. Qc6+ Kf4 59. Qd6+ Ke4 60. Qd5+ Kf4 61. Qxd4+ Kg3 62. Ra3+ Kh4 63. Qf2+ Rg3 64. Ra4+ Kh3 65. Qf1+ Kh2 66. Ke2 Rg1 67. Qf2+ Rg2 68. Qxg2+ Kxg2 69. Ke3 Kg3 70. Ra6 Kg4 71. Ke4 Kh4 72. Rxf6 Kg4 73. Rg6 Kh5 74. Ke5 g4 75. Rg7 Kh6 76. f6 Kh5 77. f7 Kh4 78. f8=Q Kg3 79. Qf4+ Kh4 80. Rh7# 1-0"
+ },
+ {
+  "id": "e1500-l20",
+  "plies": 38,
+  "eco": "C53",
+  "elo": 1521,
+  "pgn": "[Event \"Bench e1500-l20\"]\n[White \"White12\"]\n[Black \"Black12\"]\n[Result \"0-1\"]\n[UTCDate \"2013.01.13\"]\n[UTCTime \"12:12:00\"]\n[WhiteElo \"1541\"]\n[BlackElo \"1500\"]\n[ECO \"C53\"]\n[TimeControl \"300+0\"]\n\n1. e4 e5 2. Nf3 Nc6 3. Bc4 Nf6 4. d3 Bc5 5. c3 O-O 6. O-O d6 7. Bg5 Na5 8. Bb3 Nxb3 9. Qxb3 Be6 10. Qxb7 Rb8 11. Qa6 Rxb2 12. Nbd2 Rxd2 13. Nxd2 h6 14. Bh4 g5 15. Bg3 h5 16. h3 h4 17. Bh2 Qd7 18. Nf3 Bxh3 19. Nxg5 Qg4 0-1"
+ },
+ {
+  "id": "e1500-l45",
+  "plies": 48,
+  "eco": "B06",
+  "elo": 1532,
+  "pgn": "[Event \"Bench e1500-l45\"]\n[White \"White13\"]\n[Black \"Black13\"]\n[Result \"0-1\"]\n[UTCDate \"2013.01.14\"]\n[UTCTime \"12:13:00\"]\n[WhiteElo \"1561\"]\n[BlackElo \"1503\"]\n[ECO \"B06\"]\n[TimeControl \"60+0\"]\n\n1. e4 g6 2. d4 Bg7 3. c3 e6 4. Bd3 f5 5. exf5 gxf5 6. Nf3 Qf6 7. Bg5 Qg6 8. O-O h6 9. Bf4 Nf6 10. Bxc7 Nc6 11. Be5 O-O 12. Nh4 Qg5 13. Nf3 Qh5 14. Be2 Ng4 15. Bg3 Rf6 16. Be5 Rg6 17. Bxg7 Rxg7 18. h3 Nf6 19. Ne5 Qe8 20. Nxc6 dxc6 21. Bf3 Nd5 22. c4 Bd7 23. c5 b6 24. Bxd5 Rb8 0-1"
+ },
+ {
+  "id": "e1500-l70",
+  "plies": 71,
+  "eco": "C30",
+  "elo": 1543,
+  "pgn": "[Event \"Bench e1500-l70\"]\n[White \"White14\"]\n[Black \"Black14\"]\n[Result \"1-0\"]\n[UTCDate \"2013.01.15\"]\n[UTCTime \"12:14:00\"]\n[WhiteElo \"1500\"]\n[BlackElo \"1585\"]\n[ECO \"C30\"]\n[TimeControl \"300+0\"]\n\n1. e4 e5 2. f4 d6 3. Nf3 Nc6 4. d4 exd4 5. Nxd4 Be7 6. Nxc6 bxc6 7. Bc4 Be6 8. Bxe6 fxe6 9. c4 Nh6 10. Nc3 O-O 11. O-O e5 12. f5 Nf7 13. b4 Bg5 14. b5 Bxc1 15. Rxc1 Ng5 16. bxc6 a6 17. Re1 g6 18. fxg6 hxg6 19. Nd5 Ne6 20. Qg4 Qe8 21. Rf1 Nf4 22. Nxf4 Rxf4 23. Rxf4 exf4 24. Qxf4 Qxc6 25. Qf6 Qd7 26. c5 Rf8 27. Qxg6+ Kh8 28. cxd6 cxd6 29. Rd1 Rg8 30. Qf6+ Kh7 31. Rxd6 Qa7+ 32. Kf1 Rg7 33. Qh6+ Kg8 34. Rd8+ Kf7 35. e5 Qc7 36. Qf6# 1-0"
+ },
+ {
+  "id": "e1500-l81",
+  "plies": 86,
+  "eco": "C23",
+  "elo": 1525,
+  "pgn": "[Event \"Bench e1500-l81\"]\n[White \"White15\"]\n[Black \"Black15\"]\n[Result \"0-1\"]\n[UTCDate \"2013.01.16\"]\n[UTCTime \"12:15:00\"]\n[WhiteElo \"1489\"]\n[BlackElo \"1561\"]\n[ECO \"C23\"]\n[TimeControl \"300+3\"]\n\n1. e4 e5 2. Bc4 c6 3. Nf3 d5 4. exd5 cxd5 5. Bb3 Nc6 6. Ba4 Bd6 7. O-O e4 8. Re1 Nf6 9. d3 O-O 10. dxe4 dxe4 11. Nd4 Qc7 12. g3 a6 13. Bxc6 bxc6 14. Bg5 Be5 15. Bxf6 Bxf6 16. Nb3 Bxb2 17. N1d2 Rd8 18. Rb1 Qe5 19. Rxe4 Qxe4 20. Nxe4 Rxd1+ 21. Rxd1 Bf5 22. Nd6 Bxc2 23. Rd2 Bxb3 24. Rxb2 Bd5 25. Nf5 g6 26. Ne7+ Kg7 27. Nxd5 cxd5 28. Kg2 d4 29. Rc2 d3 30. Rd2 Rd8 31. Kf3 a5 32. Ke3 Re8+ 33. Kxd3 Re1 34. Kc2 Rh1 35. f3 h5 36. h4 Kh6 37. Rd5 Rg1 38. Rxa5 Rxg3 39. Ra3 g5 40. hxg5+ Kxg5 41. Rd3 h4 42. f4+ Kxf4 43. Rxg3 Kxg3 0-1"
+ },
+ {
+  "id": "e1500-l110",
+  "plies": 171,
+  "eco": "B10",
+  "elo": 1623,
+  "pgn": "[Event \"Bench e1500-l110\"]\n[White \"White16\"]\n[Black \"Black16\"]\n[Result \"1-0\"]\n[UTCDate \"2013.01.17\"]\n[UTCTime \"12:16:00\"]\n[WhiteElo \"1533\"]\n[BlackElo \"1712\"]\n[ECO \"B10\"]\n[TimeControl \"300+0\"]\n\n1. e4 c6 2. Nf3 d5 3. exd5 cxd5 4. d4 Nc6 5. Nc3 e6 6. Be2 Bd6 7. O-O Nf6 8. Bg5 O-O 9. Qd2 Be7 10. Rfe1 Qc7 11. Bf4 Qd7 12. Bb5 a6 13. Ba4 b5 14. Bb3 Qa7 15. Nh4 Qd7 16. Bh6 gxh6 17. Qxh6 Ne4 18. Nxe4 dxe4 19. Rxe4 f5 20. Rxe6 Kh8 21. Nxf5 Rxf5 22. Rae1 Bf8 23. Qh3 Rg5 24. R1e4 Qg7 25. g3 Bxe6 26. Bxe6 Re8 27. d5 Ne5 28. f4 Nf3+ 29. Kh1 Rg6 30. f5 Rg5 31. Kg2 Nd4 32. c3 Nxe6 33. dxe6 Bd6 34. g4 Qf6 35. Qd3 Bb8 36. Qd7 Qh6 37. e7 Qxh2+ 38. Kf3 Qg3+ 39. Ke2 Qg2+ 40. Kd1 Qxe4 41. Qxe8+ Rg8 42. Qf7 Qxg4+ 43. Kc2 Qg2+ 44. Kb3 a5 45. e8=Q a4+ 46. Ka3 Bd6+ 47. b4 axb3+ 48. Kxb3 Rxe8 49. Qxe8+ Kg7 50. Qd7+ Kh6 51. Qxd6+ Kg5 52. f6 Qf3 53. Qe5+ Kg6 54. Qxb5 Qxf6 55. a4 Qe6+ 56. Ka3 Qd6+ 57. Qb4 Qd3 58. a5 h5 59. Qb6+ Kg5 60. Qc5+ Kg4 61. Kb4 Qb1+ 62. Kc4 Qa2+ 63. Kd3 Qb1+ 64. Kc4 Qa2+ 65. Kd4 Qd2+ 66. Kc4 Qa2+ 67. Kb5 Qb3+ 68. Qb4+ Qxb4+ 69. Kxb4 h4 70. a6 h3 71. a7 h2 72. a8=Q h1=B 73. Qxh1 Kf4 74. c4 Kg3 75. Qe1+ Kf3 76. Qd2 Ke4 77. Qc3 Kf4 78. Qd3 Ke5 79. c5 Ke6 80. c6 Ke5 81. c7 Ke6 82. Qd4 Ke7 83. c8=Q Kf7 84. Qd6 Kg7 85. Qcc7+ Kg8 86. Qdd8# 1-0"
+ },
+ {
+  "id": "e1700-l20",
+  "plies": 35,
+  "eco": "D04",
+  "elo": 1787,
+  "pgn": "[Event \"Bench e1700-l20\"]\n[White \"White17\"]\n[Black \"Black17\"]\n[Result \"1-0\"]\n[UTCDate \"2013.01.18\"]\n[UTCTime \"12:17:00\"]\n[WhiteElo \"1654\"]\n[BlackElo \"1919\"]\n[ECO \"D04\"]\n[TimeControl \"480+2\"]\n\n1. d4 d5 2. Nf3 Nf6 3. e3 Bf5 4. Nh4 Bg6 5. Nxg6 hxg6 6. Nd2 e6 7. Bd3 Bd6 8. e4 dxe4 9. Nxe4 Rxh2 10. Ke2 Rxh1 11. Qxh1 Nc6 12. Bg5 Ke7 13. Qh7 Nxd4+ 14. Kd2 Qe8 15. Qxg7 Qh8 16. Bxf6+ Kd7 17. Qxh8 Rxh8 18. Bxh8 1-0"
+ },
+ {
+  "id": "e1700-l45",
+  "plies": 55,
+  "eco": "C02",
+  "elo": 1756,
+  "pgn": "[Event \"Bench e1700-l45\"]\n[White \"White18\"]\n[Black \"Black18\"]\n[Result \"1-0\"]\n[UTCDate \"2013.01.19\"]\n[UTCTime \"12:18:00\"]\n[WhiteElo \"1711\"]\n[BlackElo \"1800\"]\n[ECO \"C02\"]\n[TimeControl \"360+6\"]\n\n1. e4 e6 2. d4 d5 3. e5 c5 4. c3 Ne7 5. f4 Nbc6 6. Nf3 cxd4 7. cxd4 Nf5 8. g4 Nfe7 9. Nc3 Bd7 10. Bd3 Nb4 11. O-O Ng6 12. a3 Nxd3 13. Qxd3 Be7 14. f5 exf5 15. gxf5 Nf8 16. Nxd5 g5 17. f6 g4 18. fxe7 Qa5 19. exf8=Q+ Kxf8 20. Bh6+ Ke8 21. Nf6+ Ke7 22. Nd2 Be6 23. Bg5 Kf8 24. Nfe4 h6 25. Bh4 Qb6 26. Nc5 Bd5 27. b4 Rc8 28. Nd7+ 1-0"
+ },
+ {
+  "id": "e1700-l70",
+  "plies": 77,
+  "eco": "B40",
+  "elo": 1785,
+  "pgn": "[Event \"Bench e1700-l70\"]\n[White \"White19\"]\n[Black \"Black19\"]\n[Result \"1-0\"]\n[UTCDate \"2013.01.20\"]\n[UTCTime \"12:19:00\"]\n[WhiteElo \"1743\"]\n[BlackElo \"1827\"]\n[ECO \"B40\"]\n[TimeControl \"60+0\"]\n\n1. e4 c5 2. Nf3 e6 3. Be2 d5 4. e5 f6 5. d3 fxe5 6. Nxe5 Nf6 7. d4 Nc6 8. Nxc6 bxc6 9. c3 Be7 10. O-O O-O 11. Be3 cxd4 12. Bxd4 c5 13. Be5 Bd6 14. Bxd6 Qxd6 15. c4 d4 16. Bf3 Rb8 17. Qe2 Re8 18. Rd1 e5 19. Nc3 e4 20. Nxe4 Nxe4 21. Bxe4 Bb7 22. f3 Qf4 23. Qd3 Bxe4 24. fxe4 Rxe4 25. Qf3 Qe5 26. Rf1 Qe7 27. Rad1 Rf8 28. Qg3 Rxf1+ 29. Rxf1 Re3 30. Qf4 h6 31. Qb8+ Kh7 32. Qf4 d3 33. Qf5+ g6 34. Qd5 Re6 35. Qxd3 h5 36. Qd5 Re5 37. Rf7+ Kh6 38. Qd2+ Re3 39. Rxe7 1-0"
+ },
+ {
+  "id": "e1700-l81",
+  "plies": 94,
+  "eco": "B12",
+  "elo": 1899,
+  "pgn": "[Event \"Bench e1700-l81\"]\n[White \"White20\"]\n[Black \"Black20\"]\n[Result \"0-1\"]\n[UTCDate \"2013.01.21\"]\n[UTCTime \"12:20:00\"]\n[WhiteElo \"1824\"]\n[BlackElo \"1973\"]\n[ECO \"B12\"]\n[TimeControl \"60+1\"]\n\n1. e4 c6 2. Nc3 d5 3. Qf3 dxe4 4. Nxe4 Nd7 5. Bc4 Ngf6 6. Nxf6+ Nxf6 7. Qg3 Bf5 8. d3 Bg6 9. Ne2 e6 10. Bf4 Nh5 11. Qf3 Nxf4 12. Nxf4 Be7 13. Bxe6 fxe6 14. Nxe6 Qa5+ 15. c3 Qe5+ 16. Qe3 Qxe3+ 17. fxe3 Kd7 18. Nf4 Bd6 19. Nxg6 hxg6 20. h3 Bg3+ 21. Kd2 Raf8 22. Rhf1 Ke7 23. d4 Rxf1 24. Rxf1 Rf8 25. Rxf8 Kxf8 26. e4 Ke7 27. Ke3 g5 28. Kf3 Be1 29. Kg4 Bd2 30. Kf5 Bc1 31. Kg6 Kf8 32. e5 Bxb2 33. Kxg5 Bxc3 34. h4 Bxd4 35. h5 Bxe5 36. g4 Bb2 37. Kf5 Kf7 38. g5 Bc1 39. g6+ Ke7 40. Ke5 b5 41. Kd4 Kd6 42. Kc3 c5 43. a3 Bg5 44. a4 bxa4 45. Kb2 Kd5 46. Ka3 Kd4 47. Kxa4 c4 0-1"
+ },
+ {
+  "id": "e1700-l110",
+  "plies": 128,
+  "eco": "D43",
+  "elo": 1796,
+  "pgn": "[Event \"Bench e1700-l110\"]\n[White \"White21\"]\n[Black \"Black21\"]\n[Result \"0-1\"]\n[UTCDate \"2013.01.22\"]\n[UTCTime \"12:21:00\"]\n[WhiteElo \"1845\"]\n[BlackElo \"1746\"]\n[ECO \"D43\"]\n[TimeControl \"60+0\"]\n\n1. d4 c6 2. c4 d5 3. Nc3 e6 4. Nf3 Nf6 5. Bg5 Be7 6. Bh4 h6 7. Bg3 O-O 8. e3 Nbd7 9. Bd3 dxc4 10. Bxc4 Nb6 11. Bd3 Nbd5 12. O-O Nxc3 13. bxc3 Nd5 14. Qc2 f5 15. e4 fxe4 16. Bxe4 Nf6 17. Bd3 Bd6 18. Be5 Bxe5 19. Nxe5 Nd7 20. Ng6 Rf7 21. Bc4 Qf6 22. Bd3 Nf8 23. Ne5 Re7 24. Rae1 Bd7 25. Ng4 Qg5 26. Ne5 Qf6 27. Nxd7 Rxd7 28. Re3 Re8 29. Rf3 Qg5 30. Rg3 Qf6 31. h3 Red8 32. Qe2 e5 33. Rf3 Qe6 34. Bf5 Qd5 35. Bxd7 Rxd7 36. dxe5 Qd2 37. Qxd2 Rxd2 38. e6 Re2 39. Re3 Rxe3 40. fxe3 Nxe6 41. Re1 Nc5 42. Kf2 Nd3+ 43. Ke2 Nxe1 44. Kxe1 Kf7 45. Ke2 Ke6 46. Kd3 Kd5 47. e4+ Ke5 48. c4 b6 49. Ke3 c5 50. g4 g6 51. h4 g5 52. hxg5 hxg5 53. Kf3 a6 54. Ke3 b5 55. cxb5 axb5 56. Kd3 c4+ 57. Kc3 Kxe4 58. Kb4 Kf4 59. Kxb5 c3 60. Kc4 c2 61. a4 c1=Q+ 62. Kb5 Qb2+ 63. Ka6 Qa3 64. a5 Qb4 0-1"
+ },
+ {
+  "id": "e1900-l20",
+  "plies": 27,
+  "eco": "A04",
+  "elo": 1949,
+  "pgn": "[Event \"Bench e1900-l20\"]\n[White \"White22\"]\n[Black \"Black22\"]\n[Result \"1-0\"]\n[UTCDate \"2013.01.23\"]\n[UTCTime \"12:22:00\"]\n[WhiteElo \"2061\"]\n[BlackElo \"1837\"]\n[ECO \"A04\"]\n[TimeControl \"60+0\"]\n\n1. Nf3 c5 2. d4 e6 3. dxc5 Bxc5 4. Nc3 Be7 5. Bf4 Nf6 6. g3 O-O 7. Bg2 Nc6 8. O-O d5 9. Re1 Bd6 10. Bxd6 Qxd6 11. e4 d4 12. e5 Nxe5 13. Nxe5 Qxe5 14. Rxe5 1-0"
+ },
+ {
+  "id": "e1900-l45",
+  "plies": 62,
+  "eco": "B50",
+  "elo": 1910,
+  "pgn": "[Event \"Bench e1900-l45\"]\n[White \"White23\"]\n[Black \"Black23\"]\n[Result \"0-1\"]\n[UTCDate \"2013.01.24\"]\n[UTCTime \"12:23:00\"]\n[WhiteElo \"1899\"]\n[BlackElo \"1921\"]\n[ECO \"B50\"]\n[TimeControl \"180+0\"]\n\n1. e4 c5 2. Nf3 d6 3. Bc4 e6 4. a3 Nf6 5. d3 a6 6. Nc3 Be7 7. O-O O-O 8. h3 b5 9. Ba2 Bd7 10. Re1 Nc6 11. Bf4 Nh5 12. Bh2 Re8 13. Nd2 Nf6 14. Nf3 Kh8 15. Qd2 b4 16. Ne2 a5 17. c3 Qb6 18. Rab1 b3 19. Bxb3 Qxb3 20. Ng5 h6 21. Nxf7+ Kg8 22. Nxh6+ gxh6 23. Qxh6 Nh7 24. Nf4 Ne5 25. Ng6 Nxg6 26. Qxg6+ Kh8 27. f4 e5 28. f5 Rg8 29. Qh5 Raf8 30. Re3 Qc2 31. Rf1 Qxg2# 0-1"
+ },
+ {
+  "id": "e1900-l70",
+  "plies": 73,
+  "eco": "E07",
+  "elo": 1976,
+  "pgn": "[Event \"Bench e1900-l70\"]\n[White \"White24\"]\n[Black \"Black24\"]\n[Result \"1-0\"]\n[UTCDate \"2013.01.25\"]\n[UTCTime \"12:24:00\"]\n[WhiteElo \"1993\"]\n[BlackElo \"1959\"]\n[ECO \"E07\"]\n[TimeControl \"120+0\"]\n\n1. d4 e6 2. g3 d5 3. Bg2 Be7 4. Nf3 Nf6 5. O-O O-O 6. c4 Nbd7 7. cxd5 exd5 8. Nc3 c6 9. Bg5 Re8 10. e3 h6 11. Bxf6 Nxf6 12. Rc1 Bg4 13. Qc2 Qc8 14. Rfe1 Bh3 15. Bh1 Bd6 16. Qb3 Ne4 17. Nxd5 Qf5 18. Nf4 Bxf4 19. exf4 h5 20. Ne5 Nd6 21. Qc2 f6 22. Qd2 fxe5 23. dxe5 Nb5 24. Be4 Qd7 25. Qe2 Bg4 26. f3 Qd4+ 27. Kg2 Be6 28. Rcd1 Qb6 29. f5 Bxa2 30. f4 Rad8 31. Qxh5 Bf7 32. Qg4 Nd4 33. e6 Qxb2+ 34. Kh1 Nxe6 35. fxe6 Bxe6 36. Qg6 Rxd1 37. Qxe8# 1-0"
+ },
+ {
+  "id": "e1900-l81",
+  "plies": 93,
+  "eco": "D20",
+  "elo": 1909,
+  "pgn": "[Event \"Bench e1900-l81\"]\n[White \"White25\"]\n[Black \"Black25\"]\n[Result \"1-0\"]\n[UTCDate \"2013.01.26\"]\n[UTCTime \"12:25:00\"]\n[WhiteElo \"1938\"]\n[BlackElo \"1880\"]\n[ECO \"D20\"]\n[TimeControl \"300+0\"]\n\n1. d4 d5 2. c4 dxc4 3. e4 g6 4. Bxc4 Bg7 5. Ne2 Nf6 6. Nbc3 O-O 7. O-O e6 8. Be3 Nbd7 9. f3 Nb6 10. Bd3 a5 11. b3 c6 12. Kh1 Nbd7 13. Qd2 b5 14. a4 b4 15. Na2 Ba6 16. Nac1 Bxd3 17. Nxd3 Qc7 18. Bf4 Qb6 19. Rac1 Nh5 20. Bh6 Bxh6 21. Qxh6 Ng7 22. Rc4 e5 23. dxe5 Rfe8 24. f4 Qe3 25. Nec1 Nb6 26. Re1 Nxc4 27. Rxe3 Nxe3 28. Qh3 Nd1 29. Qf3 Nc3 30. f5 gxf5 31. exf5 Rad8 32. h3 c5 33. f6 Ne6 34. Nxc5 Kh8 35. N1d3 Rg8 36. Nxe6 fxe6 37. Nf4 Rde8 38. f7 Rgf8 39. fxe8=Q Rxe8 40. Qg4 Na2 41. Nxe6 Rg8 42. Qf5 h6 43. Qf6+ Kh7 44. Nf8+ Rxf8 45. Qxf8 Nc1 46. Qf7+ Kh8 47. e6 1-0"
+ },
+ {
+  "id": "e1900-l110",
+  "plies": 117,
+  "eco": "B21",
+  "elo": 1909,
+  "pgn": "[Event \"Bench e1900-l110\"]\n[White \"White26\"]\n[Black \"Black26\"]\n[Result \"1/2-1/2\"]\n[UTCDate \"2013.01.27\"]\n[UTCTime \"12:26:00\"]\n[WhiteElo \"1878\"]\n[BlackElo \"1940\"]\n[ECO \"B21\"]\n[TimeControl \"300+0\"]\n\n1. e4 c5 2. f4 d5 3. exd5 Qxd5 4. Nc3 Qd8 5. Bc4 Bf5 6. d3 a6 7. g4 Bd7 8. a4 e6 9. Bd2 Bc6 10. Nf3 Bxf3 11. Qxf3 Qh4+ 12. Qg3 Qxg3+ 13. hxg3 Nc6 14. O-O-O O-O-O 15. f5 Ne5 16. fxe6 Nxc4 17. dxc4 fxe6 18. Rde1 Bd6 19. Bf4 Bxf4+ 20. gxf4 Nh6 21. g5 Nf5 22. Rxe6 Rd4 23. Rf1 Rxc4 24. Re5 g6 25. Kd2 Rd8+ 26. Kc1 Rd7 27. Nd5 Rd6 28. Ne7+ Nxe7 29. Rxe7 Rd7 30. Rxd7 Kxd7 31. b3 Re4 32. Kb2 Ke6 33. Kc3 Kf5 34. Rh1 Re7 35. Rf1 Re4 36. Rh1 Rxf4 37. Rxh7 Kxg5 38. Rxb7 Rf6 39. Rc7 Kf4 40. Rxc5 g5 41. b4 g4 42. Rc4+ Kf3 43. Rc5 Rg6 44. Rf5+ Kg2 45. b5 axb5 46. axb5 g3 47. Kb4 Kh1 48. Rd5 g2 49. Rd1+ g1=Q 50. Rxg1+ Kxg1 51. c4 Kf2 52. c5 Ke3 53. b6 Kd4 54. b7 Rg1 55. Kb5 Rb1+ 56. Kc6 Rb4 57. Kc7 Kxc5 58. b8=Q Rxb8 59. Kxb8 1/2-1/2"
+ },
+ {
+  "id": "r12-0",
+  "plies": 77,
+  "eco": "D06",
+  "elo": 1667,
+  "pgn": "[Event \"Bench r12-0\"]\n[White \"White27\"]\n[Black \"Black27\"]\n[Result \"1/2-1/2\"]\n[UTCDate \"2013.01.28\"]\n[UTCTime \"12:27:00\"]\n[WhiteElo \"1739\"]\n[BlackElo \"1594\"]\n[ECO \"D06\"]\n[TimeControl \"240+0\"]\n\n1. d4 d5 2. c4 Nf6 3. Nf3 Bg4 4. Nbd2 Bxf3 5. Nxf3 e6 6. g3 Bb4+ 7. Bd2 a5 8. Bg2 dxc4 9. Qa4+ Nc6 10. Bxb4 axb4 11. Qb5 O-O 12. O-O Nxd4 13. Qxb4 Nxe2+ 14. Kh1 Nd5 15. Qxc4 Nxg3+ 16. fxg3 Qd6 17. Rad1 f5 18. Nd4 Ra5 19. Nxe6 Qxe6 20. Bxd5 Rxd5 21. Qxd5 Qxd5+ 22. Rxd5 g5 23. Rd7 f4 24. Rxc7 f3 25. Rxb7 g4 26. a4 Re8 27. b4 Re2 28. a5 f2 29. Kg2 h5 30. Rxf2 Re8 31. Ra2 Ra8 32. a6 Kf8 33. a7 h4 34. Rb8+ Rxb8 35. axb8=Q+ Kf7 36. Ra7+ Ke6 37. Qf4 Kd5 38. Ra6 h3+ 39. Kf2 1/2-1/2"
+ },
+ {
+  "id": "r12-1",
+  "plies": 142,
+  "eco": "C01",
+  "elo": 1759,
+  "pgn": "[Event \"Bench r12-1\"]\n[White \"White28\"]\n[Black \"Black28\"]\n[Result \"1/2-1/2\"]\n[UTCDate \"2013.01.01\"]\n[UTCTime \"12:28:00\"]\n[WhiteElo \"1869\"]\n[BlackElo \"1649\"]\n[ECO \"C01\"]\n[TimeControl \"180+0\"]\n\n1. e4 e6 2. d4 d5 3. exd5 exd5 4. Bd3 Nf6 5. Bg5 Bd6 6. Nc3 c6 7. Nge2 O-O 8. Qd2 Bg4 9. f3 Bh5 10. O-O-O Bg6 11. Rde1 b5 12. Bxg6 fxg6 13. Bf4 a5 14. Bxd6 Qxd6 15. Ng3 a4 16. Re2 b4 17. Nd1 b3 18. a3 Na6 19. Rhe1 Rfe8 20. Rxe8+ Rxe8 21. Rxe8+ Nxe8 22. Qa5 c5 23. dxc5 Nxc5 24. Nc3 bxc2 25. Kxc2 d4 26. Nce4 d3+ 27. Kd1 Nxe4 28. Nxe4 Qe6 29. Qxa4 h5 30. Ng5 Qe2+ 31. Kc1 Qe3+ 32. Kb1 Qxg5 33. Qxe8+ Kh7 34. Qe1 d2 35. Qe2 Qxg2 36. Qxg2 d1=Q+ 37. Ka2 Qd5+ 38. Ka1 Qd1+ 39. Ka2 Qd5+ 40. b3 Kh6 41. Kb2 g5 42. b4 g4 43. Qf2 Qxf3 44. Qd2+ Kg6 45. a4 h4 46. a5 g3 47. hxg3 hxg3 48. Qc2+ Qf5 49. Qc6+ Qf6+ 50. Qxf6+ Kxf6 51. a6 g2 52. a7 g1=Q 53. a8=Q Qd4+ 54. Kb3 Qd3+ 55. Ka4 Qc2+ 56. Ka3 Qc1+ 57. Kb3 Qb1+ 58. Kc4 Qc2+ 59. Kb5 Qd3+ 60. Kb6 Qc4 61. Qc6+ Qxc6+ 62. Kxc6 g5 63. b5 g4 64. b6 g3 65. b7 g2 66. b8=Q g1=Q 67. Qd8+ Ke5 68. Qe7+ Kf4 69. Qf6+ Kg3 70. Qg5+ Kf2 71. Qxg1+ Kxg1 1/2-1/2"
+ },
+ {
+  "id": "r12-2",
+  "plies": 131,
+  "eco": "C41",
+  "elo": 1838,
+  "pgn": "[Event \"Bench r12-2\"]\n[White \"White29\"]\n[Black \"Black29\"]\n[Result \"1/2-1/2\"]\n[UTCDate \"2013.01.02\"]\n[UTCTime \"12:29:00\"]\n[WhiteElo \"1923\"]\n[BlackElo \"1752\"]\n[ECO \"C41\"]\n[TimeControl \"60+0\"]\n\n1. e4 d6 2. Nf3 e5 3. Bc4 Nf6 4. d3 Be7 5. O-O O-O 6. a3 Nbd7 7. c3 Nb6 8. Ba2 Bg4 9. Bg5 h6 10. Bxf6 Bxf6 11. Nbd2 Bh5 12. Qc2 Nd7 13. d4 exd4 14. cxd4 Bg5 15. e5 Bxd2 16. Qxd2 Bxf3 17. gxf3 dxe5 18. dxe5 Nxe5 19. Qf4 Qg5+ 20. Qxg5 hxg5 21. Kg2 Kh7 22. Rfe1 Nd3 23. Re2 Nf4+ 24. Kf1 Nxe2 25. Kxe2 Rfe8+ 26. Kf1 f6 27. Kg2 Re7 28. b4 Rd8 29. h4 Rd2 30. Bd5 gxh4 31. Be4+ g6 32. Rh1 f5 33. Rxh4+ Kg7 34. Bxb7 f4 35. Be4 g5 36. Rg4 Kf6 37. Bc6 Rb2 38. Kh3 Rh7+ 39. Kg2 Rb1 40. Be4 Rbh1 41. Rxf4+ gxf4 42. Bxh7 Rxh7 43. Kf1 Kf5 44. Ke2 Re7+ 45. Kd3 c6 46. a4 a6 47. b5 Rd7+ 48. Kc4 cxb5+ 49. axb5 axb5+ 50. Kxb5 Ke5 51. Kc5 Rd2 52. Kc4 Rxf2 53. Kc5 Rxf3 54. Kc4 Rc3+ 55. Kxc3 Ke4 56. Kd2 Kf3 57. Ke1 Kg2 58. Ke2 f3+ 59. Ke3 f2 60. Ke4 f1=Q 61. Kd4 Qe2 62. Kd5 Qe3 63. Kc4 Qd2 64. Kc5 Qd3 65. Kc6 Qd4 66. Kc7 1/2-1/2"
+ },
+ {
+  "id": "r12-3",
+  "plies": 124,
+  "eco": "B20",
+  "elo": 1896,
+  "pgn": "[Event \"Bench r12-3\"]\n[White \"White30\"]\n[Black \"Black30\"]\n[Result \"1/2-1/2\"]\n[UTCDate \"2013.01.03\"]\n[UTCTime \"12:30:00\"]\n[WhiteElo \"1851\"]\n[BlackElo \"1940\"]\n[ECO \"B20\"]\n[TimeControl \"240+0\"]\n\n1. e4 c5 2. Bc4 a6 3. a4 e6 4. Nf3 d5 5. exd5 exd5 6. Ba2 h6 7. O-O Nf6 8. d4 c4 9. b3 cxb3 10. Bxb3 Be6 11. Ne5 Nc6 12. Nc3 Bb4 13. Nxc6 bxc6 14. Na2 Bd6 15. Ba3 O-O 16. Bxd6 Qxd6 17. c3 Ne4 18. Bc2 Rfe8 19. f3 Nf6 20. Rb1 Rab8 21. Rb3 c5 22. a5 cxd4 23. Qxd4 Rxb3 24. Bxb3 Rb8 25. Nb4 Rb5 26. Ba4 Rxa5 27. Ra1 Bd7 28. Qd1 d4 29. Bxd7 Rxa1 30. Qxa1 Nxd7 31. Nd3 Qg6 32. Nf2 dxc3 33. Ne4 Qb6+ 34. Kf1 Qb2 35. Qxa6 Qb1+ 36. Ke2 Nf6 37. Nxf6+ gxf6 38. Qa8+ Kg7 39. Qe4 Qxe4+ 40. fxe4 Kg6 41. Kd3 Kg5 42. Kxc3 Kf4 43. Kd3 h5 44. Kd4 h4 45. Kd3 f5 46. exf5 f6 47. Ke2 Kg4 48. Ke3 Kxf5 49. Kf3 Kg5 50. g3 h3 51. g4 f5 52. gxf5 Kxf5 53. Kg3 Kg5 54. Kxh3 Kh5 55. Kg3 Kg5 56. h4+ Kh5 57. Kh3 Kh6 58. Kg4 Kh7 59. h5 Kh8 60. Kg5 Kh7 61. h6 Kh8 62. Kg6 Kg8 1/2-1/2"
+ },
+ {
+  "id": "r12-4",
+  "plies": 126,
+  "eco": "A41",
+  "elo": 1972,
+  "pgn": "[Event \"Bench r12-4\"]\n[White \"White31\"]\n[Black \"Black31\"]\n[Result \"1/2-1/2\"]\n[UTCDate \"2013.01.04\"]\n[UTCTime \"12:31:00\"]\n[WhiteElo \"1931\"]\n[BlackElo \"2012\"]\n[ECO \"A41\"]\n[TimeControl \"60+0\"]\n\n1. d4 c6 2. c4 d6 3. Nc3 g6 4. Nf3 Bg7 5. Bg5 Nf6 6. e3 O-O 7. h3 Nbd7 8. Bd3 Re8 9. Qc2 Nf8 10. O-O h6 11. Bh4 g5 12. Bg3 Nh5 13. Bh2 e5 14. dxe5 dxe5 15. e4 Nf6 16. Rad1 Qc7 17. Rd2 Be6 18. b3 Ng6 19. Rfd1 Nf4 20. Bxf4 gxf4 21. Be2 Rad8 22. Rxd8 Rxd8 23. Rxd8+ Qxd8 24. Qd3 Qxd3 25. Bxd3 Nd7 26. Kf1 Bf8 27. Ke2 Bb4 28. Kd2 Bxc3+ 29. Kxc3 Kg7 30. a3 f6 31. b4 b6 32. Nd2 c5 33. bxc5 Nxc5 34. Nb3 Nxb3 35. Kxb3 Kf7 36. Ka4 Bd7+ 37. Kb4 Bc6 38. f3 Ke7 39. a4 Kd6 40. a5 bxa5+ 41. Kxa5 Kc5 42. Ka6 Kd4 43. Bf1 Ke3 44. c5 Kd4 45. Kxa7 Kxc5 46. Ka6 Kd4 47. Kb6 Be8 48. Kc7 Bg6 49. Kd6 f5 50. exf5 Bxf5 51. Ke7 e4 52. fxe4 Kxe4 53. Kf6 h5 54. Kg5 Be6 55. Kxh5 f3 56. gxf3+ Kxf3 57. h4 Bh3 58. Bxh3 Kg3 59. Kg5 Kxh3 60. h5 Kg3 61. h6 Kf3 62. h7 Ke3 63. h8=Q Kd3 1/2-1/2"
+ },
+ {
+  "id": "r10-0",
+  "plies": 69,
+  "eco": "C60",
+  "elo": 1471,
+  "pgn": "[Event \"Bench r10-0\"]\n[White \"White32\"]\n[Black \"Black32\"]\n[Result \"1-0\"]\n[UTCDate \"2013.01.05\"]\n[UTCTime \"12:32:00\"]\n[WhiteElo \"1436\"]\n[BlackElo \"1506\"]\n[ECO \"C60\"]\n[TimeControl \"420+0\"]\n\n1. e4 e5 2. Nf3 Nc6 3. Bb5 Nge7 4. Nc3 h6 5. Nd5 a6 6. Ba4 b5 7. Bb3 Ng6 8. c4 b4 9. Ba4 Nd4 10. O-O c6 11. Ne3 a5 12. Nxd4 exd4 13. Nf5 Ba6 14. Nxd4 Bxc4 15. Nxc6 Bxf1 16. Nxd8 Bxg2 17. Nxf7 Bxe4 18. Qe2 Kxf7 19. Qxe4 Kg8 20. Qxa8 Kh7 21. Qe4 d5 22. Qxd5 Be7 23. d3 Rf8 24. Bb3 Nf4 25. Qe4+ Ng6 26. Be3 Bh4 27. Rf1 Bf6 28. Bd4 Bh4 29. f4 Bd8 30. f5 Ne7 31. f6+ Ng6 32. fxg7 Rxf1+ 33. Kxf1 h5 34. g8=Q+ Kh6 35. Qexg6# 1-0"
+ },
+ {
+  "id": "r10-1",
+  "plies": 59,
+  "eco": "B07",
+  "elo": 1456,
+  "pgn": "[Event \"Bench r10-1\"]\n[White \"White33\"]\n[Black \"Black33\"]\n[Result \"1-0\"]\n[UTCDate \"2013.01.06\"]\n[UTCTime \"12:33:00\"]\n[WhiteElo \"1421\"]\n[BlackElo \"1491\"]\n[ECO \"B07\"]\n[TimeControl \"300+8\"]\n\n1. e4 d6 2. d4 c6 3. c4 b5 4. d5 cxd5 5. cxd5 Bd7 6. Qb3 Qa5+ 7. Bd2 Qb6 8. Na3 a6 9. Nc4 Qd4 10. Nf3 Qxe4+ 11. Ne3 e6 12. Bd3 Qe5 13. Nxe5 dxe5 14. O-O exd5 15. Nxd5 Nc6 16. Bxb5 Nd4 17. Nc7+ Kd8 18. Qd5 Kxc7 19. Qxd7+ Kb6 20. Rfe1 axb5 21. Rxe5 Nc6 22. Re8 Ra7 23. Be3+ Ka6 24. Qxc6+ Ka5 25. Bxa7 Ne7 26. Qb6+ Ka4 27. b3+ Ka3 28. Qxb5 Ng6 29. Bd4 Nf4 30. Qa4# 1-0"
+ },
+ {
+  "id": "r10-2",
+  "plies": 43,
+  "eco": "B27",
+  "elo": 1793,
+  "pgn": "[Event \"Bench r10-2\"]\n[White \"White34\"]\n[Black \"Black34\"]\n[Result \"1-0\"]\n[UTCDate \"2013.01.07\"]\n[UTCTime \"12:34:00\"]\n[WhiteElo \"1856\"]\n[BlackElo \"1729\"]\n[ECO \"B27\"]\n[TimeControl \"60+0\"]\n\n1. e4 c5 2. Nf3 g6 3. Bc4 Bg7 4. O-O e6 5. d4 Ne7 6. d5 exd5 7. exd5 d6 8. Re1 O-O 9. Bg5 f6 10. Bf4 g5 11. Bg3 Nf5 12. h4 Nxg3 13. fxg3 h6 14. Qd3 Nd7 15. Qg6 Ne5 16. Rxe5 fxe5 17. hxg5 Bf5 18. Qh5 e4 19. gxh6 exf3 20. hxg7 f2+ 21. Kf1 Rf7 22. Nc3 1-0"
+ },
+ {
+  "id": "r10-3",
+  "plies": 65,
+  "eco": "D44",
+  "elo": 1782,
+  "pgn": "[Event \"Bench r10-3\"]\n[White \"White35\"]\n[Black \"Black35\"]\n[Result \"1-0\"]\n[UTCDate \"2013.01.08\"]\n[UTCTime \"12:35:00\"]\n[WhiteElo \"1855\"]\n[BlackElo \"1709\"]\n[ECO \"D44\"]\n[TimeControl \"60+0\"]\n\n1. d4 d5 2. c4 c6 3. Nc3 e6 4. Nf3 Nf6 5. Bg5 h6 6. Bh4 Be7 7. Bg3 Ne4 8. e3 Nxg3 9. hxg3 Nd7 10. Qc2 Nf6 11. Bd3 Bd7 12. O-O-O Qc7 13. Kb1 O-O-O 14. cxd5 exd5 15. Ne5 Rhf8 16. f4 Bd6 17. Nxd7 Qxd7 18. e4 dxe4 19. Nxe4 Nxe4 20. Bxe4 Rde8 21. Bf5 Re6 22. Rhe1 Kb8 23. Bxe6 fxe6 24. Qc4 Rf6 25. Re2 g5 26. fxg5 hxg5 27. Rde1 Bxg3 28. Rxe6 Bxe1 29. Rxf6 Qe7 30. Qg8+ Kc7 31. Rf7 Qxf7 32. Qxf7+ Kb6 33. Qf3 1-0"
+ },
+ {
+  "id": "r10-4",
+  "plies": 101,
+  "eco": "D37",
+  "elo": 1997,
+  "pgn": "[Event \"Bench r10-4\"]\n[White \"White36\"]\n[Black \"Black36\"]\n[Result \"1-0\"]\n[UTCDate \"2013.01.09\"]\n[UTCTime \"12:36:00\"]\n[WhiteElo \"1957\"]\n[BlackElo \"2036\"]\n[ECO \"D37\"]\n[TimeControl \"120+0\"]\n\n1. d4 e6 2. c4 d5 3. Nc3 Be7 4. Nf3 Nf6 5. Bf4 O-O 6. e3 c6 7. h3 Nbd7 8. c5 b6 9. b4 a5 10. a3 axb4 11. axb4 Rxa1 12. Qxa1 bxc5 13. bxc5 Ne4 14. Nxe4 dxe4 15. Nd2 f5 16. Bc4 Nf6 17. O-O Nd5 18. Bh2 g5 19. Qa8 f4 20. Qxc6 fxe3 21. fxe3 Rxf1+ 22. Nxf1 Bd7 23. Qb7 Be8 24. Qa6 Bd7 25. Bd6 Bxd6 26. Qxd6 Qe7 27. Bxd5 Qxd6 28. cxd6 exd5 29. Kf2 Kf7 30. Ng3 Ke6 31. Nh5 Kxd6 32. Nf6 Bf5 33. Kg3 Ke6 34. Ng4 Bxg4 35. Kxg4 Kf6 36. g3 Kg6 37. h4 h5+ 38. Kh3 g4+ 39. Kg2 Kf6 40. Kf2 Ke6 41. Ke2 Kd6 42. Kd2 Kc6 43. Kc3 Kb5 44. Kb3 Ka5 45. Kc3 Kb5 46. Kb3 Ka5 47. Kc3 Kb5 48. Kb3 Ka5 49. Ka3 Kb5 50. Kb3 Ka5 51. Kc2 1-0"
+ },
+ {
+  "id": "r01-0",
+  "plies": 93,
+  "eco": "C13",
+  "elo": 1856,
+  "pgn": "[Event \"Bench r01-0\"]\n[White \"White37\"]\n[Black \"Black37\"]\n[Result \"0-1\"]\n[UTCDate \"2013.01.10\"]\n[UTCTime \"12:37:00\"]\n[WhiteElo \"1957\"]\n[BlackElo \"1755\"]\n[ECO \"C13\"]\n[TimeControl \"300+8\"]\n\n1. e4 e6 2. d4 d5 3. Nc3 Nf6 4. Bg5 Be7 5. Bxf6 Bxf6 6. e5 Be7 7. Qg4 O-O 8. Bd3 f5 9. Qg3 c5 10. Nf3 Qb6 11. Na4 Qb4+ 12. Nc3 Qxb2 13. Kd2 cxd4 14. Nxd4 Bb4 15. Bb5 a6 16. Rhb1 Qxc3+ 17. Qxc3 Bxc3+ 18. Kxc3 axb5 19. Rxb5 Nc6 20. Nxc6 bxc6 21. Rc5 Bd7 22. a4 Ra6 23. a5 Rfa8 24. Kd4 g5 25. Ra4 h5 26. h3 f4 27. f3 Kf7 28. Kd3 Ke7 29. Ke2 Be8 30. Kf2 Kd7 31. g3 fxg3+ 32. Kxg3 Bg6 33. Ra2 Bf5 34. h4 g4 35. fxg4 Bxg4 36. Kf4 Rf8+ 37. Kg5 Rf5+ 38. Kh6 Rxe5 39. Ra4 Kd6 40. Rc3 c5 41. Rg3 c4 42. Kg7 Kc5 43. Kf6 Re2 44. Ke7 Rxc2 45. Rxg4 hxg4 46. h5 Rh2 47. Ra3 0-1"
+ },
+ {
+  "id": "r01-1",
+  "plies": 98,
+  "eco": "C55",
+  "elo": 1471,
+  "pgn": "[Event \"Bench r01-1\"]\n[White \"White38\"]\n[Black \"Black38\"]\n[Result \"0-1\"]\n[UTCDate \"2013.01.11\"]\n[UTCTime \"12:38:00\"]\n[WhiteElo \"1440\"]\n[BlackElo \"1502\"]\n[ECO \"C55\"]\n[TimeControl \"420+0\"]\n\n1. e4 e5 2. Nf3 Nc6 3. Bc4 Nf6 4. d3 h6 5. O-O Bc5 6. h3 d6 7. Nc3 Nd4 8. Nd5 Nxd5 9. exd5 c6 10. a3 cxd5 11. Bxd5 Be6 12. Bxb7 Rb8 13. Ba6 O-O 14. c3 Nf5 15. d4 exd4 16. cxd4 Bb6 17. Be3 d5 18. Ne5 Nxe3 19. fxe3 Qg5 20. Qf3 f6 21. Ng4 Bc7 22. b4 Bxg4 23. hxg4 Qh4 24. Qxd5+ Kh8 25. Qh5 Qg3 26. Qh3 Rbe8 27. Qxg3 Bxg3 28. Rf3 Bh4 29. g3 Bg5 30. Re1 Re6 31. Bd3 Rfe8 32. e4 Rc8 33. e5 Bd2 34. Re2 Bc3 35. exf6 Bxd4+ 36. Kh2 Rxe2+ 37. Bxe2 Bxf6 38. a4 Rc2 39. Rf2 Bd4 40. Rf8+ Kh7 41. Re8 Bc3 42. Kh3 Bxb4 43. Bd3+ g6 44. Bxc2 a5 45. Kh4 Kg7 46. g5 h5 47. g4 hxg4 48. Kxg4 Kf7 49. Rc8 Bd2 0-1"
+ },
+ {
+  "id": "r01-2",
+  "plies": 54,
+  "eco": "B02",
+  "elo": 1793,
+  "pgn": "[Event \"Bench r01-2\"]\n[White \"White39\"]\n[Black \"Black39\"]\n[Result \"0-1\"]\n[UTCDate \"2013.01.12\"]\n[UTCTime \"12:39:00\"]\n[WhiteElo \"1720\"]\n[BlackElo \"1865\"]\n[ECO \"B02\"]\n[TimeControl \"60+1\"]\n\n1. e4 Nf6 2. Nf3 Nxe4 3. Nc3 Nxc3 4. dxc3 e6 5. Bg5 Be7 6. h4 O-O 7. Bc4 d5 8. Bd3 c5 9. b3 Nc6 10. Qd2 e5 11. Be2 e4 12. Nh2 h6 13. Bxe7 Qxe7 14. O-O-O Be6 15. Bg4 Rad8 16. Qe2 Qxh4 17. Bxe6 fxe6 18. Ng4 Qg5+ 19. Kb2 Ne5 20. Nxe5 Qxe5 21. f3 d4 22. fxe4 dxc3+ 23. Kb1 Qc7 24. Qe3 Qa5 25. Rde1 b5 26. Qxc5 Rc8 27. Qd4 Qa3 0-1"
+ },
+ {
+  "id": "r01-3",
+  "plies": 62,
+  "eco": "D15",
+  "elo": 1796,
+  "pgn": "[Event \"Bench r01-3\"]\n[White \"White40\"]\n[Black \"Black40\"]\n[Result \"0-1\"]\n[UTCDate \"2013.01.13\"]\n[UTCTime \"12:40:00\"]\n[WhiteElo \"1851\"]\n[BlackElo \"1740\"]\n[ECO \"D15\"]\n[TimeControl \"60+0\"]\n\n1. d4 c6 2. c4 d5 3. Nc3 dxc4 4. Nf3 Nf6 5. Bg5 Bg4 6. e3 e6 7. Bxc4 Be7 8. Qc2 h6 9. Bh4 Nbd7 10. O-O-O Nb6 11. Bd3 a5 12. a3 O-O 13. h3 Bh5 14. g4 Bg6 15. Bxg6 fxg6 16. Qxg6 Nfd5 17. Bxe7 Qxe7 18. Ne4 Rxf3 19. h4 Qf7 20. Qh5 Nc4 21. Qxf7+ Rxf7 22. g5 h5 23. g6 Rff8 24. Nc5 b6 25. Nxe6 Rxf2 26. Rd2 Nxd2 27. Ng5 Nb3+ 28. Kb1 Nd2+ 29. Ka1 Nb3+ 30. Ka2 a4 31. e4 Nc3# 0-1"
+ },
+ {
+  "id": "r01-4",
+  "plies": 126,
+  "eco": "A10",
+  "elo": 1985,
+  "pgn": "[Event \"Bench r01-4\"]\n[White \"White41\"]\n[Black \"Black41\"]\n[Result \"0-1\"]\n[UTCDate \"2013.01.14\"]\n[UTCTime \"12:41:00\"]\n[WhiteElo \"1993\"]\n[BlackElo \"1976\"]\n[ECO \"A10\"]\n[TimeControl \"120+0\"]\n\n1. c4 d5 2. cxd5 Nf6 3. Nc3 Nxd5 4. Nxd5 Qxd5 5. Nf3 c5 6. g3 Nc6 7. Bg2 e5 8. O-O e4 9. Ne1 f5 10. d3 Be6 11. Bg5 h6 12. Be3 Bd6 13. dxe4 fxe4 14. Qxd5 Bxd5 15. Rd1 Ne7 16. Nc2 O-O-O 17. b3 b6 18. Na3 Rhe8 19. Nc4 Bb8 20. a4 Nf5 21. Bh3 g6 22. Bxh6 Kb7 23. Bg5 Ne7 24. Bg2 Rd7 25. Bxe7 Rexe7 26. e3 Bxc4 27. bxc4 Rxd1 28. Rxd1 Be5 29. Bxe4+ Kc7 30. Bxg6 Bd6 31. Bh5 Rg7 32. Bf3 Re7 33. Kg2 Rf7 34. h4 Rg7 35. h5 Rh7 36. g4 Rg7 37. Rh1 Rg5 38. h6 Rg8 39. h7 Rh8 40. g5 Be5 41. g6 Bg7 42. Be4 Kd6 43. f4 Ke6 44. Kf3 Kf6 45. Kg4 Bf8 46. f5 Bg7 47. Bf3 Ke5 48. Bg2 Bf6 49. Kh5 Bg7 50. Kg5 Bf6+ 51. Kg4 Bg7 52. Kf3 Kf6 53. e4 Ke7 54. Rd1 Kf6 55. Rd5 Kg5 56. Rd6 Kh6 57. Rd7 Kg5 58. Rxg7 Kh4 59. Rd7 Rg8 60. f6 Kh5 61. f7 Kh6 62. f8=Q+ Kh5 63. Qxg8 Kh4 0-1"
+ }
+]

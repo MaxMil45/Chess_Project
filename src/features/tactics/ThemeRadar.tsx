@@ -81,7 +81,7 @@ const RatingSpark: React.FC<{ attempts: PuzzleAttempt[] }> = ({ attempts }) => {
           <polyline fill="none" stroke="#81b64c" strokeWidth="2" points={line} />
         </svg>
       </div>
-      <div className="mt-1 flex justify-between text-[10px] text-zinc-500 font-mono">
+      <div className="mt-1 flex justify-between text-[11px] text-zinc-500 font-mono">
         <span>low {lo}</span>
         <span>high {hi}</span>
         <span>now {pts[pts.length - 1]}</span>
@@ -120,7 +120,7 @@ export const ThemeRadar: React.FC<Props> = ({ bank, attempts, onDrillTheme }) =>
   }
 
   return (
-    <div className="h-full overflow-y-auto bg-[#161512] p-5 lg:p-7">
+    <div className="h-full overflow-y-auto bg-[#161512] p-3.5 sm:p-5 lg:p-7">
       <div className="max-w-5xl mx-auto space-y-5">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
@@ -144,8 +144,8 @@ export const ThemeRadar: React.FC<Props> = ({ bank, attempts, onDrillTheme }) =>
         <div className="grid lg:grid-cols-[1.1fr_1fr] gap-4">
           <div className="rounded-2xl bg-[#1e1d1a] border border-white/[0.07] p-4">
             <div className="flex items-center justify-between mb-1">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">Accuracy by theme</span>
-              <span className="text-[10px] text-zinc-500 flex items-center gap-3">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">Accuracy by theme</span>
+              <span className="text-[11px] text-zinc-500 flex items-center gap-3">
                 <span className="flex items-center gap-1">
                   <span className="w-3 h-0.5 bg-[#81b64c]" /> you
                 </span>
@@ -163,14 +163,14 @@ export const ThemeRadar: React.FC<Props> = ({ bank, attempts, onDrillTheme }) =>
 
           <div className="space-y-4">
             <div className="rounded-2xl bg-[#1e1d1a] border border-white/[0.07] p-4 space-y-2">
-              <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 flex items-center gap-1.5">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400 flex items-center gap-1.5">
                 <TrendingUp className="w-3.5 h-3.5" /> Puzzle rating
               </div>
               <RatingSpark attempts={attempts} />
             </div>
             {weakest && (
               <div className="rounded-2xl bg-rose-500/[0.07] border border-rose-500/25 p-4 space-y-1.5">
-                <div className="text-[10px] font-bold uppercase tracking-wider text-rose-300 flex items-center gap-1.5">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-rose-300 flex items-center gap-1.5">
                   <Target className="w-3.5 h-3.5" /> Biggest leak
                 </div>
                 <div className="text-sm font-extrabold text-white">{themeLabel(weakest.theme)}</div>
@@ -185,7 +185,7 @@ export const ThemeRadar: React.FC<Props> = ({ bank, attempts, onDrillTheme }) =>
         </div>
 
         <div className="rounded-2xl bg-[#1e1d1a] border border-white/[0.07] overflow-hidden">
-          <div className="grid grid-cols-[1.4fr_1fr_90px_70px_70px_80px] gap-2 px-4 py-2 text-[10px] font-bold uppercase tracking-wider text-zinc-500 border-b border-white/[0.06]">
+          <div className="hidden md:grid grid-cols-[1.4fr_1fr_90px_70px_70px_80px] gap-2 px-4 py-2 text-[11px] font-bold uppercase tracking-wider text-zinc-500 border-b border-white/[0.06]">
             <span>Theme (weakest first)</span>
             <span>Accuracy</span>
             <span className="text-right">vs expected</span>
@@ -198,9 +198,17 @@ export const ThemeRadar: React.FC<Props> = ({ bank, attempts, onDrillTheme }) =>
             return (
               <div
                 key={s.theme}
-                className="grid grid-cols-[1.4fr_1fr_90px_70px_70px_80px] gap-2 px-4 py-2.5 items-center text-xs border-b border-white/[0.04] last:border-0"
+                className="flex flex-col gap-2 md:grid md:grid-cols-[1.4fr_1fr_90px_70px_70px_80px] md:gap-2 px-3.5 md:px-4 py-2.5 md:items-center text-xs border-b border-white/[0.04] last:border-0"
               >
-                <span className="font-semibold text-zinc-100 truncate">{themeLabel(s.theme)}</span>
+                <div className="flex items-center justify-between gap-2 md:contents">
+                  <span className="font-semibold text-zinc-100 truncate">{themeLabel(s.theme)}</span>
+                  <button
+                    onClick={() => onDrillTheme(s.theme)}
+                    className="md:hidden px-2.5 py-1 rounded-md bg-[#262522] hover:bg-[#33312d] text-[#9ad163] text-[11px] font-bold cursor-pointer shrink-0"
+                  >
+                    Drill
+                  </button>
+                </div>
                 <div className="flex items-center gap-2">
                   <div className="flex-1 h-1.5 rounded-full bg-[#161512] overflow-hidden">
                     <div
@@ -210,15 +218,24 @@ export const ThemeRadar: React.FC<Props> = ({ bank, attempts, onDrillTheme }) =>
                   </div>
                   <span className="font-mono text-zinc-300 w-9 text-right">{pct(s.accuracy)}</span>
                 </div>
-                <span className={`text-right font-mono font-bold ${tone}`}>
-                  {s.gap >= 0 ? '+' : ''}
-                  {Math.round(s.gap * 100)}%
-                </span>
-                <span className="text-right font-mono text-zinc-400">{s.attempts}</span>
-                <span className="text-right font-mono text-zinc-400">{secs(s.avgMs)}</span>
+                <div className="flex items-center justify-between text-xs md:contents">
+                  <span className={`md:text-right font-mono font-bold ${tone}`}>
+                    <span className="md:hidden text-zinc-500 font-sans font-normal mr-1">vs exp:</span>
+                    {s.gap >= 0 ? '+' : ''}
+                    {Math.round(s.gap * 100)}%
+                  </span>
+                  <span className="md:text-right font-mono text-zinc-400">
+                    <span className="md:hidden text-zinc-500 font-sans mr-1">tries:</span>
+                    {s.attempts}
+                  </span>
+                  <span className="md:text-right font-mono text-zinc-400">
+                    <span className="md:hidden text-zinc-500 font-sans mr-1">avg:</span>
+                    {secs(s.avgMs)}
+                  </span>
+                </div>
                 <button
                   onClick={() => onDrillTheme(s.theme)}
-                  className="justify-self-end px-2.5 py-1 rounded-md bg-[#262522] hover:bg-[#33312d] text-[#9ad163] text-[10px] font-bold cursor-pointer"
+                  className="hidden md:inline-flex justify-self-end px-2.5 py-1 rounded-md bg-[#262522] hover:bg-[#33312d] text-[#9ad163] text-[11px] font-bold cursor-pointer"
                 >
                   Drill
                 </button>
@@ -229,13 +246,13 @@ export const ThemeRadar: React.FC<Props> = ({ bank, attempts, onDrillTheme }) =>
 
         {untried.length > 0 && (
           <div className="rounded-2xl bg-[#1e1d1a] border border-white/[0.07] p-4 space-y-2">
-            <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">Not tried yet</div>
+            <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">Not tried yet</div>
             <div className="flex flex-wrap gap-1.5">
               {untried.map((t) => (
                 <button
                   key={t}
                   onClick={() => onDrillTheme(t)}
-                  className="px-2.5 py-1 rounded-md bg-[#262522] hover:bg-[#33312d] text-zinc-300 text-[11px] font-semibold cursor-pointer"
+                  className="px-2.5 py-1 rounded-md bg-[#262522] hover:bg-[#33312d] text-zinc-300 text-xs font-semibold cursor-pointer"
                 >
                   {themeLabel(t)}
                 </button>

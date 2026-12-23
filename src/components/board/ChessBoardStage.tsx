@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Chessground } from '@lichess-org/chessground';
 import type { Api } from '@lichess-org/chessground/api';
 import type { Key } from '@lichess-org/chessground/types';
@@ -6,6 +6,7 @@ import { Chess } from 'chess.js';
 import type { BoardTheme, Color } from '../../types/chess';
 import { analyzePawnGeometry, sqToCoords } from '../../analysis/pawnGeometry';
 import { analyzeBoardVision } from '../../analysis/boardVision';
+import { describePosition, describeSquare, stepSquare } from './boardText';
 
 export interface BoardArrow {
   from: string;
@@ -86,10 +87,20 @@ export const ChessBoardStage: React.FC<ChessBoardStageProps> = ({
     color: Color;
   } | null>(null);
 
-  // Compute legal destinations for Chessground
+  // Clear any open promotion dialog if the board position changes externally.
+  useEffect(() => {
+    setPendingPromotion(null);
+  }, [fen]);
+
+  // Compute legal destinations for Chessground (defensive try/catch prevents malformed FEN crashes)
   const { dests, turnColor, inCheck } = useMemo(() => {
-    const chess = new Chess(fen);
     const map = new Map<Key, Key[]>();
+    let chess: Chess;
+    try {
+      chess = new Chess(fen);
+    } catch {
+      return { dests: map, turnColor: 'white' as const, inCheck: false };
+    }
     const turn = chess.turn() as Color;
     const canMove =
       interactive &&
@@ -127,14 +138,89 @@ export const ChessBoardStage: React.FC<ChessBoardStageProps> = ({
     [fen, showBoardVision]
   );
 
+  // Turns a from/to pair (mouse, touch or keyboard) into a move, asking for a promotion if needed.
+  const commitMove = (orig: string, dest: string) => {
+    const chess = new Chess(fenRef.current);
+    const piece = chess.get(orig as never);
+    const target = chess.get(dest as never);
+    // King moved onto its own rook = castling; translate to the king's real destination.
+    if (piece?.type === 'k' && target?.type === 'r' && target.color === piece.color) {
+      onMoveRef.current?.(orig, (dest[0] === 'h' ? 'g' : 'c') + dest[1]);
+      return;
+    }
+    if (piece?.type === 'p' && dest[1] === (piece.color === 'w' ? '8' : '1')) {
+      setPendingPromotion({ from: orig, to: dest, color: piece.color });
+      return;
+    }
+    onMoveRef.current?.(orig, dest);
+  };
+  const commitMoveRef = useRef(commitMove);
+  commitMoveRef.current = commitMove;
+
+  // Keyboard play: arrows move a cursor, Enter picks up and drops a piece, typing "e4" jumps there.
+  const helpId = useId();
+  const usable = Boolean((interactive && onMove) || onSquareClick);
+  const [cursor, setCursor] = useState<string | null>(null);
+  const [picked, setPicked] = useState<string | null>(null);
+  const [spoken, setSpoken] = useState('');
+  const typedFile = useRef('');
+  const lastCursor = useRef<string | null>(null);
+
+  useEffect(() => setPicked(null), [fen]);
+
+  const moveCursor = (square: string) => {
+    lastCursor.current = square;
+    setCursor(square);
+    setSpoken(describeSquare(fen, square));
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.target !== e.currentTarget || e.ctrlKey || e.metaKey || e.altKey || !cursor) return;
+    let handled = true;
+    if (e.key.startsWith('Arrow')) {
+      moveCursor(stepSquare(cursor, e.key, orientation));
+    } else if (/^[a-h]$/i.test(e.key)) {
+      typedFile.current = e.key.toLowerCase();
+    } else if (/^[1-8]$/.test(e.key) && typedFile.current) {
+      moveCursor(typedFile.current + e.key);
+      typedFile.current = '';
+    } else if (e.key === 'Escape' && picked) {
+      setPicked(null);
+      setSpoken('Selection cleared');
+    } else if (e.key === 'Enter' || e.key === ' ') {
+      if (calculationLockMode || !(interactive && onMove)) {
+        onSquareClick?.(cursor);
+      } else if (picked && dests.get(picked as Key)?.includes(cursor as Key)) {
+        const from = picked;
+        setPicked(null);
+        setSpoken(`${from} to ${cursor}`);
+        commitMove(from, cursor);
+      } else if (dests.has(cursor as Key)) {
+        setPicked(cursor);
+        setSpoken(`${describeSquare(fen, cursor)} selected. Can move to ${dests.get(cursor as Key)!.join(', ')}`);
+      } else {
+        setPicked(null);
+        setSpoken(`${describeSquare(fen, cursor)}. No legal move from here.`);
+      }
+    } else {
+      handled = false;
+    }
+    // Keep page shortcuts (move scrubbing, auto-play) from reacting to keys used on the board.
+    if (handled) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  };
+
   // Mount Chessground once
   useEffect(() => {
     if (!boardRef.current) return;
+    const animate = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const api = Chessground(boardRef.current, {
       fen,
       orientation,
       coordinates: true,
-      animation: { enabled: true, duration: 180 },
+      animation: { enabled: animate, duration: 180 },
       highlight: { lastMove: true, check: true },
       draggable: { enabled: true, showGhost: true },
       drawable: { enabled: true, visible: true },
@@ -154,30 +240,24 @@ export const ChessBoardStage: React.FC<ChessBoardStageProps> = ({
           after: (orig, dest) => {
             setSyncTick((t) => t + 1);
             if (calcLockRef.current) return;
-            const chess = new Chess(fenRef.current);
-            const piece = chess.get(orig as any);
-            // King moved onto its own rook = castling; translate to the king's real destination.
-            const target = chess.get(dest as any);
-            if (piece?.type === 'k' && target?.type === 'r' && target.color === piece.color) {
-              const castleTo = (dest[0] === 'h' ? 'g' : 'c') + dest[1];
-              onMoveRef.current?.(orig, castleTo);
-              return;
-            }
-            const isPromo =
-              piece?.type === 'p' &&
-              ((piece.color === 'w' && dest[1] === '8') ||
-                (piece.color === 'b' && dest[1] === '1'));
-
-            if (isPromo) {
-              setPendingPromotion({ from: orig, to: dest, color: piece.color });
-              return;
-            }
-            onMoveRef.current?.(orig, dest);
+            commitMoveRef.current(orig, dest);
           },
         },
       },
     });
     cgRef.current = api;
+
+    // Your own click-to-move lands at once, like a dropped piece: the glide eases in so slowly that
+    // nothing seems to happen for two frames. Replies, scrubbing and playback still glide.
+    const board = boardRef.current;
+    const ownInput = () => {
+      api.state.animation.enabled = false;
+      window.setTimeout(() => {
+        api.state.animation.enabled = animate;
+      });
+    };
+    board.addEventListener('mousedown', ownInput, { capture: true });
+    board.addEventListener('touchstart', ownInput, { capture: true, passive: true });
 
     const ro = new ResizeObserver(() => {
       api.redrawAll();
@@ -186,6 +266,8 @@ export const ChessBoardStage: React.FC<ChessBoardStageProps> = ({
 
     return () => {
       ro.disconnect();
+      board.removeEventListener('mousedown', ownInput, { capture: true });
+      board.removeEventListener('touchstart', ownInput, { capture: true });
       api.destroy();
       cgRef.current = null;
     };
@@ -231,13 +313,35 @@ export const ChessBoardStage: React.FC<ChessBoardStageProps> = ({
 
   return (
     <div
+      role="group"
+      aria-roledescription="chess board"
+      aria-label={usable ? 'Chess board. Arrow keys to move, Enter to pick up and place a piece.' : 'Chess board'}
+      aria-describedby={helpId}
+      tabIndex={usable ? 0 : undefined}
+      onKeyDown={handleKeyDown}
+      onFocus={(e) => {
+        if (e.target === e.currentTarget) moveCursor(lastCursor.current ?? (orientation === 'white' ? 'e2' : 'e7'));
+      }}
+      onBlur={() => {
+        setCursor(null);
+        setPicked(null);
+      }}
+      // Mouse play must not take keyboard focus, or arrow keys would stop scrubbing the move list.
+      onMouseDown={(e) => e.preventDefault()}
       className={`relative aspect-square w-full select-none rounded-md overflow-hidden shadow-[0_10px_35px_rgba(0,0,0,0.55)] ring-1 ring-white/10 board-theme-${theme}`}
     >
-      <div ref={boardRef} className="w-full h-full" />
+      <div ref={boardRef} aria-hidden="true" className="w-full h-full" />
+      <p id={helpId} className="sr-only">
+        {describePosition(fen)}
+      </p>
+      <p aria-live="polite" className="sr-only">
+        {spoken}
+      </p>
 
       {/* Deterministic SVG Overlay Layer (Rule of the Square, Opposition, Board Vision X-Ray, Ghost Calc Arrows) */}
       <svg
         viewBox="0 0 800 800"
+        aria-hidden="true"
         className="pointer-events-none absolute inset-0 h-full w-full z-20"
       >
         <defs>
@@ -301,6 +405,25 @@ export const ChessBoardStage: React.FC<ChessBoardStageProps> = ({
             />
           );
         })}
+
+        {/* Keyboard cursor and picked-up piece */}
+        {picked && (
+          <rect {...squareToSvgRect(picked, orientation)} width={100} height={100} fill="#81b64c" fillOpacity={0.45} />
+        )}
+        {picked &&
+          dests.get(picked as Key)?.map((sq) => {
+            const c = squareToSvgCenter(sq, orientation);
+            return <circle key={`kd-${sq}`} cx={c.x} cy={c.y} r={16} fill="#161512" fillOpacity={0.35} />;
+          })}
+        {cursor && (() => {
+          const { x, y } = squareToSvgRect(cursor, orientation);
+          return (
+            <>
+              <rect x={x + 5} y={y + 5} width={90} height={90} fill="none" stroke="#161512" strokeWidth={10} />
+              <rect x={x + 5} y={y + 5} width={90} height={90} fill="none" stroke="#fde047" strokeWidth={5} />
+            </>
+          );
+        })()}
 
         {/* Pawn Race Geometry Overlay */}
         {pawnGeo && (
@@ -520,23 +643,30 @@ export const ChessBoardStage: React.FC<ChessBoardStageProps> = ({
       {/* Promotion Picker Modal */}
       {pendingPromotion && (
         <div
-          className="absolute inset-0 z-30 flex items-center justify-center bg-black/55 backdrop-blur-[2px]"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Promote pawn"
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') cancelPromotion();
+          }}
+          className="absolute inset-0 z-30 flex items-center justify-center bg-black/55 backdrop-blur-[2px] p-3"
           onClick={cancelPromotion}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="rounded-xl bg-[#262522] border border-white/15 p-4 shadow-2xl">
-            <div className="text-xs font-semibold uppercase tracking-wider text-zinc-400 mb-3 text-center">
+            className="rounded-xl bg-[#262522] border border-white/15 p-3.5 sm:p-4 shadow-2xl max-w-full">
+            <div className="text-xs font-semibold uppercase tracking-wider text-zinc-400 mb-2.5 sm:mb-3 text-center">
               Promote Pawn
             </div>
-            <div className="flex gap-2">
-              {(['q', 'r', 'b', 'n'] as const).map((p) => {
+            <div className="grid grid-cols-2 sm:flex gap-2">
+              {(['q', 'r', 'b', 'n'] as const).map((p, idx) => {
                 const labels = { q: '♕ Queen', r: '♖ Rook', b: '♗ Bishop', n: '♘ Knight' };
                 return (
                   <button
                     key={p}
+                    autoFocus={idx === 0}
                     onClick={() => handlePromotionChoice(p)}
-                    className="px-3.5 py-2.5 rounded-lg bg-[#33312d] hover:bg-[#81b64c] hover:text-zinc-950 font-semibold text-sm transition cursor-pointer"
+                    className="px-3.5 py-2.5 rounded-lg bg-[#33312d] hover:bg-[#81b64c] hover:text-zinc-950 font-semibold text-sm transition cursor-pointer whitespace-nowrap"
                   >
                     {labels[p]}
                   </button>

@@ -5,7 +5,8 @@ import { isValidAccount, resetAccountBaseline } from '../dashboard/accountProgre
 import type { BoardTheme } from '../../types/chess';
 import { UpdaterCard } from './UpdaterCard';
 import { LichessTokenCard } from './LichessTokenCard';
-import { db, exportAllData, importAllData } from '../../db/database';
+import { clearAllLocalData, exportAllData, importAllData } from '../../db/database';
+import { reloadReplyStore, resetReplyStore } from '../openings/replyStore';
 import { StorageCard } from './StorageCard';
 import { AboutCard } from './AboutCard';
 
@@ -32,25 +33,31 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onDataChanged }) => 
     setDefaultAccount,
   } = useAppStore();
 
-  const [statusMsg, setStatusMsg] = useState('');
+  const [statusMsg, setStatusMsg] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
   const [acctSite, setAcctSite] = useState<AccountSite>(() => defaultAccount?.site ?? 'chesscom');
   const [acctUser, setAcctUser] = useState(() => defaultAccount?.username ?? '');
-  const [acctMsg, setAcctMsg] = useState('');
+  const [acctMsg, setAcctMsg] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
 
   const handleSaveAccount = (e: React.FormEvent) => {
     e.preventDefault();
     const candidate = { site: acctSite, username: acctUser.trim() };
     if (!candidate.username) {
       setDefaultAccount(null);
-      setAcctMsg('Default account cleared.');
+      setAcctMsg({ kind: 'ok', text: 'Default account cleared.' });
       return;
     }
     if (!isValidAccount(candidate)) {
-      setAcctMsg(`Enter a valid ${acctSite === 'lichess' ? 'Lichess' : 'Chess.com'} username.`);
+      setAcctMsg({
+        kind: 'error',
+        text: `Enter a valid ${acctSite === 'lichess' ? 'Lichess' : 'Chess.com'} username.`,
+      });
       return;
     }
     setDefaultAccount(candidate);
-    setAcctMsg(`Saved @${candidate.username} (${acctSite === 'lichess' ? 'Lichess' : 'Chess.com'}) as your default account.`);
+    setAcctMsg({
+      kind: 'ok',
+      text: `Saved @${candidate.username} (${acctSite === 'lichess' ? 'Lichess' : 'Chess.com'}) as your default account.`,
+    });
   };
 
   const handleExport = async () => {
@@ -61,55 +68,67 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onDataChanged }) => 
     a.href = url;
     a.download = `knightforge-backup-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     try {
       localStorage.setItem('kf-last-export-at', String(Date.now()));
     } catch {
       /* storage blocked */
     }
-    setStatusMsg('Backup JSON downloaded.');
+    setStatusMsg({ kind: 'ok', text: 'Backup JSON downloaded.' });
   };
+
+  const MAX_BACKUP_BYTES = 250 * 1024 * 1024;
 
   const handleImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
+      if (file.size > MAX_BACKUP_BYTES) {
+        throw new Error('Backup file is too large (max 250 MB).');
+      }
       const text = await file.text();
       await importAllData(text);
+      await reloadReplyStore();
       onDataChanged();
-      setStatusMsg('Progress & custom drills restored successfully!');
+      setStatusMsg({ kind: 'ok', text: 'Backup restored. It was merged with the progress already on this device.' });
     } catch (error) {
-      setStatusMsg(error instanceof Error ? error.message : 'Could not restore this backup.');
+      setStatusMsg({
+        kind: 'error',
+        text: error instanceof Error ? error.message : 'Could not restore this backup.',
+      });
     } finally {
       e.target.value = '';
     }
   };
 
   const handleResetAll = async () => {
-    if (!window.confirm('Reset all local drill progress, custom FENs, and Nemesis cards?')) return;
-    await Promise.all([
-      db.nemesisCards.clear(),
-      db.drillProgress.clear(),
-      db.customSituations.clear(),
-      db.customRepertoires.clear(),
-      db.activityLog.clear(),
-    ]);
+    if (
+      !window.confirm(
+        'Erase ALL local KnightForge data? This clears drills, reviewed games, archives, My Mistakes, opening progress, linked account, and Lichess token.'
+      )
+    ) {
+      return;
+    }
+    await clearAllLocalData();
+    resetReplyStore();
+    setDefaultAccount(null);
+    setAcctUser('');
     onDataChanged();
-    setStatusMsg('All local training data cleared.');
+    setStatusMsg({ kind: 'ok', text: 'All local KnightForge data and tokens cleared.' });
   };
 
   return (
-    <div className="h-full overflow-y-auto bg-[#161512] p-6 lg:p-10">
-      <div className="max-w-2xl mx-auto space-y-6">
+    <div className="h-full overflow-y-auto bg-[#161512] p-3.5 sm:p-6 lg:p-10">
+      <div className="max-w-2xl mx-auto space-y-5 sm:space-y-6">
         <div>
-          <h1 className="text-2xl font-extrabold text-white tracking-tight">Settings</h1>
+          <h1 className="text-xl sm:text-2xl font-extrabold text-white tracking-tight">Settings</h1>
           <p className="text-xs text-zinc-400 mt-1">
             All preferences and training history stay 100% locally on your device.
           </p>
         </div>
 
         {/* Default Chess Account */}
-        <div className="rounded-2xl bg-[#1f1e1a] border border-white/[0.07] p-5 space-y-3">
+        <div className="rounded-2xl bg-[#1f1e1a] border border-white/[0.07] p-4 sm:p-5 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <div>
               <h2 className="text-sm font-bold text-white flex items-center gap-2">
@@ -140,7 +159,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onDataChanged }) => 
               onChange={(e) => setAcctUser(e.target.value)}
               placeholder={acctSite === 'lichess' ? 'Lichess username' : 'Chess.com username'}
               spellCheck={false}
-              className="flex-1 min-w-[180px] rounded-xl bg-[#161512] border border-white/10 px-3 py-2 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-[#81b64c]"
+              className="w-full sm:w-auto sm:flex-1 min-w-0 sm:min-w-[180px] rounded-xl bg-[#161512] border border-white/10 px-3 py-2 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-[#81b64c]"
             />
             <button
               type="submit"
@@ -153,7 +172,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onDataChanged }) => 
                 type="button"
                 onClick={() => {
                   resetAccountBaseline(defaultAccount);
-                  setAcctMsg('Progression baseline reset to today.');
+                  setAcctMsg({ kind: 'ok', text: 'Progression baseline reset to today.' });
                 }}
                 className="px-3 py-2 rounded-xl bg-[#2c2a26] hover:bg-[#383631] text-zinc-300 text-xs font-semibold cursor-pointer"
               >
@@ -161,11 +180,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onDataChanged }) => 
               </button>
             )}
           </form>
-          {acctMsg && <p className="text-xs text-[#9ad163]">{acctMsg}</p>}
+          {acctMsg && (
+            <p className={`text-xs ${acctMsg.kind === 'error' ? 'text-rose-400' : 'text-[#9ad163]'}`}>
+              {acctMsg.text}
+            </p>
+          )}
         </div>
 
         {/* Board Theme Picker */}
-        <div className="rounded-2xl bg-[#1f1e1a] border border-white/[0.07] p-5 space-y-3">
+        <div className="rounded-2xl bg-[#1f1e1a] border border-white/[0.07] p-4 sm:p-5 space-y-3">
           <h2 className="text-sm font-bold text-white">Board Theme</h2>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             {THEMES.map((t) => {
@@ -186,7 +209,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onDataChanged }) => 
                     <div style={{ background: t.dark }} />
                     <div style={{ background: t.light }} />
                   </div>
-                  <div className="text-[11px] font-semibold text-zinc-200 flex items-center justify-between">
+                  <div className="text-xs font-semibold text-zinc-200 flex items-center justify-between">
                     <span className="truncate">{t.label}</span>
                     {active && <Check className="w-3.5 h-3.5 text-[#81b64c] shrink-0" />}
                   </div>
@@ -197,9 +220,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onDataChanged }) => 
         </div>
 
         {/* Audio & Display Toggles */}
-        <div className="rounded-2xl bg-[#1f1e1a] border border-white/[0.07] p-5 space-y-4">
-          <div className="flex items-center justify-between">
-            <div>
+        <div className="rounded-2xl bg-[#1f1e1a] border border-white/[0.07] p-4 sm:p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0 flex-1">
               <div className="text-sm font-bold text-white">Tactile Board Audio</div>
               <div className="text-xs text-zinc-400">
                 Synthesized wood move, capture, check, and promotion cues
@@ -207,7 +230,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onDataChanged }) => 
             </div>
             <button
               onClick={() => setSoundEnabled(!soundEnabled)}
-              className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer ${
+              aria-pressed={soundEnabled}
+              className={`shrink-0 px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer ${
                 soundEnabled
                   ? 'bg-[#81b64c]/20 text-[#9ad163] border border-[#81b64c]/40'
                   : 'bg-[#2b2a26] text-zinc-400 border border-white/10'
@@ -218,8 +242,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onDataChanged }) => 
             </button>
           </div>
 
-          <div className="flex items-center justify-between border-t border-white/[0.06] pt-4">
-            <div>
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.06] pt-4">
+            <div className="min-w-0 flex-1">
               <div className="text-sm font-bold text-white">Evaluation Bar</div>
               <div className="text-xs text-zinc-400">
                 Show live Stockfish 19 win-probability bar beside the board
@@ -227,7 +251,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onDataChanged }) => 
             </div>
             <button
               onClick={() => setShowEvalBar(!showEvalBar)}
-              className={`px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer ${
+              aria-pressed={showEvalBar}
+              className={`shrink-0 px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer ${
                 showEvalBar
                   ? 'bg-[#81b64c]/20 text-[#9ad163] border border-[#81b64c]/40'
                   : 'bg-[#2b2a26] text-zinc-400 border border-white/10'
@@ -244,10 +269,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onDataChanged }) => 
         <AboutCard />
 
         {/* Data Ownership */}
-        <div className="rounded-2xl bg-[#1f1e1a] border border-white/[0.07] p-5 space-y-3">
+        <div className="rounded-2xl bg-[#1f1e1a] border border-white/[0.07] p-4 sm:p-5 space-y-3">
           <h2 className="text-sm font-bold text-white">Local Data Backup</h2>
           <p className="text-xs text-zinc-400">
-            Export or restore your Nemesis Deck, custom FEN scenarios, imported PGNs, and drill progress.
+            Export everything saved in this browser, or restore a backup. Restoring adds to your progress and never replaces it.
           </p>
           <div className="flex flex-wrap gap-2.5 pt-1">
             <button
@@ -256,18 +281,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onDataChanged }) => 
             >
               <Download className="w-4 h-4" /> Export JSON Backup
             </button>
-            <label className="px-4 py-2 rounded-xl bg-[#2c2a26] hover:bg-[#383631] text-zinc-100 text-xs font-semibold flex items-center gap-1.5 cursor-pointer">
+            <label className="px-4 py-2 rounded-xl bg-[#2c2a26] hover:bg-[#383631] text-zinc-100 text-xs font-semibold flex items-center gap-1.5 cursor-pointer focus-within:ring-2 focus-within:ring-[#81b64c]">
               <Upload className="w-4 h-4" /> Restore Backup
-              <input type="file" accept=".json" onChange={handleImport} className="hidden" />
+              <input type="file" accept=".json" onChange={handleImport} className="sr-only" />
             </label>
             <button
               onClick={handleResetAll}
-              className="px-4 py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-300 text-xs font-semibold flex items-center gap-1.5 cursor-pointer ml-auto"
+              className="px-4 py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-300 text-xs font-semibold flex items-center gap-1.5 cursor-pointer sm:ml-auto"
             >
               <Trash2 className="w-4 h-4" /> Reset All Data
             </button>
           </div>
-          {statusMsg && <p className="text-xs text-[#9ad163] pt-1">{statusMsg}</p>}
+          {statusMsg && (
+            <p className={`text-xs pt-1 ${statusMsg.kind === 'error' ? 'text-rose-400' : 'text-[#9ad163]'}`}>
+              {statusMsg.text}
+            </p>
+          )}
         </div>
       </div>
     </div>

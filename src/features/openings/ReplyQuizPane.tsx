@@ -125,7 +125,7 @@ export const ReplyQuizPane: React.FC<{
       </div>
 
       <div className="space-y-3 min-w-0">
-        <div className="flex items-center justify-between text-[11px] text-zinc-400">
+        <div className="flex items-center justify-between text-xs text-zinc-400">
           <span className="font-bold uppercase tracking-wider text-[#9ad163]">{q.title}</span>
           <span>
             Question {idx + 1} of {questions.length}

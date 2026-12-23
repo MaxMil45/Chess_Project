@@ -26,9 +26,9 @@ export const TAG_TIP: Record<MistakeTag, string> = {
   'missed-forcing': 'Make a habit of listing checks, captures and threats for both sides.',
   'time-trouble': 'Spend less time early on easy moves so you keep a buffer late.',
   'king-safety': 'Castle early and avoid pushing pawns in front of your castled king without a concrete reason.',
-  'piece-activity': 'Ask "which of my pieces is doing the least?" — put rooks on open files and centralize minor pieces.',
+  'piece-activity': 'Ask which of your pieces is doing the least, then improve that one. In an endgame it is often the king.',
   'pawn-structure': 'Avoid creating isolated or doubled pawns needlessly, and look for central pawn breaks (c4/c5/d5/e5/f4).',
-  'bad-trade': 'Don’t trade just to trade — keep your active pieces and bishop pair unless the trade clearly helps you.',
+  'bad-trade': 'Don’t trade just to trade. Keep your active pieces and bishop pair unless the trade clearly helps you.',
   'missed-plan': 'Before moving, ask "what is my opponent threatening?" (prophylaxis) and compare their plan with yours.',
   positional: 'Compare piece activity, king safety, and pawn breaks with the engine’s choice.',
 };
@@ -135,17 +135,24 @@ export function summarize(moves: AnalyzedMove[], userColor: Color): GameSummary 
   };
 }
 
+/** The player's move that cost the most, if any cost enough to matter. */
+export function turningMove(moves: AnalyzedMove[], userColor: Color): AnalyzedMove | null {
+  return (
+    moves
+      .filter((m) => m.color === userColor && (isSerious(m) || (m.winProbDrop ?? 0) >= 12))
+      .sort((a, b) => (b.winProbDrop ?? 0) - (a.winProbDrop ?? 0))[0] ?? null
+  );
+}
+
 /** One-line headline for the game's turning point. */
 export function turningPoint(moves: AnalyzedMove[], userColor: Color): string | null {
-  const worst = moves
-    .filter((m) => m.color === userColor && (m.winProbDrop ?? 0) >= 12)
-    .sort((a, b) => (b.winProbDrop ?? 0) - (a.winProbDrop ?? 0))[0];
+  const worst = turningMove(moves, userColor);
   if (!worst) return null;
   const n = Math.ceil(worst.ply / 2);
   const before = Math.round(worst.winProbBefore ?? 50);
   const after = Math.round(worst.winProbAfter ?? 50);
   const verb = before >= 60 ? 'You were doing well, then' : before <= 40 ? 'You were struggling, and' : 'The game was balanced, then';
-  return `${verb} move ${n} (${worst.san}) dropped your winning chances from ${before}% to ${after}%.`;
+  return `${verb} move ${n} (${worst.san}) cut your winning chances from ${before}% to ${after}%.`;
 }
 
 export interface Patterns {

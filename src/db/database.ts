@@ -1,4 +1,9 @@
 import Dexie, { type EntityTable } from 'dexie';
+import type { Chess } from 'chess.js';
+import { scheduleNextReview, type ReviewGrade } from '../analysis/spacedRepetition';
+import { clearEvalCache } from './evalCache';
+import { exportLocalProgress, importLocalProgress } from './localProgress';
+import { mergeByKey, mergeCard, mergeDay, mergeDrill, mergeGame, mergeReplyCard, newAttempts, positionKey } from './mergeBackup';
 import type {
   ActivityDay,
   DrillProgress,
@@ -104,13 +109,16 @@ export function getTodayDateKey(date = new Date()): string {
 
 export async function logDailyActivity(increment = 1): Promise<void> {
   const key = getTodayDateKey();
-  const existing = await db.activityLog.get(key);
-  await db.activityLog.put({
-    dateKey: key,
-    drillsCompleted: (existing?.drillsCompleted ?? 0) + increment,
-    visionBestCoord: existing?.visionBestCoord,
-    visionBestSquare: existing?.visionBestSquare,
-    visionBestSniper: existing?.visionBestSniper,
+  await db.transaction('rw', db.activityLog, async () => {
+    const existing = await db.activityLog.get(key);
+    await db.activityLog.put({
+      dateKey: key,
+      drillsCompleted: (existing?.drillsCompleted ?? 0) + increment,
+      visionBestCoord: existing?.visionBestCoord,
+      visionBestSquare: existing?.visionBestSquare,
+      visionBestSniper: existing?.visionBestSniper,
+      tacticsBestSurvival: existing?.tacticsBestSurvival,
+    });
   });
 }
 
@@ -119,24 +127,27 @@ export async function recordVisionScore(
   score: number
 ): Promise<void> {
   const key = getTodayDateKey();
-  const existing = await db.activityLog.get(key);
-  const next: ActivityDay = {
-    dateKey: key,
-    drillsCompleted: (existing?.drillsCompleted ?? 0) + 1,
-    visionBestCoord:
-      mode === 'coord'
-        ? Math.max(existing?.visionBestCoord ?? 0, score)
-        : existing?.visionBestCoord,
-    visionBestSquare:
-      mode === 'square'
-        ? Math.max(existing?.visionBestSquare ?? 0, score)
-        : existing?.visionBestSquare,
-    visionBestSniper:
-      mode === 'sniper'
-        ? Math.max(existing?.visionBestSniper ?? 0, score)
-        : existing?.visionBestSniper,
-  };
-  await db.activityLog.put(next);
+  await db.transaction('rw', db.activityLog, async () => {
+    const existing = await db.activityLog.get(key);
+    const next: ActivityDay = {
+      dateKey: key,
+      drillsCompleted: (existing?.drillsCompleted ?? 0) + 1,
+      visionBestCoord:
+        mode === 'coord'
+          ? Math.max(existing?.visionBestCoord ?? 0, score)
+          : existing?.visionBestCoord,
+      visionBestSquare:
+        mode === 'square'
+          ? Math.max(existing?.visionBestSquare ?? 0, score)
+          : existing?.visionBestSquare,
+      visionBestSniper:
+        mode === 'sniper'
+          ? Math.max(existing?.visionBestSniper ?? 0, score)
+          : existing?.visionBestSniper,
+      tacticsBestSurvival: existing?.tacticsBestSurvival,
+    };
+    await db.activityLog.put(next);
+  });
 }
 
 export async function computeCurrentStreak(rows?: ActivityDay[]): Promise<number> {
@@ -161,18 +172,20 @@ export const db = new ChessDojoDB();
 
 export async function recordTacticsSurvivalScore(score: number): Promise<void> {
   const key = getTodayDateKey();
-  const existing = await db.activityLog.get(key);
-  await db.activityLog.put({
-    dateKey: key,
-    drillsCompleted: (existing?.drillsCompleted ?? 0) + 1,
-    visionBestCoord: existing?.visionBestCoord,
-    visionBestSquare: existing?.visionBestSquare,
-    visionBestSniper: existing?.visionBestSniper,
-    tacticsBestSurvival: Math.max(existing?.tacticsBestSurvival ?? 0, score),
+  await db.transaction('rw', db.activityLog, async () => {
+    const existing = await db.activityLog.get(key);
+    await db.activityLog.put({
+      dateKey: key,
+      drillsCompleted: (existing?.drillsCompleted ?? 0) + 1,
+      visionBestCoord: existing?.visionBestCoord,
+      visionBestSquare: existing?.visionBestSquare,
+      visionBestSniper: existing?.visionBestSniper,
+      tacticsBestSurvival: Math.max(existing?.tacticsBestSurvival ?? 0, score),
+    });
   });
 }
 
-export async function addNemesisMistake(params: {
+export interface MistakeParams {
   fen: string;
   playerColor: 'w' | 'b';
   bestMoveUci: string;
@@ -186,33 +199,10 @@ export async function addNemesisMistake(params: {
   tags?: MistakeTag[];
   sourceModule: NemesisSource;
   sourceTitle: string;
-}): Promise<NemesisCard> {
-  // Deduplicate by position (first 4 FEN fields)
-  const fenKey = params.fen.split(' ').slice(0, 4).join(' ');
-  const existing = await db.nemesisCards.toArray();
-  const match = existing.find(
-    (c) => c.fen.split(' ').slice(0, 4).join(' ') === fenKey
-  );
+}
 
-  const now = Date.now();
-  if (match) {
-    const updated: NemesisCard = {
-      ...match,
-      yourBadMoveSan: params.yourBadMoveSan,
-      yourBadMoveUci: params.yourBadMoveUci ?? match.yourBadMoveUci,
-      bestPv: params.bestPv ?? match.bestPv,
-      replyPv: params.replyPv ?? match.replyPv,
-      why: params.why ?? match.why,
-      tags: params.tags ?? match.tags,
-      winProbDrop: Math.max(match.winProbDrop, Math.round(params.winProbDrop)),
-      dueAt: now,
-      lapses: match.lapses + 1,
-    };
-    await db.nemesisCards.put(updated);
-    return updated;
-  }
-
-  const card: NemesisCard = {
+function newCard(params: MistakeParams, now: number): NemesisCard {
+  return {
     id: `nem-${now}-${Math.random().toString(36).slice(2, 7)}`,
     fen: params.fen,
     playerColor: params.playerColor,
@@ -234,42 +224,96 @@ export async function addNemesisMistake(params: {
     reps: 0,
     lapses: 0,
   };
+}
 
-  await db.nemesisCards.put(card);
-  return card;
+/** Saves a mistake for review. Making the same mistake again counts as forgetting it. */
+export async function addNemesisMistake(params: MistakeParams): Promise<NemesisCard> {
+  const key = positionKey(params.fen);
+  return db.transaction('rw', db.nemesisCards, async () => {
+    const existing = await db.nemesisCards.toArray();
+    const match = existing.find((c) => positionKey(c.fen) === key);
+    const now = Date.now();
+    const card: NemesisCard = match
+      ? {
+          ...match,
+          ...scheduleNextReview(match, 'again', now),
+          yourBadMoveSan: params.yourBadMoveSan,
+          yourBadMoveUci: params.yourBadMoveUci ?? match.yourBadMoveUci,
+          bestPv: params.bestPv ?? match.bestPv,
+          replyPv: params.replyPv ?? match.replyPv,
+          why: params.why ?? match.why,
+          tags: params.tags ?? match.tags,
+          winProbDrop: Math.max(match.winProbDrop, Math.round(params.winProbDrop)),
+          dueAt: now,
+        }
+      : newCard(params, now);
+    await db.nemesisCards.put(card);
+    return card;
+  });
+}
+
+/**
+ * Saves mistakes found by a game review. Positions already in the deck keep their schedule, so
+ * re-analysing the same game never resets progress. Returns how many were new.
+ */
+export async function addReviewMistakes(list: MistakeParams[]): Promise<number> {
+  return db.transaction('rw', db.nemesisCards, async () => {
+    const seen = new Set((await db.nemesisCards.toArray()).map((c) => positionKey(c.fen)));
+    let added = 0;
+    for (const params of list) {
+      const key = positionKey(params.fen);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      await db.nemesisCards.put(newCard(params, Date.now()));
+      added++;
+    }
+    return added;
+  });
+}
+
+/** Schedules the saved mistake for this position, if there is one. */
+export async function gradeMistake(fen: string, grade: ReviewGrade): Promise<void> {
+  const key = positionKey(fen);
+  await db.transaction('rw', db.nemesisCards, async () => {
+    const card = (await db.nemesisCards.toArray()).find((c) => positionKey(c.fen) === key);
+    if (card) await db.nemesisCards.put({ ...card, ...scheduleNextReview(card, grade) });
+  });
 }
 
 export async function recordDrillAttempt(params: {
   drillId: string;
-  module: 'situations' | 'pawn-races' | 'openings' | 'tactics' | 'middlegame';
+  module: 'basics' | 'situations' | 'pawn-races' | 'openings' | 'tactics' | 'middlegame';
   solved: boolean;
   tier?: 1 | 2 | 3 | 4;
   accuracy?: number;
 }): Promise<DrillProgress> {
-  const existing = await db.drillProgress.get(params.drillId);
-  const completedTiers = new Set<1 | 2 | 3 | 4>(existing?.completedTiers ?? []);
-  if (params.solved && params.tier) {
-    completedTiers.add(params.tier);
-  }
+  const next = await db.transaction('rw', db.drillProgress, async () => {
+    const existing = await db.drillProgress.get(params.drillId);
+    const completedTiers = new Set<1 | 2 | 3 | 4>(existing?.completedTiers ?? []);
+    if (params.solved && params.tier) {
+      completedTiers.add(params.tier);
+    }
 
-  const next: DrillProgress = {
-    drillId: params.drillId,
-    module: params.module,
-    completedTiers: Array.from(completedTiers).sort(),
-    attempts: (existing?.attempts ?? 0) + 1,
-    solves: (existing?.solves ?? 0) + (params.solved ? 1 : 0),
-    bestAccuracy:
-      params.accuracy !== undefined
-        ? Math.max(existing?.bestAccuracy ?? 0, params.accuracy)
-        : existing?.bestAccuracy,
-    lastPlayedAt: Date.now(),
-    dueAt: existing?.dueAt,
-    intervalDays: existing?.intervalDays,
-    easeFactor: existing?.easeFactor,
-    reps: existing?.reps,
-  };
+    const row: DrillProgress = {
+      drillId: params.drillId,
+      module: params.module,
+      completedTiers: Array.from(completedTiers).sort(),
+      attempts: (existing?.attempts ?? 0) + 1,
+      solves: (existing?.solves ?? 0) + (params.solved ? 1 : 0),
+      bestAccuracy:
+        params.accuracy !== undefined
+          ? Math.max(existing?.bestAccuracy ?? 0, params.accuracy)
+          : existing?.bestAccuracy,
+      lastPlayedAt: Date.now(),
+      dueAt: existing?.dueAt,
+      intervalDays: existing?.intervalDays,
+      easeFactor: existing?.easeFactor,
+      reps: existing?.reps,
+    };
 
-  await db.drillProgress.put(next);
+    await db.drillProgress.put(row);
+    return row;
+  });
   if (params.solved) {
     await logDailyActivity(1);
   }
@@ -300,6 +344,7 @@ export async function exportAllData(): Promise<string> {
   ]);
   return JSON.stringify(
     {
+      // Still version 4: `localProgress` is optional, so older desktop builds can read this file.
       version: 4,
       exportedAt: new Date().toISOString(),
       nemesisCards,
@@ -311,14 +356,22 @@ export async function exportAllData(): Promise<string> {
       puzzleAttempts,
       replyCards,
       replyChoices,
-    },
-    null,
-    2
+      localProgress: exportLocalProgress(),
+    }
   );
 }
 
+const MAX_BACKUP_ROWS = 250_000;
+
+/** Restores a backup by merging it into this device's data. Existing progress is never reduced. */
 export async function importAllData(jsonText: string): Promise<void> {
-  const parsed: unknown = JSON.parse(jsonText);
+  ChessRules ??= (await import('chess.js')).Chess;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(jsonText);
+  } catch {
+    throw new Error('That file is not a KnightForge backup. Nothing was changed.');
+  }
   if (!isRecord(parsed)) throw new Error('Backup must be a JSON object.');
   if (
     'version' in parsed &&
@@ -348,10 +401,17 @@ export async function importAllData(jsonText: string): Promise<void> {
     if (!(key in parsed)) continue;
     foundTable = true;
     const value = parsed[key];
-    if (!Array.isArray(value) || !value.every((item) => isValidBackupRow(key, item))) {
-      throw new Error(`Backup contains invalid ${key} data.`);
+    if (!Array.isArray(value) || value.length > MAX_BACKUP_ROWS) {
+      throw new Error(`Backup contains invalid or oversized ${key} data.`);
     }
-    rows[key] = value;
+    const cleanRows: Record<string, unknown>[] = [];
+    for (const item of value) {
+      if (!isValidBackupRow(key, item)) {
+        throw new Error(`Backup contains invalid ${key} data.`);
+      }
+      cleanRows.push(stripDangerousKeys(item));
+    }
+    rows[key] = cleanRows;
   }
 
   if (!foundTable) throw new Error('Backup contains no restorable data.');
@@ -371,17 +431,69 @@ export async function importAllData(jsonText: string): Promise<void> {
       db.replyChoices,
     ],
     async () => {
-      if (rows.nemesisCards) await db.nemesisCards.bulkPut(rows.nemesisCards as never[]);
-      if (rows.drillProgress) await db.drillProgress.bulkPut(rows.drillProgress as never[]);
-      if (rows.customSituations) await db.customSituations.bulkPut(rows.customSituations as never[]);
-      if (rows.customRepertoires) await db.customRepertoires.bulkPut(rows.customRepertoires as never[]);
-      if (rows.activityLog) await db.activityLog.bulkPut(rows.activityLog as never[]);
-      if (rows.reviewedGames) await db.reviewedGames.bulkPut(rows.reviewedGames as never[]);
-      if (rows.puzzleAttempts) await db.puzzleAttempts.bulkPut(rows.puzzleAttempts as never[]);
-      if (rows.replyCards) await db.replyCards.bulkPut(rows.replyCards as never[]);
-      if (rows.replyChoices) await db.replyChoices.bulkPut(rows.replyChoices as never[]);
+      if (rows.nemesisCards) {
+        const local = await db.nemesisCards.toArray();
+        await db.nemesisCards.bulkPut(
+          mergeByKey(
+            local,
+            // Defaults cover cards from early backups that lack scheduling fields.
+            rows.nemesisCards.map(
+              (c) => ({ intervalDays: 0, easeFactor: 2.5, reps: 0, lapses: 0, winProbDrop: 0, ...c }) as unknown as NemesisCard
+            ),
+            (c) => positionKey(c.fen),
+            mergeCard
+          )
+        );
+      }
+      if (rows.drillProgress) {
+        const local = await db.drillProgress.toArray();
+        await db.drillProgress.bulkPut(
+          mergeByKey(local, rows.drillProgress as unknown as DrillProgress[], (d) => d.drillId, mergeDrill)
+        );
+      }
+      if (rows.customSituations) {
+        const local = await db.customSituations.toArray();
+        await db.customSituations.bulkPut(
+          mergeByKey(local, rows.customSituations as unknown as SituationDrill[], (d) => d.id, (mine) => mine)
+        );
+      }
+      if (rows.customRepertoires) {
+        const local = await db.customRepertoires.toArray();
+        await db.customRepertoires.bulkPut(
+          mergeByKey(local, rows.customRepertoires as unknown as OpeningRepertoire[], (r) => r.id, (mine) => mine)
+        );
+      }
+      if (rows.activityLog) {
+        const local = await db.activityLog.toArray();
+        await db.activityLog.bulkPut(
+          mergeByKey(local, rows.activityLog as unknown as ActivityDay[], (d) => d.dateKey, mergeDay)
+        );
+      }
+      if (rows.reviewedGames) {
+        const local = await db.reviewedGames.toArray();
+        await db.reviewedGames.bulkPut(
+          mergeByKey(local, rows.reviewedGames as unknown as ReviewedGame[], (g) => g.id, mergeGame)
+        );
+      }
+      if (rows.puzzleAttempts) {
+        const local = await db.puzzleAttempts.toArray();
+        await db.puzzleAttempts.bulkAdd(newAttempts(local, rows.puzzleAttempts as unknown as PuzzleAttempt[]));
+      }
+      if (rows.replyCards) {
+        const local = await db.replyCards.toArray();
+        await db.replyCards.bulkPut(
+          mergeByKey(local, rows.replyCards as unknown as ReplyCardRow[], (c) => c.id, mergeReplyCard)
+        );
+      }
+      if (rows.replyChoices) {
+        const local = await db.replyChoices.toArray();
+        await db.replyChoices.bulkPut(
+          mergeByKey(local, rows.replyChoices as unknown as ReplyChoiceRow[], (c) => c.id, (mine) => mine)
+        );
+      }
     }
   );
+  importLocalProgress(parsed.localProgress);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -390,6 +502,39 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function isFiniteNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value);
+}
+
+/** Loaded when a backup is imported: nothing else here needs chess rules. */
+let ChessRules: typeof Chess | null = null;
+
+function isValidFen(value: unknown): value is string {
+  if (typeof value !== 'string' || value.length === 0 || value.length > 128 || /[\r\n]/.test(value)) {
+    return false;
+  }
+  try {
+    if (!ChessRules) throw new Error('chess.js is not loaded');
+    new ChessRules(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function stripDangerousKeys<T>(input: T): T {
+  if (Array.isArray(input)) {
+    return input.map((item) => stripDangerousKeys(item)) as unknown as T;
+  }
+  if (isRecord(input)) {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(input)) {
+      if (FORBIDDEN_KEYS.has(k)) continue;
+      out[k] = stripDangerousKeys(v);
+    }
+    return out as T;
+  }
+  return input;
 }
 
 function isValidBackupRow(
@@ -409,17 +554,52 @@ function isValidBackupRow(
 
   switch (table) {
     case 'nemesisCards':
-      return typeof value.id === 'string' && typeof value.fen === 'string' && isFiniteNumber(value.dueAt);
+      return (
+        typeof value.id === 'string' &&
+        isValidFen(value.fen) &&
+        (value.playerColor === 'w' || value.playerColor === 'b') &&
+        typeof value.bestMoveUci === 'string' &&
+        typeof value.bestMoveSan === 'string' &&
+        typeof value.yourBadMoveSan === 'string' &&
+        isFiniteNumber(value.dueAt)
+      );
     case 'drillProgress':
       return typeof value.drillId === 'string' && Array.isArray(value.completedTiers) && isFiniteNumber(value.attempts);
     case 'customSituations':
-      return typeof value.id === 'string' && typeof value.fen === 'string' && typeof value.title === 'string';
+      return (
+        typeof value.id === 'string' &&
+        isValidFen(value.fen) &&
+        typeof value.title === 'string' &&
+        (value.playerColor === 'w' || value.playerColor === 'b') &&
+        Array.isArray(value.planPoints) &&
+        value.planPoints.every((pt) => typeof pt === 'string')
+      );
     case 'customRepertoires':
       return typeof value.id === 'string' && Array.isArray(value.lines);
     case 'activityLog':
       return typeof value.dateKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value.dateKey) && isFiniteNumber(value.drillsCompleted);
     case 'reviewedGames':
-      return typeof value.id === 'string' && typeof value.pgn === 'string' && Array.isArray(value.moves);
+      return (
+        typeof value.id === 'string' &&
+        typeof value.pgn === 'string' &&
+        value.pgn.length <= 150_000 &&
+        (value.userColor === 'w' || value.userColor === 'b') &&
+        (value.result === 'win' || value.result === 'loss' || value.result === 'draw') &&
+        isFiniteNumber(value.playedAt) &&
+        isFiniteNumber(value.depth) &&
+        Array.isArray(value.moves) &&
+        value.moves.length <= 600 &&
+        value.moves.every(
+          (m) =>
+            isRecord(m) &&
+            isFiniteNumber(m.ply) &&
+            typeof m.san === 'string' &&
+            typeof m.uci === 'string' &&
+            typeof m.fenBefore === 'string' &&
+            typeof m.fenAfter === 'string' &&
+            (m.color === 'w' || m.color === 'b')
+        )
+      );
     case 'replyCards':
       return typeof value.id === 'string' && isFiniteNumber(value.box) && isFiniteNumber(value.due) && isFiniteNumber(value.seen);
     case 'replyChoices':
@@ -435,6 +615,21 @@ function isValidBackupRow(
         isFiniteNumber(value.ratingAfter) &&
         isFiniteNumber(value.at) &&
         (value.id === undefined || isFiniteNumber(value.id));
+  }
+}
+
+/** Wipes all IndexedDB tables and KnightForge localStorage keys on this device. */
+export async function clearAllLocalData(): Promise<void> {
+  await Promise.all([...db.tables.map((t) => t.clear()), clearEvalCache()]);
+  try {
+    const toRemove: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith('kf-')) toRemove.push(k);
+    }
+    for (const k of toRemove) localStorage.removeItem(k);
+  } catch {
+    /* ignore storage blocked errors */
   }
 }
 

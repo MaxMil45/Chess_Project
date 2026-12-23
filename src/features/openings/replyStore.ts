@@ -68,6 +68,21 @@ export function initReplyStore(): Promise<void> {
 export const getCards = (): Record<string, ReplyCardRow> => cards;
 export const getChoices = (): Record<string, string> => choices;
 
+/** Clears the in-memory cache (used after Reset All Data). */
+export function resetReplyStore(): void {
+  cards = {};
+  choices = {};
+  ready = null;
+}
+
+/** Reloads the in-memory cache from Dexie (used after Restore Backup). */
+export function reloadReplyStore(): Promise<void> {
+  cards = {};
+  choices = {};
+  ready = null;
+  return initReplyStore();
+}
+
 export function putCard(row: ReplyCardRow): Record<string, ReplyCardRow> {
   cards = { ...cards, [row.id]: row };
   void db.replyCards.put(row).catch((e) => console.error('Could not save reply progress', e));

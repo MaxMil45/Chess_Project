@@ -1,4 +1,5 @@
 import type { ArchiveGame, Color } from '../../types/chess';
+import { getTodayDateKey } from '../../db/database';
 
 export interface Tally {
   games: number;
@@ -82,7 +83,7 @@ export function computeAllTime(games: ArchiveGame[]): AllTime | null {
     if (g.result === 'loss') losses.set(g.how, (losses.get(g.how) ?? 0) + 1);
 
     const d = new Date(g.endTime);
-    const dayKey = d.toLocaleDateString('en-CA');
+    const dayKey = getTodayDateKey(d);
     days.set(dayKey, (days.get(dayKey) ?? 0) + 1);
     add((months.get(g.month) ?? (months.set(g.month, empty()), months.get(g.month)!)), g.result);
     add(weekday[(d.getDay() + 6) % 7], g.result);

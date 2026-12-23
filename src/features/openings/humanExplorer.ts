@@ -38,14 +38,46 @@ export type ExplorerResult =
 
 const TOKEN_KEY = 'kf-lichess-token';
 const BRACKET_KEY = 'kf-human-bracket';
+const LICHESS_TOKEN_RE = /^lip_[A-Za-z0-9]{10,128}$/;
 
-export const getLichessToken = () => localStorage.getItem(TOKEN_KEY) ?? '';
-export const setLichessToken = (t: string) => {
-  if (t.trim()) localStorage.setItem(TOKEN_KEY, t.trim());
-  else localStorage.removeItem(TOKEN_KEY);
+export const isValidLichessToken = (t: string): boolean => LICHESS_TOKEN_RE.test(t.trim());
+
+export const getLichessToken = (): string => {
+  try {
+    return localStorage.getItem(TOKEN_KEY) ?? '';
+  } catch {
+    return '';
+  }
 };
-export const getBracketId = () => localStorage.getItem(BRACKET_KEY) ?? 'club';
-export const setBracketId = (id: string) => localStorage.setItem(BRACKET_KEY, id);
+export const setLichessToken = (t: string): boolean => {
+  const clean = t.trim();
+  try {
+    if (!clean) {
+      localStorage.removeItem(TOKEN_KEY);
+      cache.clear();
+      return true;
+    }
+    if (!LICHESS_TOKEN_RE.test(clean)) return false;
+    localStorage.setItem(TOKEN_KEY, clean);
+    return true;
+  } catch {
+    return false;
+  }
+};
+export const getBracketId = (): string => {
+  try {
+    return localStorage.getItem(BRACKET_KEY) ?? 'club';
+  } catch {
+    return 'club';
+  }
+};
+export const setBracketId = (id: string): void => {
+  try {
+    localStorage.setItem(BRACKET_KEY, id);
+  } catch {
+    /* ignore storage errors */
+  }
+};
 
 const cache = new Map<string, HumanData>();
 
@@ -62,12 +94,16 @@ export async function fetchHuman(fen: string, bracketId: string): Promise<Explor
   const hit = cache.get(key);
   if (hit) return { ok: true, data: hit };
   const token = getLichessToken();
-  if (!token) return { ok: false, reason: 'no-token' };
+  if (!token || !LICHESS_TOKEN_RE.test(token)) return { ok: false, reason: 'no-token' };
   const url =
     `https://explorer.lichess.ovh/lichess?variant=standard&speeds=blitz,rapid,classical` +
     `&ratings=${bracket.ratings}&moves=8&topGames=0&recentGames=0&fen=${encodeURIComponent(fen)}`;
   try {
-    const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+    const res = await fetch(url, {
+      cache: 'no-store',
+      credentials: 'omit',
+      headers: { Authorization: `Bearer ${token}` },
+    });
     if (res.status === 401) return { ok: false, reason: 'no-token' };
     if (res.status === 429) return { ok: false, reason: 'rate-limited' };
     if (!res.ok) return { ok: false, reason: 'offline' };

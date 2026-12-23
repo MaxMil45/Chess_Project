@@ -4,6 +4,7 @@ import type { PuzzleAttempt } from '../../types/chess';
 import { themeLabel, type BankPuzzle, type PuzzleBank } from '../../data/puzzleBank';
 import { logDailyActivity } from '../../db/database';
 import { PuzzleBoard, type PuzzleResult } from './PuzzleBoard';
+import { explainPuzzleMiss, savePuzzleMiss } from './savePuzzleMiss';
 import { bestRush, currentRating, recordPuzzleAttempt, saveRushRun, type RushMode } from './puzzleStats';
 
 interface Props {
@@ -11,6 +12,7 @@ interface Props {
   attempts: PuzzleAttempt[];
   onAttempt: (row: PuzzleAttempt) => void;
   onDrillTheme: (theme: string) => void;
+  onNemesisUpdated?: () => void;
 }
 
 const MODES: { id: RushMode; label: string; blurb: string; seconds: number | null }[] = [
@@ -22,7 +24,7 @@ const MODES: { id: RushMode; label: string; blurb: string; seconds: number | nul
 const fmt = (s: number) => `${Math.floor(s / 60)}:${String(Math.max(0, Math.floor(s % 60))).padStart(2, '0')}`;
 
 /** Puzzle Rush: solve as many as you can; they get harder as you go. Three wrong moves end the run. */
-export const PuzzleRush: React.FC<Props> = ({ bank, attempts, onAttempt, onDrillTheme }) => {
+export const PuzzleRush: React.FC<Props> = ({ bank, attempts, onAttempt, onDrillTheme, onNemesisUpdated }) => {
   const attemptsRef = useRef(attempts);
   attemptsRef.current = attempts;
 
@@ -104,8 +106,7 @@ export const PuzzleRush: React.FC<Props> = ({ bank, attempts, onAttempt, onDrill
 
   const handleResult = async (r: PuzzleResult) => {
     if (!puzzle || overRef.current) return;
-    const row = await recordPuzzleAttempt(puzzle, r.solved, r.ms, 'rush', attemptsRef.current);
-    onAttempt(row);
+    // Update score/strikes synchronously before awaiting IndexedDB so rapid advances/timeouts never lose a solve.
     if (r.solved) {
       scoreRef.current += 1;
       setScore(scoreRef.current);
@@ -115,6 +116,15 @@ export const PuzzleRush: React.FC<Props> = ({ bank, attempts, onAttempt, onDrill
       setStrikes(strikesRef.current);
       setMissed((m) => ({ ...m, [puzzle.primary]: (m[puzzle.primary] ?? 0) + 1 }));
     }
+    const { miss } = r;
+    if (miss) {
+      void explainPuzzleMiss(miss)
+        .then((report) => savePuzzleMiss(puzzle, miss, report))
+        .then(() => onNemesisUpdated?.())
+        .catch((err) => console.error('Could not save the missed puzzle:', err));
+    }
+    const row = await recordPuzzleAttempt(puzzle, r.solved, r.ms, 'rush', attemptsRef.current);
+    onAttempt(row);
   };
 
   const handleComplete = (r: { solved: boolean }) => {
@@ -133,7 +143,7 @@ export const PuzzleRush: React.FC<Props> = ({ bank, attempts, onAttempt, onDrill
 
   if (phase === 'setup') {
     return (
-      <div className="h-full overflow-y-auto bg-[#161512] p-6 lg:p-10">
+      <div className="h-full overflow-y-auto bg-[#161512] p-4 sm:p-6 lg:p-10">
         <div className="max-w-2xl mx-auto space-y-5">
           <div>
             <h2 className="text-xl font-extrabold text-white flex items-center gap-2">
@@ -155,7 +165,7 @@ export const PuzzleRush: React.FC<Props> = ({ bank, attempts, onAttempt, onDrill
                   {m.seconds ? <Clock className="w-4 h-4 text-amber-400" /> : <Heart className="w-4 h-4 text-rose-400" />}
                   {m.label}
                 </div>
-                <div className="text-[11px] text-zinc-400">{m.blurb}</div>
+                <div className="text-xs text-zinc-400">{m.blurb}</div>
                 <div className="flex items-center gap-1.5 text-xs text-zinc-300 pt-1">
                   <Trophy className="w-3.5 h-3.5 text-amber-400" /> Best:{' '}
                   <strong className="font-mono text-amber-300">{bests[m.id]}</strong>
@@ -175,8 +185,39 @@ export const PuzzleRush: React.FC<Props> = ({ bank, attempts, onAttempt, onDrill
   const secs = MODES.find((x) => x.id === mode)?.seconds ?? null;
 
   return (
-    <div className="h-full flex overflow-hidden">
-      <div className="flex-1 flex items-center justify-center p-4 bg-[#161512] min-w-0">
+    <div className="h-full flex flex-col lg:flex-row overflow-y-auto lg:overflow-hidden">
+      {/* Compact mobile live HUD so score, hearts, and timer stay visible above the board */}
+      <div className="lg:hidden shrink-0 flex items-center justify-between gap-2 px-3 py-2 bg-[#1e1d1a] border-b border-white/[0.07]">
+        <div className="flex items-center gap-3">
+          <span className="font-mono font-black text-xl text-[#9ad163]">{score}</span>
+          <div className="flex items-center gap-1">
+            {[0, 1, 2].map((i) => (
+              <Heart
+                key={i}
+                className={`w-4 h-4 ${i < 3 - strikes ? 'text-rose-500 fill-rose-500' : 'text-zinc-700'}`}
+              />
+            ))}
+          </div>
+        </div>
+        <div className="flex items-center gap-2">
+          {secs !== null && phase === 'running' && (
+            <span className={`font-mono font-black text-base flex items-center gap-1 ${timeLeft <= 15 ? 'text-rose-300' : 'text-white'}`}>
+              <Clock className="w-3.5 h-3.5 text-zinc-400" />
+              {fmt(timeLeft)}
+            </span>
+          )}
+          {phase === 'running' && (
+            <button
+              onClick={endRun}
+              className="px-2.5 py-1 rounded-lg bg-[#24231f] hover:bg-[#2c2a26] text-zinc-300 text-xs font-bold cursor-pointer"
+            >
+              End
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="shrink-0 lg:flex-1 flex items-center justify-center p-2.5 sm:p-4 bg-[#161512] min-w-0">
         {puzzle && (
           <PuzzleBoard
             key={puzzle.id}
@@ -189,9 +230,9 @@ export const PuzzleRush: React.FC<Props> = ({ bank, attempts, onAttempt, onDrill
         )}
       </div>
 
-      <div className="w-[330px] shrink-0 bg-[#1e1d1a] border-l border-white/[0.07] flex flex-col p-4 gap-3.5">
+      <div className="w-full lg:w-[330px] shrink-0 bg-[#1e1d1a] border-t lg:border-t-0 lg:border-l border-white/[0.07] flex flex-col p-3.5 sm:p-4 gap-3.5 lg:overflow-y-auto">
         <div className="rounded-xl bg-[#24231f] border border-white/[0.07] p-4 text-center space-y-1">
-          <div className="text-[10px] uppercase font-bold tracking-wider text-zinc-400">
+          <div className="text-[11px] uppercase font-bold tracking-wider text-zinc-400">
             {MODES.find((m) => m.id === mode)?.label}
           </div>
           <div className="text-5xl font-black font-mono text-[#9ad163]">{score}</div>
@@ -226,7 +267,7 @@ export const PuzzleRush: React.FC<Props> = ({ bank, attempts, onAttempt, onDrill
 
         {phase === 'running' && (
           <>
-            <p className="text-[11px] text-zinc-500 leading-relaxed">
+            <p className="text-xs text-zinc-500 leading-relaxed">
               Puzzle rated <strong className="text-zinc-300 font-mono">{puzzle?.rating}</strong>. Move fast: a wrong move costs a
               strike and shows the answer.
             </p>
@@ -249,14 +290,14 @@ export const PuzzleRush: React.FC<Props> = ({ bank, attempts, onAttempt, onDrill
               <div className="text-xs font-extrabold text-white">
                 {summary.isBest && score > 0 ? 'New personal best!' : 'Run over'}
               </div>
-              <div className="text-[11px] text-zinc-400">
+              <div className="text-xs text-zinc-400">
                 Best in this mode: <strong className="text-amber-300 font-mono">{summary.best}</strong>
               </div>
             </div>
 
             {missedList.length > 0 && (
               <div className="rounded-xl bg-[#24231f] border border-white/[0.07] p-3 space-y-2">
-                <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">You missed</div>
+                <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">You missed</div>
                 {missedList.map(([t, n]) => (
                   <div key={t} className="flex items-center justify-between gap-2 text-xs">
                     <span className="text-zinc-200">
@@ -264,7 +305,7 @@ export const PuzzleRush: React.FC<Props> = ({ bank, attempts, onAttempt, onDrill
                     </span>
                     <button
                       onClick={() => onDrillTheme(t)}
-                      className="px-2 py-0.5 rounded-md bg-[#81b64c]/15 hover:bg-[#81b64c]/30 text-[#9ad163] text-[10px] font-bold cursor-pointer"
+                      className="px-2 py-0.5 rounded-md bg-[#81b64c]/15 hover:bg-[#81b64c]/30 text-[#9ad163] text-[11px] font-bold cursor-pointer"
                     >
                       Train it
                     </button>

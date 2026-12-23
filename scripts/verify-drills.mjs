@@ -98,6 +98,7 @@ async function main() {
   const situations = extractObjects(join(root, 'src', 'data', 'situations.ts'));
   const tactics = extractObjects(join(root, 'src', 'data', 'tactics.ts'));
   const middlegame = extractObjects(join(root, 'src', 'data', 'middlegameLessons.ts'));
+  const basics = extractObjects(join(root, 'src', 'data', 'beginnerLessons.ts'));
   const openings = extractOpeningLines(join(root, 'src', 'data', 'openings.ts'));
 
   console.log(`\n=== Verifying ${pawnRaces.length} Pawn Races ===`);
@@ -130,6 +131,12 @@ async function main() {
     const res = await sf.analyze(mg.fen, 12);
     const sc = res.bestScore ? `${res.bestScore.type} ${res.bestScore.value}` : 'none';
     console.log(`  [OK] ${mg.id.padEnd(32)} turn=${chess.turn()} SF_best=${res.bestMove} (${sc})`);
+  }
+
+  console.log(`\n=== Verifying ${basics.length} Beginner Guide Lessons ===`);
+  for (const b of basics) {
+    const chess = new Chess(b.fen);
+    console.log(`  [OK] ${b.id.padEnd(32)} turn=${chess.turn()} legalMoves=${chess.moves().length}`);
   }
 
   console.log(`\n=== Verifying ${openings.length} Opening Lines ===`);

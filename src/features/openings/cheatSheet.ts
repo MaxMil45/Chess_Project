@@ -70,7 +70,13 @@ export function cheatSheetText(i: SheetInput): string {
   return lines.join('\n');
 }
 
-const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const esc = (s: string) =>
+  s
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 
 export function cheatSheetHtml(i: SheetInput): string {
   const list = (items: string[]) => (items.length ? `<ul>${items.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : '');
@@ -80,7 +86,7 @@ export function cheatSheetHtml(i: SheetInput): string {
         `<tr class="d${Math.min(r.depth, 3)}${r.rare ? ' rare' : ''}"><td>${esc(r.when)}</td><td class="play">${esc(r.play)}</td><td>${esc(r.why)}</td></tr>`
     )
     .join('');
-  return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(i.name)} cheat sheet</title>
+  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline';"><title>${esc(i.name)} cheat sheet</title>
 <style>
   body{font:13px/1.45 system-ui,sans-serif;color:#111;max-width:820px;margin:24px auto;padding:0 16px}
   h1{font-size:22px;margin:0 0 2px}h2{font-size:14px;text-transform:uppercase;letter-spacing:.05em;margin:18px 0 4px;color:#3a6b1c}

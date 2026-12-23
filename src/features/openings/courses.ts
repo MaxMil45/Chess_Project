@@ -49,7 +49,6 @@ export const WHITE_STARTERS = [
 ];
 
 export const BLACK_STARTERS = [
-  'Englund Gambit',
   'Caro-Kann Defense',
   'Sicilian Defense',
   'French Defense',
@@ -57,6 +56,7 @@ export const BLACK_STARTERS = [
   "Queen's Gambit Declined",
   'Slav Defense',
   "King's Indian Defense",
+  'Englund Gambit',
 ];
 
 /** Openings people usually start with, in the order we show them. */

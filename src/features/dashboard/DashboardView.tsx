@@ -3,10 +3,11 @@ import {
   Flag,
   Crosshair,
   FileSearch,
-  Flame,
+  BookmarkCheck,
+  BookOpen,
+  Target,
   ArrowRight,
   Calendar,
-  Sparkles,
   GraduationCap,
   Swords,
   Zap,
@@ -23,12 +24,9 @@ import {
 } from 'lucide-react';
 import { computeCurrentStreak, db, getTodayDateKey } from '../../db/database';
 import { replyDueSummary, setPendingReplyLaunch, type DueSummary } from '../openings/replyStore';
-import { SITUATION_DRILLS } from '../../data/situations';
-import { PAWN_RACE_PUZZLES } from '../../data/pawnRaces';
-import { TACTIC_PUZZLES } from '../../data/tactics';
-import { MIDDLEGAME_LESSONS } from '../../data/middlegameLessons';
+import { CONTENT_COUNTS, PAWN_RACE_CATALOG, SITUATION_CATALOG } from '../../data/catalog';
 import { useAppStore, type AccountSite } from '../../store/useAppStore';
-import { buildPlan, type PlanItem } from '../review/progress';
+import type { PlanItem } from '../review/progress';
 import type { ImportedGame } from '../review/chesscom';
 import {
   fetchAccountProgression,
@@ -38,6 +36,7 @@ import {
   type ProgressionUpdate,
 } from './accountProgress';
 import type { MistakeTag } from '../../types/chess';
+import { buildTodaySteps, type StepKey } from './todayPlan';
 import { BackupReminder } from './BackupReminder';
 
 interface DashboardStats {
@@ -47,6 +46,7 @@ interface DashboardStats {
   openingsSolved: number;
   nemesisDue: number;
   nemesisTotal: number;
+  dueTomorrow: number;
   streakDays: number;
   todayDrills: number;
   nextPawnRaceId: string;
@@ -55,10 +55,35 @@ interface DashboardStats {
   nextSituationTitle: string;
   heatmap: { dateKey: string; count: number }[];
   openingLines: number;
+  basicsSolved: number;
   tacticsSolved: number;
   middlegameSolved: number;
   plan: PlanItem | null;
   reviewedCount: number;
+}
+
+/**
+ * The last numbers shown here, so a returning visitor sees Home at once instead of after the database
+ * has been read. They are replaced by the real ones a moment later. Never a source of truth.
+ */
+const SNAPSHOT_KEY = 'kf-home-snapshot';
+
+function readSnapshot(): DashboardStats | null {
+  try {
+    const raw = JSON.parse(localStorage.getItem(SNAPSHOT_KEY) ?? 'null') as { day: string; stats: DashboardStats } | null;
+    if (!raw || !Array.isArray(raw.stats?.heatmap)) return null;
+    return raw.day === getTodayDateKey() ? raw.stats : { ...raw.stats, todayDrills: 0 };
+  } catch {
+    return null;
+  }
+}
+
+function writeSnapshot(stats: DashboardStats): void {
+  try {
+    localStorage.setItem(SNAPSHOT_KEY, JSON.stringify({ day: getTodayDateKey(), stats }));
+  } catch {
+    /* storage blocked: Home just waits for the database next time */
+  }
 }
 
 interface DashboardViewProps {
@@ -91,21 +116,25 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [replyDue, setReplyDue] = useState<DueSummary>({ total: 0, top: null });
   const [analysedIds, setAnalysedIds] = useState<Set<string>>(() => new Set());
   const abortRef = useRef<AbortController | null>(null);
-  const [stats, setStats] = useState<DashboardStats>({
+  const [snapshot] = useState(readSnapshot);
+  const [loaded, setLoaded] = useState(snapshot !== null);
+  const [stats, setStats] = useState<DashboardStats>(() => snapshot ?? {
     situationsSolved: 0,
     tiersMastered: 0,
     pawnRacesSolved: 0,
     openingsSolved: 0,
     nemesisDue: 0,
     nemesisTotal: 0,
+    dueTomorrow: 0,
     streakDays: 0,
     todayDrills: 0,
-    nextPawnRaceId: PAWN_RACE_PUZZLES[0].id,
-    nextPawnRaceTitle: PAWN_RACE_PUZZLES[0].title,
-    nextSituationId: SITUATION_DRILLS[0].id,
-    nextSituationTitle: SITUATION_DRILLS[0].title,
+    nextPawnRaceId: PAWN_RACE_CATALOG[0].id,
+    nextPawnRaceTitle: PAWN_RACE_CATALOG[0].title,
+    nextSituationId: SITUATION_CATALOG[0].id,
+    nextSituationTitle: SITUATION_CATALOG[0].title,
     heatmap: [],
     openingLines: 0,
+    basicsSolved: 0,
     tacticsSolved: 0,
     middlegameSolved: 0,
     plan: null,
@@ -125,6 +154,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         db.reviewedGames.toCollection().primaryKeys(),
       ]);
       const streakDays = await computeCurrentStreak(activityRows);
+      const endOfTomorrow = new Date();
+      endOfTomorrow.setDate(endOfTomorrow.getDate() + 1);
+      endOfTomorrow.setHours(23, 59, 59, 999);
+      const dueTomorrow = await db.nemesisCards.where('dueAt').between(now, endOfTomorrow.getTime(), false, true).count();
 
       const sit = prog.filter((p) => p.module === 'situations');
       const prSolvedIds = new Set(
@@ -134,12 +167,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         sit.filter((s) => s.completedTiers.length >= 2).map((s) => s.drillId)
       );
       const op = prog.filter((p) => p.module === 'openings' && p.solves > 0);
+      const bas = prog.filter((p) => p.module === 'basics' && p.solves > 0);
       const tac = prog.filter((p) => p.module === 'tactics' && p.solves > 0);
       const mid = prog.filter((p) => p.module === 'middlegame' && p.solves > 0);
       const nextPr =
-        PAWN_RACE_PUZZLES.find((p) => !prSolvedIds.has(p.id)) || PAWN_RACE_PUZZLES[0];
+        PAWN_RACE_CATALOG.find((p) => !prSolvedIds.has(p.id)) || PAWN_RACE_CATALOG[0];
       const nextSit =
-        SITUATION_DRILLS.find((s) => !sitMasteredIds.has(s.id)) || SITUATION_DRILLS[0];
+        SITUATION_CATALOG.find((s) => !sitMasteredIds.has(s.id)) || SITUATION_CATALOG[0];
 
       // Build last 28 days heatmap
       const actMap = new Map(activityRows.map((r) => [r.dateKey, r.drillsCompleted]));
@@ -152,14 +186,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       }
 
       const todayKey = getTodayDateKey();
+      // The plan only exists once games were reviewed, so a new visitor never downloads it.
+      const plan = recentReviewed.length > 0 ? (await import('../review/progress')).buildPlan(recentReviewed)[0] ?? null : null;
 
-      setStats({
+      const next: DashboardStats = {
         situationsSolved: sit.filter((s) => s.solves > 0).length,
         tiersMastered: sit.reduce((acc, s) => acc + s.completedTiers.length, 0),
         pawnRacesSolved: prSolvedIds.size,
         openingsSolved: op.length,
         nemesisDue,
         nemesisTotal,
+        dueTomorrow,
         streakDays,
         todayDrills: actMap.get(todayKey) ?? 0,
         nextPawnRaceId: nextPr.id,
@@ -168,13 +205,20 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         nextSituationTitle: nextSit.title,
         heatmap,
         openingLines: op.length,
+        basicsSolved: bas.length,
         tacticsSolved: tac.length,
         middlegameSolved: mid.length,
-        plan: buildPlan(recentReviewed)[0] ?? null,
+        plan,
         reviewedCount,
-      });
+      };
+      setStats(next);
+      writeSnapshot(next);
       setAnalysedIds(new Set(reviewedIds as string[]));
-    })();
+      setLoaded(true);
+    })().catch((err) => {
+      console.error('Could not read saved progress:', err);
+      setLoaded(true);
+    });
   }, []);
 
   useEffect(() => {
@@ -194,12 +238,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     setProgError('');
     try {
       const data = await fetchAccountProgression(defaultAccount, { force, signal: ac.signal });
+      if (abortRef.current !== ac || ac.signal.aborted) return;
       setProgression(data);
     } catch (e) {
-      if ((e as Error).name === 'AbortError') return;
+      if ((e as Error).name === 'AbortError' || abortRef.current !== ac) return;
       setProgError((e as Error).message || 'Could not reach chess server right now.');
     } finally {
-      setProgLoading(false);
+      if (abortRef.current === ac) setProgLoading(false);
     }
   }, [defaultAccount]);
 
@@ -220,170 +265,206 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     setEditingAccount(false);
   };
 
-  interface Step {
-    key: string;
-    icon: LucideIcon;
-    tone: string;
-    title: string;
-    desc: string;
-    go: () => void;
-  }
-
-  const steps: Step[] = [];
   const latestUnreviewedLoss = progression
     ? (progression.newGames.length > 0 ? progression.newGames : progression.recentGames).find(
         (g) => g.result === 'loss' && !analysedIds.has(g.id)
       )
     : undefined;
 
-  if (latestUnreviewedLoss) {
-    const opp = latestUnreviewedLoss.userColor === 'w' ? latestUnreviewedLoss.black : latestUnreviewedLoss.white;
-    steps.push({
-      key: 'latest-loss',
-      icon: FileSearch,
-      tone: 'bg-rose-500/20 text-rose-300',
-      title: `Review your recent loss vs ${opp}`,
-      desc: `${latestUnreviewedLoss.opening ? `${latestUnreviewedLoss.opening} · ` : ''}See the exact turning point with Stockfish and turn mistakes into Nemesis puzzles.`,
-      go: () => onReviewGame(latestUnreviewedLoss),
-    });
-  }
-  if (stats.nemesisDue > 0)
-    steps.push({
-      key: 'nemesis',
-      icon: Flame,
-      tone: 'bg-rose-500/20 text-rose-300',
-      title: `Repair ${stats.nemesisDue} due mistake${stats.nemesisDue === 1 ? '' : 's'}`,
-      desc: 'Positions where you went wrong before, back for another try.',
-      go: () => setActiveTab('nemesis'),
-    });
-  if (replyDue.total > 0 && replyDue.top) {
-    const top = replyDue.top;
-    steps.push({
-      key: 'opening-due',
-      icon: GraduationCap,
-      tone: 'bg-amber-500/20 text-amber-300',
-      title: `Review ${replyDue.total} opening position${replyDue.total === 1 ? '' : 's'} due today`,
-      desc: `${top.deck.name}${top.count < replyDue.total ? ` and more` : ''}: a quick drill keeps your repertoire fresh.`,
-      go: () => {
-        setPendingReplyLaunch({ deck: top.deck, tab: 'drill' });
-        setActiveTab('openings');
-      },
-    });
-  }
-  if (stats.plan) {
-    const primary = stats.plan.actions[0];
-    steps.push({
-      key: 'plan',
-      icon: FileSearch,
-      tone: 'bg-[#81b64c]/20 text-[#9ad163]',
-      title: `Work on: ${stats.plan.title}`,
-      desc: stats.plan.evidence,
-      go: () => {
+  const steps = buildTodaySteps({
+    loss: latestUnreviewedLoss && {
+      opponent: latestUnreviewedLoss.userColor === 'w' ? latestUnreviewedLoss.black : latestUnreviewedLoss.white,
+      opening: latestUnreviewedLoss.opening,
+    },
+    mistakesDue: stats.nemesisDue,
+    openingsDue: replyDue.top ? replyDue.total : 0,
+    openingDeck: replyDue.top?.deck.name,
+    plan: stats.plan,
+    basicsDone: stats.basicsSolved,
+    basicsTotal: CONTENT_COUNTS.basics,
+    nextRace: stats.nextPawnRaceTitle,
+    nextSituation: stats.nextSituationTitle,
+    dayNumber: Math.floor(Date.now() / 86_400_000),
+  });
+  const [heroStep, ...otherSteps] = steps.slice(0, 4);
+
+  const ICON: Record<StepKey, LucideIcon> = {
+    'latest-loss': FileSearch,
+    mistakes: BookmarkCheck,
+    'openings-due': GraduationCap,
+    plan: Target,
+    basics: GraduationCap,
+    tactics: Zap,
+    race: Flag,
+    situation: Swords,
+    middlegame: Compass,
+    learn: BookOpen,
+    vision: Crosshair,
+  };
+
+  const startStep = (key: StepKey) => {
+    switch (key) {
+      case 'latest-loss':
+        if (latestUnreviewedLoss) onReviewGame(latestUnreviewedLoss);
+        return;
+      case 'mistakes':
+        return onJumpToNemesis();
+      case 'openings-due':
+        if (replyDue.top) setPendingReplyLaunch({ deck: replyDue.top.deck, tab: 'drill' });
+        return setActiveTab('openings');
+      case 'plan': {
+        const primary = stats.plan?.actions[0];
         if (primary?.kind === 'course') onJumpToCourse(primary.courseName);
         else if (primary?.kind === 'puzzles' && stats.nemesisTotal > 0) {
           onJumpToNemesis(primary.tags?.length === 1 ? primary.tags[0] : undefined);
-        } else if (primary?.kind === 'tab') {
-          setActiveTab(primary.tab);
-        } else {
-          onJumpToProgress();
-        }
-      },
-    });
-  }
-  steps.push({
-    key: 'middlegame',
-    icon: Compass,
-    tone: 'bg-emerald-500/20 text-emerald-300',
-    title: 'Middlegame Academy — Spot the Plan',
-    desc: 'Learn how to choose middlegame plans (open files, worst piece, pawn breaks, prophylaxis) and drill your own leaks.',
-    go: () => setActiveTab('middlegame'),
-  });
-  steps.push({
-    key: 'tactics',
-    icon: Zap,
-    tone: 'bg-amber-500/20 text-amber-300',
-    title: 'Drill Tactics & Checkmate Motifs',
-    desc: 'Sharpen forks, pins, skewers, back-rank mates, or try 3-strike Survival.',
-    go: () => setActiveTab('tactics'),
-  });
-  steps.push({
-    key: 'learn',
-    icon: GraduationCap,
-    tone: 'bg-amber-500/20 text-amber-300',
-    title: 'Learn an opening — what to bring out',
-    desc: 'Pick what your opponent played, see the best reply and why, then test yourself.',
-    go: () => setActiveTab('openings'),
-  });
-  steps.push({
-    key: 'vision',
-    icon: Crosshair,
-    tone: 'bg-sky-500/20 text-sky-300',
-    title: 'Warm up: Vision gym',
-    desc: 'A quick round of Race the Pawn or Hanging Piece Sniper.',
-    go: () => setActiveTab('vision'),
-  });
-  steps.push({
-    key: 'race',
-    icon: Flag,
-    tone: 'bg-emerald-500/20 text-emerald-300',
-    title: `Calculate: ${stats.nextPawnRaceTitle}`,
-    desc: 'Work it out in your head before the board unlocks.',
-    go: () => onJumpToPawnRace(stats.nextPawnRaceId),
-  });
-  steps.push({
-    key: 'situation',
-    icon: Swords,
-    tone: 'bg-violet-500/20 text-violet-300',
-    title: `Spar: ${stats.nextSituationTitle}`,
-    desc: 'Play it out against the engine and climb the next tier.',
-    go: () => onJumpToSituation(stats.nextSituationId),
-  });
-  const todaySteps = steps.slice(0, 4);
+        } else if (primary?.kind === 'tab') setActiveTab(primary.tab);
+        else onJumpToProgress();
+        return;
+      }
+      case 'race':
+        return onJumpToPawnRace(stats.nextPawnRaceId);
+      case 'situation':
+        return onJumpToSituation(stats.nextSituationId);
+      case 'learn':
+        return setActiveTab('openings');
+      default:
+        return setActiveTab(key);
+    }
+  };
+
+  const firstVisit =
+    loaded &&
+    !defaultAccount &&
+    stats.nemesisTotal === 0 &&
+    stats.reviewedCount === 0 &&
+    stats.basicsSolved === 0 &&
+    replyDue.total === 0 &&
+    stats.heatmap.every((d) => d.count === 0) &&
+    stats.tiersMastered + stats.pawnRacesSolved + stats.openingLines + stats.tacticsSolved + stats.middlegameSolved === 0;
 
   const progressRows = [
-    { label: 'Middlegame lessons', value: stats.middlegameSolved, total: MIDDLEGAME_LESSONS.length, color: 'bg-[#81b64c]' },
-    { label: 'Tactics & mates solved', value: stats.tacticsSolved, total: TACTIC_PUZZLES.length, color: 'bg-amber-400' },
-    { label: 'Situation tiers', value: stats.tiersMastered, total: SITUATION_DRILLS.length * 4, color: 'bg-emerald-400' },
-    { label: 'Pawn races solved', value: stats.pawnRacesSolved, total: PAWN_RACE_PUZZLES.length, color: 'bg-sky-400' },
+    { label: 'Beginner guide', value: stats.basicsSolved, total: CONTENT_COUNTS.basics, color: 'bg-emerald-500' },
+    { label: 'Middlegame lessons', value: stats.middlegameSolved, total: CONTENT_COUNTS.middlegame, color: 'bg-[#81b64c]' },
+    { label: 'Tactics & mates solved', value: stats.tacticsSolved, total: CONTENT_COUNTS.tactics, color: 'bg-amber-400' },
+    { label: 'Situation tiers', value: stats.tiersMastered, total: SITUATION_CATALOG.length * 4, color: 'bg-emerald-400' },
+    { label: 'Pawn races solved', value: stats.pawnRacesSolved, total: PAWN_RACE_CATALOG.length, color: 'bg-sky-400' },
     { label: 'Opening lines drilled', value: stats.openingLines, total: Math.max(stats.openingLines, 1), color: 'bg-violet-400', open: true },
   ];
 
   return (
-    <div className="h-full overflow-y-auto bg-[#161512] p-6 lg:p-10">
-      <div className="max-w-5xl mx-auto space-y-5">
+    <div className="h-full overflow-y-auto bg-[#161512] p-3.5 sm:p-6 lg:p-10">
+      <div className="max-w-4xl mx-auto space-y-6 sm:space-y-8">
         <BackupReminder hasData={stats.reviewedCount > 0 || stats.nemesisTotal > 0} />
-        <div className="flex items-end justify-between gap-4">
-          <div>
-            <h1 className="text-2xl font-extrabold text-white tracking-tight">Today</h1>
-            <p className="mt-1 text-sm text-zinc-400">
-              {stats.todayDrills > 0
-                ? `${stats.todayDrills} drill${stats.todayDrills === 1 ? '' : 's'} done today — keep going.`
-                : 'Start with the first step below. A few minutes a day beats one long session.'}
-            </p>
-          </div>
-          <div className="flex items-center gap-2.5 shrink-0">
-            <div className="px-3.5 py-2 rounded-xl bg-[#1e1d1a] border border-white/[0.07] text-center min-w-[78px]">
-              <div className="text-lg font-black font-mono text-amber-400">{stats.streakDays}d</div>
-              <div className="text-[10px] uppercase font-bold text-zinc-400">Streak</div>
+        {firstVisit ? (
+          <section aria-labelledby="start-title" className="space-y-3">
+            <div>
+              <h1 id="start-title" className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight text-balance">
+                Where are you with chess?
+              </h1>
+              <p className="mt-1.5 text-sm text-zinc-300">Pick one and start right away. It is free, with no account.</p>
             </div>
-            <div className="px-3.5 py-2 rounded-xl bg-[#1e1d1a] border border-white/[0.07] text-center min-w-[78px]">
-              <div className="text-lg font-black font-mono text-[#9ad163]">{stats.todayDrills}</div>
-              <div className="text-[10px] uppercase font-bold text-zinc-400">Today</div>
+            <div className="grid gap-2.5 md:grid-cols-3">
+              {(
+                [
+                  { tab: 'basics', icon: GraduationCap, title: 'I’m new to chess', text: 'Learn how each piece moves by moving it. The first lesson takes about two minutes.' },
+                  { tab: 'tactics', icon: Zap, title: 'I know the rules', text: 'Solve puzzles that adjust to your level as you go.' },
+                  { tab: 'review', icon: FileSearch, title: 'I just lost a game', text: 'Load it from Chess.com, Lichess or a PGN and see where it turned.' },
+                ] as const
+              ).map(({ tab, icon: Icon, title, text }, i) => (
+                <button
+                  key={tab}
+                  onClick={() => setActiveTab(tab)}
+                  className={`text-left rounded-2xl p-4 sm:p-5 flex md:flex-col gap-4 cursor-pointer transition border ${
+                    i === 0
+                      ? 'bg-[#81b64c]/[0.12] hover:bg-[#81b64c]/[0.18] border-[#81b64c]/50'
+                      : 'bg-[#1e1d1a] hover:bg-[#262522] border-white/[0.08]'
+                  }`}
+                >
+                  <Icon className="w-7 h-7 text-[#9ad163] shrink-0" aria-hidden="true" />
+                  <span>
+                    <span className="block text-base font-extrabold text-white">{title}</span>
+                    <span className="block text-[13px] text-zinc-300 leading-relaxed mt-1">{text}</span>
+                  </span>
+                </button>
+              ))}
             </div>
-          </div>
-        </div>
+          </section>
+        ) : (
+          <>
+            <div className="flex items-end justify-between gap-3">
+              <div>
+                <h1 className="text-2xl font-extrabold text-white tracking-tight">Today</h1>
+                <p className="mt-1 text-[13px] text-zinc-300">
+                  {stats.todayDrills > 0
+                    ? `${stats.todayDrills} exercise${stats.todayDrills === 1 ? '' : 's'} done today.`
+                    : stats.streakDays > 0
+                    ? `One exercise today makes it ${stats.streakDays + 1} days in a row.`
+                    : 'One exercise is enough to start a streak.'}
+                  {stats.dueTomorrow > 0 &&
+                    ` ${stats.dueTomorrow} mistake${stats.dueTomorrow === 1 ? ' comes' : 's come'} back by tomorrow.`}
+                </p>
+              </div>
+              <div className="shrink-0 text-right">
+                <div className="text-2xl leading-none font-black font-mono text-amber-300">{stats.streakDays}</div>
+                <div className="text-xs text-zinc-400 mt-1">day streak</div>
+              </div>
+            </div>
+
+            <section aria-label="What to do next" className={loaded ? '' : 'invisible'}>
+              {(() => {
+                const Icon = ICON[heroStep.key];
+                return (
+                  <button
+                    onClick={() => startStep(heroStep.key)}
+                    className="w-full text-left rounded-2xl p-4 sm:p-6 bg-[#81b64c]/[0.12] hover:bg-[#81b64c]/[0.17] border border-[#81b64c]/50 flex flex-col sm:flex-row sm:items-center gap-4 cursor-pointer transition"
+                  >
+                    <Icon className="hidden sm:block w-10 h-10 text-[#9ad163] shrink-0" aria-hidden="true" />
+                    <span className="flex-1 min-w-0">
+                      <span className="block text-lg sm:text-xl font-extrabold text-white text-balance">{heroStep.title}</span>
+                      <span className="block text-sm text-zinc-200 leading-relaxed mt-1">{heroStep.why}</span>
+                    </span>
+                    <span className="shrink-0 px-5 py-3 rounded-xl bg-[#81b64c] text-[#161512] text-sm font-extrabold flex items-center justify-center gap-2">
+                      Start, about {heroStep.minutes} min <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                    </span>
+                  </button>
+                );
+              })()}
+              <h2 className="text-sm font-bold text-zinc-300 mt-5 mb-1">After that</h2>
+              <ul className="divide-y divide-white/[0.07]">
+                {otherSteps.map((st) => {
+                  const Icon = ICON[st.key];
+                  return (
+                    <li key={st.key}>
+                      <button
+                        onClick={() => startStep(st.key)}
+                        className="w-full py-3 flex items-center gap-3.5 text-left cursor-pointer group"
+                      >
+                        <Icon className="w-5 h-5 text-zinc-300 group-hover:text-[#9ad163] shrink-0" aria-hidden="true" />
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-sm font-bold text-white group-hover:text-[#9ad163]">{st.title}</span>
+                          <span className="block text-[13px] text-zinc-400 leading-snug">{st.why}</span>
+                        </span>
+                        <span className="text-xs text-zinc-400 shrink-0">{st.minutes} min</span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          </>
+        )}
 
         {/* Personal Account Progression Hub */}
         {!defaultAccount || editingAccount ? (
-          <div className="rounded-2xl bg-[#1e1d1a] border border-[#81b64c]/35 p-5 space-y-3">
+          <div className="rounded-2xl bg-[#1e1d1a] border border-white/[0.07] p-4 sm:p-5 space-y-3">
             <div className="flex items-start justify-between gap-3 flex-wrap">
               <div>
                 <h2 className="text-sm font-extrabold text-white flex items-center gap-2">
                   <UserCheck className="w-4 h-4 text-[#81b64c]" />
-                  {defaultAccount ? 'Change your default chess account' : 'Set your default chess account'}
+                  {defaultAccount ? 'Change your chess account' : 'Play on Chess.com or Lichess? (optional)'}
                 </h2>
                 <p className="text-xs text-zinc-400 mt-0.5">
-                  Home automatically checks your account on startup and shows rating changes &amp; new games since your last visit. You can still scout other players anytime in Review or Stats.
+                  Add your username to see new games here and review losses in one tap. Only public games are read, and you never log in.
                 </p>
               </div>
               {defaultAccount && (
@@ -419,29 +500,29 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 onChange={(e) => setDraftUser(e.target.value)}
                 placeholder={draftSite === 'lichess' ? 'Your Lichess username' : 'Your Chess.com username'}
                 spellCheck={false}
-                className="flex-1 min-w-[200px] rounded-xl bg-[#161512] border border-white/10 px-3 py-2 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-[#81b64c]"
+                className="w-full sm:w-auto sm:flex-1 min-w-0 sm:min-w-[200px] rounded-xl bg-[#161512] border border-white/10 px-3 py-2 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-[#81b64c]"
               />
               <button
                 type="submit"
-                className="px-4 py-2 rounded-xl bg-[#81b64c] hover:bg-[#95c961] text-[#161512] text-xs font-extrabold cursor-pointer"
+                className="w-full sm:w-auto px-4 py-2 rounded-xl bg-[#2c2a26] hover:bg-[#383631] text-zinc-100 text-xs font-extrabold cursor-pointer"
               >
-                Save my account
+                Add username
               </button>
             </form>
             {accountError && <p className="text-xs text-rose-400">{accountError}</p>}
           </div>
         ) : (
-          <div className="rounded-2xl bg-[#1e1d1a] border border-white/[0.07] p-5 space-y-4">
+          <div className="rounded-2xl bg-[#1e1d1a] border border-white/[0.07] p-4 sm:p-5 space-y-4">
             <div className="flex items-start justify-between gap-3 flex-wrap">
               <div>
                 <div className="flex items-center gap-2 flex-wrap">
                   <UserCheck className="w-4 h-4 text-[#81b64c]" />
                   <h2 className="text-sm font-extrabold text-white">@{defaultAccount.username}</h2>
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-white/[0.06] text-zinc-300">
+                  <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-white/[0.06] text-zinc-300">
                     {defaultAccount.site === 'lichess' ? 'Lichess' : 'Chess.com'}
                   </span>
                   {progression && (
-                    <span className="text-[11px] text-zinc-400">{progression.sinceLabel}</span>
+                    <span className="text-xs text-zinc-400">{progression.sinceLabel}</span>
                   )}
                 </div>
               </div>
@@ -450,7 +531,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   onClick={() => void loadProgression(true)}
                   disabled={progLoading}
                   title="Check for new games & ratings"
-                  className="px-2.5 py-1.5 rounded-lg bg-[#262522] hover:bg-[#312f2b] disabled:opacity-50 text-zinc-200 text-[11px] font-bold flex items-center gap-1.5 cursor-pointer"
+                  className="px-2.5 py-1.5 rounded-lg bg-[#262522] hover:bg-[#312f2b] disabled:opacity-50 text-zinc-200 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
                 >
                   {progLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5 text-[#81b64c]" />}
                   Refresh
@@ -461,7 +542,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     setDraftUser(defaultAccount.username);
                     setEditingAccount(true);
                   }}
-                  className="px-2.5 py-1.5 rounded-lg bg-[#262522] hover:bg-[#312f2b] text-zinc-400 hover:text-zinc-200 text-[11px] font-semibold cursor-pointer"
+                  className="px-2.5 py-1.5 rounded-lg bg-[#262522] hover:bg-[#312f2b] text-zinc-400 hover:text-zinc-200 text-xs font-semibold cursor-pointer"
                 >
                   Change
                 </button>
@@ -494,7 +575,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           key={r.key}
                           className="rounded-xl bg-[#161512] border border-white/[0.06] p-3 flex flex-col gap-1"
                         >
-                          <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                          <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-zinc-400">
                             <span>{r.label}</span>
                             {r.delta !== null && r.delta !== 0 && (
                               <span
@@ -515,7 +596,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           <div className="flex items-baseline justify-between">
                             <span className="text-xl font-black font-mono text-white">{r.current}</span>
                             {r.best && (
-                              <span className="text-[10px] text-zinc-500 font-mono">peak {r.best}</span>
+                              <span className="text-[11px] text-zinc-500 font-mono">peak {r.best}</span>
                             )}
                           </div>
                         </div>
@@ -527,7 +608,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 {/* Activity summary + New / Recent Games */}
                 <div className="grid grid-cols-1 lg:grid-cols-[1fr_1.45fr] gap-3">
                   <div className="rounded-xl bg-[#161512] border border-white/[0.06] p-3.5 space-y-2.5 flex flex-col">
-                    <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                    <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
                       {progression.newGames.length > 0
                         ? `${progression.newGames.length} new game${progression.newGames.length === 1 ? '' : 's'} since last visit`
                         : progression.isFirstVisit
@@ -570,7 +651,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     )}
 
                     {progression.bestWin && (
-                      <div className="text-[11px] text-zinc-300 flex items-center gap-1.5 pt-0.5">
+                      <div className="text-xs text-zinc-300 flex items-center gap-1.5 pt-0.5">
                         <Trophy className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                         <span className="truncate">
                           Best win: <b>{progression.bestWin.userColor === 'w' ? progression.bestWin.black : progression.bestWin.white}</b>
@@ -584,11 +665,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     {progression.troubleOpening && (
                       <button
                         onClick={() => onJumpToCourse(progression.troubleOpening!.name)}
-                        className="text-left rounded-lg bg-amber-500/10 border border-amber-500/25 px-2.5 py-2 text-[11px] text-amber-200 hover:bg-amber-500/15 transition cursor-pointer flex items-center gap-2"
+                        className="text-left rounded-lg bg-amber-500/10 border border-amber-500/25 px-2.5 py-2 text-xs text-amber-200 hover:bg-amber-500/15 transition cursor-pointer flex items-center gap-2"
                       >
                         <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                         <span className="flex-1 leading-snug">
-                          {progression.troubleOpening.losses} recent losses in <b>{progression.troubleOpening.name}</b> — study it
+                          {progression.troubleOpening.losses} recent losses in <b>{progression.troubleOpening.name}</b>. Study it
                         </span>
                         <ArrowRight className="w-3.5 h-3.5 shrink-0" />
                       </button>
@@ -597,13 +678,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     <div className="flex flex-wrap gap-2 pt-1 mt-auto">
                       <button
                         onClick={() => setActiveTab('stats')}
-                        className="px-2.5 py-1.5 rounded-lg bg-[#262522] hover:bg-[#312f2b] text-zinc-200 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                        className="px-2.5 py-1.5 rounded-lg bg-[#262522] hover:bg-[#312f2b] text-zinc-200 text-xs font-bold flex items-center gap-1 cursor-pointer"
                       >
                         <BarChart3 className="w-3.5 h-3.5 text-[#81b64c]" /> Full stats
                       </button>
                       <button
                         onClick={() => setActiveTab('review')}
-                        className="px-2.5 py-1.5 rounded-lg bg-[#262522] hover:bg-[#312f2b] text-zinc-300 text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
+                        className="px-2.5 py-1.5 rounded-lg bg-[#262522] hover:bg-[#312f2b] text-zinc-300 text-xs font-semibold flex items-center gap-1 cursor-pointer"
                       >
                         <FileSearch className="w-3.5 h-3.5 text-zinc-400" /> Scout someone else
                       </button>
@@ -612,9 +693,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
                   {/* Quick-review list of newest games */}
                   <div className="rounded-xl bg-[#161512] border border-white/[0.06] p-3.5 space-y-2">
-                    <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                    <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-zinc-400">
                       <span>{progression.newGames.length > 0 ? 'New games to review' : 'Latest games'}</span>
-                      <span className="text-zinc-500">1-click Stockfish review</span>
+                      <span className="text-zinc-500"></span>
                     </div>
                     {(progression.newGames.length > 0 ? progression.newGames : progression.recentGames)
                       .slice(0, 4)
@@ -639,14 +720,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                                 vs {opp}
                                 {oppElo ? <span className="text-zinc-500 font-mono ml-1">({oppElo})</span> : null}
                               </div>
-                              <div className="text-[10px] text-zinc-500 truncate">
+                              <div className="text-[11px] text-zinc-500 truncate">
                                 {g.opening ? `${g.opening} · ` : ''}
                                 {g.timeClass} · {formatRelativeTime(g.endTime)}
                               </div>
                             </div>
                             <button
                               onClick={() => onReviewGame(g)}
-                              className={`shrink-0 px-2.5 py-1 rounded-md text-[10px] font-extrabold cursor-pointer transition ${
+                              className={`shrink-0 px-2.5 py-1 rounded-md text-[11px] font-extrabold cursor-pointer transition ${
                                 reviewed
                                   ? 'bg-[#262522] text-zinc-300 hover:bg-[#33312d]'
                                   : g.result === 'loss'
@@ -669,53 +750,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         )}
 
-        <div className="grid grid-cols-1 lg:grid-cols-[1.5fr_1fr] gap-4">
-          <div className="rounded-2xl bg-[#1e1d1a] border border-white/[0.07] p-5 space-y-2.5">
-            <h2 className="text-sm font-bold text-white flex items-center gap-2 mb-1">
-              <Sparkles className="w-4 h-4 text-[#81b64c]" /> Your plan for today
-            </h2>
-            {todaySteps.map((st, i) => {
-              const Icon = st.icon;
-              const first = i === 0;
-              return (
-                <button
-                  key={st.key}
-                  onClick={st.go}
-                  className={`w-full rounded-xl flex items-center gap-3 text-left transition cursor-pointer border ${
-                    first
-                      ? 'p-4 bg-[#81b64c]/[0.08] hover:bg-[#81b64c]/[0.14] border-[#81b64c]/40'
-                      : 'p-3 bg-[#252420] hover:bg-[#2d2b26] border-white/[0.05]'
-                  }`}
-                >
-                  <span className={`shrink-0 rounded-xl flex items-center justify-center ${first ? 'w-10 h-10' : 'w-8 h-8'} ${st.tone}`}>
-                    <Icon className={first ? 'w-5 h-5' : 'w-4 h-4'} />
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className={`block font-bold text-white truncate ${first ? 'text-sm' : 'text-xs'}`}>{st.title}</span>
-                    <span className="block text-[11px] text-zinc-400 leading-snug line-clamp-2">{st.desc}</span>
-                  </span>
-                  {first ? (
-                    <span className="shrink-0 px-3 py-1.5 rounded-lg bg-[#81b64c] text-[#161512] text-xs font-extrabold">
-                      Start
-                    </span>
-                  ) : (
-                    <ArrowRight className="w-4 h-4 text-zinc-500 shrink-0" />
-                  )}
-                </button>
-              );
-            })}
-            {stats.reviewedCount === 0 && !defaultAccount && (
-              <button
-                onClick={() => setActiveTab('review')}
-                className="w-full text-left text-[11px] text-zinc-400 hover:text-zinc-200 pt-1 cursor-pointer"
-              >
-                Tip: connect your account above or import any player’s games in{' '}
-                <span className="text-[#9ad163] font-semibold">Review</span>.
-              </button>
-            )}
-          </div>
-
-          <div className="rounded-2xl bg-[#1e1d1a] border border-white/[0.07] p-5 flex flex-col gap-5">
+        {!firstVisit && (
+          <div className="rounded-2xl bg-[#1e1d1a] border border-white/[0.07] p-4 sm:p-5 grid md:grid-cols-2 gap-6">
             <div>
               <div className="flex items-center justify-between mb-3">
                 <h2 className="text-sm font-bold text-white flex items-center gap-1.5">
@@ -745,7 +781,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <div className="space-y-3">
               {progressRows.map((r) => (
                 <div key={r.label}>
-                  <div className="flex items-center justify-between text-[11px] mb-1">
+                  <div className="flex items-center justify-between text-xs mb-1">
                     <span className="text-zinc-300">{r.label}</span>
                     <span className="font-mono text-zinc-400">{r.open ? r.value : `${r.value} / ${r.total}`}</span>
                   </div>
@@ -761,7 +797,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               ))}
             </div>
           </div>
-        </div>
+        )}
       </div>
     </div>
   );

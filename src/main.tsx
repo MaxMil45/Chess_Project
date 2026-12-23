@@ -2,6 +2,8 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import './index.css';
 import App from './App';
+import { db } from './db/database';
+import { isPreloading } from './utils/loadable';
 
 // Inside the packaged desktop app, hide the browser's native context menu
 // (Back / Reload / Inspect) so it feels like a native window. Text fields keep it
@@ -24,6 +26,7 @@ window.addEventListener('unhandledrejection', (e) => {
 // failed to load. Reload once to pick up the new build; the timestamp guard stops a
 // reload loop if the failure is real (e.g. offline), letting the ErrorBoundary show it.
 window.addEventListener('vite:preloadError', (event) => {
+  if (isPreloading()) return; // fetched ahead of time, nobody is waiting for it
   const KEY = 'kf-chunk-reload-at';
   let last = 0;
   try {
@@ -36,6 +39,9 @@ window.addEventListener('vite:preloadError', (event) => {
   event.preventDefault();
   window.location.reload();
 });
+
+// Every screen reads saved progress. The browser can open the database while React renders the first one.
+db.open().catch(() => {}); // reported by whoever reads it
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>

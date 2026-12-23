@@ -26,6 +26,7 @@ import { useAppStore } from '../../store/useAppStore';
 import { ChessBoardStage, type BoardArrow } from '../../components/board/ChessBoardStage';
 import { playMoveSound, tryMoveUci } from '../../utils/chessHelpers';
 import { soundFX } from '../../utils/sound';
+import { stockfishEngine } from '../../engine/stockfishController';
 import { logDailyActivity } from '../../db/database';
 import type { OpeningTree } from '../../data/openingTree';
 import { sideName, type VariationDeck } from './learn';
@@ -150,6 +151,31 @@ const ReplyTrainerInner: React.FC<Props> = ({
   const [focus, setFocus] = useState<{ ucis: string[] | null; mode: StartMode }>({ ucis: null, mode: 'book' });
   const [drillNonce, setDrillNonce] = useState(0);
   const [copied, setCopied] = useState(false);
+  const [copyError, setCopyError] = useState('');
+
+  const copyCheatSheet = useCallback(async (text: string) => {
+    setCopyError('');
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        const ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+        if (!ok) throw new Error('Copy blocked');
+      }
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    } catch {
+      setCopyError('Could not copy to clipboard. Use Download cheat sheet instead.');
+    }
+  }, []);
 
   const root = useMemo(() => buildRepertoire(tree, deck.baseUcis, color, choices), [tree, deck.baseUcis, color, choices]);
   const cards = useMemo(() => (root ? collectCards(root) : []), [root]);
@@ -185,7 +211,7 @@ const ReplyTrainerInner: React.FC<Props> = ({
           </button>
           <div className="min-w-0 flex-1">
             <h2 className="text-base font-extrabold text-white truncate">{deck.name} · Reply Trainer</h2>
-            <p className="text-[11px] text-zinc-400 truncate">
+            <p className="text-xs text-zinc-400 truncate">
               You play {sideName(color)} · {cards.length} positions to know · what to play against <em>every</em> common reply
             </p>
           </div>
@@ -199,15 +225,7 @@ const ReplyTrainerInner: React.FC<Props> = ({
                 <Download className="w-3.5 h-3.5" /> Cheat sheet
               </button>
               <button
-                onClick={() => {
-                  void navigator.clipboard
-                    ?.writeText(cheatSheetText(sheetInput))
-                    .then(() => {
-                      setCopied(true);
-                      window.setTimeout(() => setCopied(false), 1500);
-                    })
-                    .catch(() => undefined);
-                }}
+                onClick={() => void copyCheatSheet(cheatSheetText(sheetInput))}
                 className="px-2.5 py-1.5 rounded-lg bg-[#262522] hover:bg-[#33312d] text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
               >
                 <Copy className="w-3.5 h-3.5" /> {copied ? 'Copied' : 'Copy text'}
@@ -226,21 +244,14 @@ const ReplyTrainerInner: React.FC<Props> = ({
               <Download className="w-3.5 h-3.5" /> Download cheat sheet
             </button>
             <button
-              onClick={() => {
-                void navigator.clipboard
-                  ?.writeText(cheatSheetText(sheetInput))
-                  .then(() => {
-                    setCopied(true);
-                    window.setTimeout(() => setCopied(false), 1500);
-                  })
-                  .catch(() => undefined);
-              }}
+              onClick={() => void copyCheatSheet(cheatSheetText(sheetInput))}
               className="px-2.5 py-1.5 rounded-lg bg-[#262522] hover:bg-[#33312d] text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
             >
               <Copy className="w-3.5 h-3.5" /> {copied ? 'Copied' : 'Copy as text'}
             </button>
           </div>
         )}
+        {copyError && <p className="text-xs text-rose-400 mb-3">{copyError}</p>}
 
         {!embedded && (
         <div className="flex flex-wrap rounded-xl bg-[#1e1d1a] border border-white/[0.08] p-0.5 text-xs font-bold mb-4 w-fit max-w-full">
@@ -320,7 +331,7 @@ const STATUS_TEXT: Record<string, { text: string; cls: string }> = {
 };
 
 const StatPills: React.FC<{ stats: ReturnType<typeof repertoireStats> }> = ({ stats }) => (
-  <div className="flex flex-wrap gap-1.5 text-[10px] font-extrabold">
+  <div className="flex flex-wrap gap-1.5 text-[11px] font-extrabold">
     <span className="px-2 py-0.5 rounded-full bg-[#2a2925] text-zinc-300">{stats.fresh} to learn</span>
     <span className="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300">{stats.due} to review</span>
     <span className="px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-300">{stats.learning} learning</span>
@@ -335,7 +346,7 @@ const Step: React.FC<{ n: number; title: string; children: React.ReactNode }> = 
     </span>
     <div className="min-w-0">
       <div className="text-xs font-extrabold text-white">{title}</div>
-      <div className="text-[11px] text-zinc-400 leading-relaxed">{children}</div>
+      <div className="text-xs text-zinc-400 leading-relaxed">{children}</div>
     </div>
   </div>
 );
@@ -383,14 +394,14 @@ const RuleCard: React.FC<{
                 <span className="px-2 py-0.5 rounded-lg bg-[#2c2a26] text-sm font-extrabold text-white">
                   {moveLabel(parent?.ucis ?? [], their.san)}
                 </span>
-                {freq && <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${freq.cls}`}>{freq.text}</span>}
+                {freq && <span className={`px-2 py-0.5 rounded-full text-[11px] font-extrabold ${freq.cls}`}>{freq.text}</span>}
               </>
             ) : (
               <span className="text-xs text-zinc-400">Your first move</span>
             )}
-            <span className={`ml-auto px-2 py-0.5 rounded-full text-[10px] font-extrabold ${status.cls}`}>{status.text}</span>
+            <span className={`ml-auto px-2 py-0.5 rounded-full text-[11px] font-extrabold ${status.cls}`}>{status.text}</span>
           </div>
-          {theirName && <div className="text-[11px] text-zinc-500 -mt-1">This is called the {theirName}.</div>}
+          {theirName && <div className="text-xs text-zinc-500 -mt-1">This is called the {theirName}.</div>}
 
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs text-zinc-400">You play</span>
@@ -399,7 +410,7 @@ const RuleCard: React.FC<{
             </span>
             {answer.headline && <span className="text-xs font-bold text-[#9ad163]">{answer.headline}</span>}
           </div>
-          {myName && <div className="text-[11px] text-zinc-500 -mt-1">{myName}</div>}
+          {myName && <div className="text-xs text-zinc-500 -mt-1">{myName}</div>}
 
           <p className="text-xs text-zinc-200 leading-relaxed">
             <strong className="text-white">Why: </strong>
@@ -408,8 +419,8 @@ const RuleCard: React.FC<{
 
           {mine.alternatives.length > 0 && (
             <div className="rounded-xl bg-sky-500/[0.07] border border-sky-500/20 p-2.5 space-y-2">
-              <div className="text-[11px] font-extrabold text-sky-200">You have a choice here</div>
-              {mine.choiceNote && <p className="text-[11px] text-sky-100/90 leading-relaxed">{mine.choiceNote}</p>}
+              <div className="text-xs font-extrabold text-sky-200">You have a choice here</div>
+              {mine.choiceNote && <p className="text-xs text-sky-100/90 leading-relaxed">{mine.choiceNote}</p>}
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="px-2 py-1 rounded-lg bg-[#81b64c]/25 border border-[#81b64c]/50 text-xs font-extrabold text-[#9ad163] flex items-center gap-1">
                   <Check className="w-3 h-3" /> {answer.san} (current)
@@ -449,7 +460,7 @@ const RuleCard: React.FC<{
 
       {more && next && (
         <div className="ml-2 pl-3 border-l-2 border-[#81b64c]/30 space-y-3">
-          <div className="text-[11px] text-zinc-500">After {moveLabel(mine.ucis, answer.san)}, the opponent can play:</div>
+          <div className="text-xs text-zinc-500">After {moveLabel(mine.ucis, answer.san)}, the opponent can play:</div>
           {next.edges.map((e) =>
             e.child && e.child.mine && e.child.edges.length > 0 ? (
               <RuleCard
@@ -548,12 +559,12 @@ const ReplyMap: React.FC<{
         </button>
       </div>
 
-      <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-500">
+      <div className="text-xs font-bold uppercase tracking-wider text-zinc-500">
         {root.mine ? 'Your first move' : `After ${lineText(root.ucis) || 'the start'}, the opponent can play…`}
       </div>
       {rules}
 
-      <div className="rounded-xl bg-[#1e1d1a] border border-white/[0.07] p-3 text-[11px] text-zinc-400 leading-relaxed">
+      <div className="rounded-xl bg-[#1e1d1a] border border-white/[0.07] p-3 text-xs text-zinc-400 leading-relaxed">
         <strong className="text-zinc-200">Opponent plays something not shown here?</strong> It is outside the opening book. Keep to your
         plan above (develop your pieces, fight for the centre, castle), then try it in a full game against the bot.
       </div>
@@ -595,7 +606,10 @@ const ReplyDrill: React.FC<{
 }> = ({ root, color, deckRef, startUcis, startMode, stats, progress, onProgress, onShowMap, onPlayFullGame, onResetFocus }) => {
   const { boardTheme } = useAppStore();
   const opponent: Color = color === 'w' ? 'b' : 'w';
-  const offStart = startMode === 'offbook' && startUcis ? replay(startUcis) : null;
+  const offStart = useMemo(
+    () => (startMode === 'offbook' && startUcis ? replay(startUcis) : null),
+    [startMode, startUcis]
+  );
   const start = useMemo(() => (startUcis && !offStart ? findRepNode(root, startUcis) ?? root : root), [root, startUcis, offStart]);
 
   const initialPhase = (): Phase => {
@@ -636,6 +650,24 @@ const ReplyDrill: React.FC<{
   const [freeStats, setFreeStats] = useState({ mine: 0, good: 0 });
   const [freeHint, setFreeHint] = useState<{ from: string; to: string } | null>(null);
   const avoidRef = useRef<string[]>([]);
+  const drillTokenRef = useRef(0);
+  const replyTimerRef = useRef<number | null>(null);
+
+  const clearReplyTimer = useCallback(() => {
+    if (replyTimerRef.current !== null) {
+      window.clearTimeout(replyTimerRef.current);
+      replyTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(
+    () => () => {
+      drillTokenRef.current += 1;
+      clearReplyTimer();
+      stockfishEngine.stop();
+    },
+    [clearReplyTimer]
+  );
 
   const answer = cur.mine ? cur.edges[0] : undefined;
   const finishIfLeaf = (node: RepNode): Phase => (node.edges.length === 0 ? 'done' : node.mine ? 'you' : 'opp');
@@ -758,8 +790,11 @@ const ReplyDrill: React.FC<{
     setLast([played.from, played.to]);
     setLineSoFar((l) => [...l, uci]);
     setFeedback({ tone: 'info', headline: `${played.san}…`, text: 'Checking your move with Stockfish…' });
+    const token = ++drillTokenRef.current;
+    clearReplyTimer();
     try {
       const g = await gradeMove(fenBefore, uci, color);
+      if (token !== drillTokenRef.current) return;
       const ok = g.grade === 'great' || g.grade === 'good';
       setFreeStats((s) => ({ mine: s.mine + 1, good: s.good + (ok ? 1 : 0) }));
       setStreak((s) => (ok ? s + 1 : 0));
@@ -776,6 +811,7 @@ const ReplyDrill: React.FC<{
         return;
       }
       const reply = await bestReply(ch.fen());
+      if (token !== drillTokenRef.current) return;
       if (!reply) {
         setPhase('done');
         return;
@@ -786,7 +822,9 @@ const ReplyDrill: React.FC<{
         setPhase('done');
         return;
       }
-      window.setTimeout(() => {
+      replyTimerRef.current = window.setTimeout(() => {
+        replyTimerRef.current = null;
+        if (token !== drillTokenRef.current) return;
         playMoveSound(rm, rm.san.includes('+') || rm.san.includes('#'));
         setFen(after.fen());
         setLast([rm.from, rm.to]);
@@ -795,9 +833,11 @@ const ReplyDrill: React.FC<{
         setPhase(after.isGameOver() ? 'done' : 'free');
       }, 450);
     } catch {
-      setFeedback({ tone: 'info', headline: 'Engine unavailable', text: 'Stockfish could not check that move. Try again.' });
+      if (token === drillTokenRef.current) {
+        setFeedback({ tone: 'info', headline: 'Engine unavailable', text: 'Stockfish could not check that move. Try again.' });
+      }
     } finally {
-      setBusy(false);
+      if (token === drillTokenRef.current) setBusy(false);
     }
   };
 
@@ -883,10 +923,19 @@ const ReplyDrill: React.FC<{
   };
 
   const onHint = async () => {
+    if (busy) return;
     setMissed(true);
     if (phase === 'free') {
-      const b = await bestReply(fen);
-      if (b) setFreeHint({ from: b.uci.slice(0, 2), to: b.uci.slice(2, 4) });
+      const token = ++drillTokenRef.current;
+      setBusy(true);
+      try {
+        const b = await bestReply(fen);
+        if (token === drillTokenRef.current && b) {
+          setFreeHint({ from: b.uci.slice(0, 2), to: b.uci.slice(2, 4) });
+        }
+      } finally {
+        if (token === drillTokenRef.current) setBusy(false);
+      }
       return;
     }
     if (!textHint) setTextHint(true);
@@ -902,6 +951,10 @@ const ReplyDrill: React.FC<{
   }, [phase, showHint, answer, freeHint]);
 
   const reset = () => {
+    drillTokenRef.current += 1;
+    clearReplyTimer();
+    stockfishEngine.stop();
+    setBusy(false);
     setCur(start);
     setFen(offStart ? offStart.fen : start.fen);
     setLast(offStart ? offStart.last : replay(start.ucis).last);
@@ -935,7 +988,7 @@ const ReplyDrill: React.FC<{
       <div className="w-full max-w-[520px] mx-auto lg:mx-0 space-y-2.5">
         {boardHidden ? (
           <div className="aspect-square rounded-md bg-[#1e1d1a] border border-white/[0.08] p-5 flex flex-col justify-center gap-3">
-            <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">Blindfold mode: the board is hidden</div>
+            <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-500">Blindfold mode: the board is hidden</div>
             <div className="text-sm font-mono text-zinc-100 leading-relaxed">{lineText(lineSoFar) || 'Start position'}</div>
             <form onSubmit={submitBlind} className="flex gap-2">
               <input
@@ -949,7 +1002,7 @@ const ReplyDrill: React.FC<{
                 Play
               </button>
             </form>
-            {blindError && <div className="text-[11px] text-rose-300">{blindError}</div>}
+            {blindError && <div className="text-xs text-rose-300">{blindError}</div>}
           </div>
         ) : (
           <ChessBoardStage
@@ -1015,7 +1068,7 @@ const ReplyDrill: React.FC<{
             <Flame className="w-3.5 h-3.5 text-amber-400" /> {streak}
           </span>
         </div>
-        <label className="flex items-center gap-2 text-[11px] text-zinc-400 cursor-pointer w-fit">
+        <label className="flex items-center gap-2 text-xs text-zinc-400 cursor-pointer w-fit">
           <input type="checkbox" checked={surprises} onChange={(e) => setSurprises(e.target.checked)} className="accent-[#81b64c]" />
           Surprise me: sometimes the opponent leaves the book
         </label>
@@ -1028,7 +1081,7 @@ const ReplyDrill: React.FC<{
               <Bot className="w-4 h-4 text-[#9ad163]" />
             </div>
             <div className="min-w-0 flex-1">
-              <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
                 {phase === 'opp'
                   ? 'Opponent is choosing…'
                   : phase === 'think'
@@ -1043,7 +1096,7 @@ const ReplyDrill: React.FC<{
             </div>
             {theirTag && (
               <span
-                className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold shrink-0 ${
+                className={`px-2 py-0.5 rounded-full text-[11px] font-extrabold shrink-0 ${
                   theirTag.off
                     ? 'bg-violet-500/20 text-violet-200'
                     : theirTag.sound
@@ -1064,14 +1117,14 @@ const ReplyDrill: React.FC<{
             </p>
           )}
           {phase === 'you' && cur.choiceNote && (
-            <p className="text-[11px] text-sky-200 leading-relaxed rounded-lg bg-sky-500/10 border border-sky-500/20 p-2">
+            <p className="text-xs text-sky-200 leading-relaxed rounded-lg bg-sky-500/10 border border-sky-500/20 p-2">
               <strong>Note:</strong> {cur.choiceNote}
             </p>
           )}
         </div>
 
         <div className="rounded-2xl bg-[#1e1d1a] border border-white/[0.07] p-3.5 space-y-1.5">
-          <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">Line so far</div>
+          <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-500">Line so far</div>
           <div className="text-xs font-mono text-zinc-200 leading-relaxed">
             {blind && !peek && (phase === 'you' || phase === 'free') ? 'Hidden in blindfold mode (shown on the left)' : lineText(lineSoFar) || 'Start position'}
           </div>
@@ -1139,9 +1192,9 @@ const ReplyDrill: React.FC<{
         )}
 
         <div className="rounded-2xl bg-[#1e1d1a] border border-white/[0.07] p-3.5 space-y-2">
-          <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">Repertoire progress</div>
+          <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-500">Repertoire progress</div>
           <StatPills stats={stats} />
-          <p className="text-[10px] text-zinc-500">
+          <p className="text-[11px] text-zinc-500">
             Replies and branches you have not mastered come up more often. Positions you miss return sooner. Progress is saved in your
             backup.
           </p>

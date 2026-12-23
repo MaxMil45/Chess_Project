@@ -1,6 +1,8 @@
 import { Chess } from 'chess.js';
 import type { AnalyzedMove, Color, EngineLine, EvalScore } from '../../types/chess';
-import { stockfishEngine } from '../../engine/stockfishController';
+import { terminalLines } from '../../engine/terminal';
+import { ENGINES_PER_GAME, enginePool } from '../../engine/enginePool';
+import { withEngine, type EngineSession, type WithEngine } from '../../engine/positionSearch';
 import {
   classifyMove,
   computeSharpness,
@@ -17,10 +19,14 @@ export interface ParsedGame {
   baseSeconds?: number;
 }
 
+const MAX_PGN_CHARS = 120_000;
+const MAX_GAME_PLIES = 600;
+
 /** Reads a PGN into an unanalysed move list. Returns an error string for unreadable input. */
 export function parseGame(pgn: string): ParsedGame | string {
   const text = pgn.trim();
   if (!text) return 'Paste a PGN first.';
+  if (text.length > MAX_PGN_CHARS) return 'PGN is too large (max 120 KB).';
   const loader = new Chess();
   try {
     loader.loadPgn(text);
@@ -29,6 +35,7 @@ export function parseGame(pgn: string): ParsedGame | string {
   }
   const history = loader.history({ verbose: true });
   if (history.length === 0) return 'No moves found in PGN.';
+  if (history.length > MAX_GAME_PLIES) return `Game exceeds maximum supported length (${MAX_GAME_PLIES} plies).`;
 
   // Chess.com PGNs carry [%clk h:mm:ss] after every move; use them when they line up.
   const clocks = [...text.matchAll(/\[%clk (\d+):(\d+):(\d+(?:\.\d+)?)\]/g)].map(
@@ -36,11 +43,24 @@ export function parseGame(pgn: string): ParsedGame | string {
   );
   const hasClocks = clocks.length === history.length;
 
-  const replay = new Chess();
-  const moves: AnalyzedMove[] = history.map((m, idx) => {
+  const headers = loader.header() as Record<string, string>;
+  let replay: Chess;
+  try {
+    replay = headers.FEN ? new Chess(headers.FEN) : new Chess();
+  } catch {
+    return 'Invalid starting FEN in PGN.';
+  }
+
+  const moves: AnalyzedMove[] = [];
+  for (let idx = 0; idx < history.length; idx++) {
+    const m = history[idx];
     const fenBefore = replay.fen();
-    replay.move(m);
-    return {
+    try {
+      replay.move(m);
+    } catch {
+      return 'Could not replay moves from this PGN.';
+    }
+    moves.push({
       ply: idx + 1,
       san: m.san,
       uci: `${m.from}${m.to}${m.promotion ?? ''}`,
@@ -49,10 +69,9 @@ export function parseGame(pgn: string): ParsedGame | string {
       color: m.color,
       phase: gamePhase(fenBefore, idx + 1),
       clockSec: hasClocks ? clocks[idx] : undefined,
-    };
-  });
+    });
+  }
 
-  const headers = loader.header() as Record<string, string>;
   const base = Number((headers.TimeControl ?? '').split('+')[0].replace(/^\d+\//, ''));
   return { moves, headers, baseSeconds: Number.isFinite(base) && base > 0 ? base : undefined };
 }
@@ -62,7 +81,15 @@ export interface AnalyzeOptions {
   depth: number;
   baseSeconds?: number;
   isCancelled: () => boolean;
+  /** Called with everything graded so far. `done` counts finished moves. */
   onProgress: (moves: AnalyzedMove[], done: number) => void;
+  /** Lower runs first when several games are analysed at once. */
+  priority?: number;
+  /** How many engines this game starts with. The rest join when no other game is waiting. */
+  lanes?: number;
+  /** Tests and benchmarks supply their own engine. */
+  engines?: number;
+  withEngine?: WithEngine;
 }
 
 /** Centipawns from the mover's side (mates count as +/-1000). */
@@ -103,23 +130,143 @@ function moveContext(
   }
 }
 
-const terminal = (fen: string, mover: Color): { lines: EngineLine[] } | null => {
-  const end = new Chess(fen);
-  if (end.isCheckmate()) {
-    return {
-      lines: [{ multipv: 1, depth: 0, score: { type: 'mate', value: mover === 'w' ? 1 : -1 }, pv: [], uciMove: '' }],
-    };
+function gradeMove(before: EngineLine[], after: EngineLine[], mv: AnalyzedMove, context: ReturnType<typeof moveContext>) {
+  const best = before[0];
+  const evalAfter = after[0]?.score;
+  if (!best || !evalAfter) return null;
+
+  const winBefore = evalToPlayerWinPercent(best.score, mv.color);
+  const winAfter = evalToPlayerWinPercent(evalAfter, mv.color);
+  const winSecond = before[1] ? evalToPlayerWinPercent(before[1].score, mv.color) : undefined;
+  const sharpness = computeSharpness(before, mv.color);
+  const isTop = Boolean(best.uciMove && mv.uci === best.uciMove);
+  const cpLoss = isTop
+    ? 0
+    : Math.min(500, Math.max(0, moverCp(best.score, mv.color) - moverCp(evalAfter, mv.color)));
+  const { legalMovesCount, isSimpleRecapture } = context;
+
+  const graded = classifyMove({
+    winProbBefore: winBefore,
+    winProbAfter: winAfter,
+    playedUci: mv.uci,
+    bestUci: best.uciMove,
+    sharpness,
+    evalBefore: best.score,
+    evalAfter,
+    playerColor: mv.color,
+    cpLoss,
+    legalMovesCount,
+    isSimpleRecapture,
+    winProbSecond: winSecond,
+  });
+
+  return {
+    best,
+    evalAfter,
+    winBefore,
+    winAfter,
+    sharpness,
+    legalMovesCount,
+    ...graded,
+    cpLoss,
+  };
+}
+type Graded = NonNullable<ReturnType<typeof gradeMove>>;
+
+/** Turns a graded move into the stored result: final label, coaching note and the lines behind it. */
+function finishMove(
+  mv: AnalyzedMove,
+  g: Graded,
+  after: EngineLine[],
+  ctx: { inBook: boolean; prevMove?: AnalyzedMove; timeTroubleSec: number }
+): AnalyzedMove {
+  const { inBook, prevMove, timeTroubleSec } = ctx;
+  const { best, evalAfter, winBefore, winAfter, sharpness, drop, legalMovesCount } = g;
+  let classification = g.classification;
+  const bestUci = best.uciMove;
+  const bestSan = bestUci ? uciToSan(mv.fenBefore, bestUci) : mv.san;
+
+  if (
+    !inBook &&
+    legalMovesCount >= 2 &&
+    (classification === 'best' || classification === 'great' || classification === 'excellent') &&
+    drop <= 1.5 &&
+    winBefore < 85 &&
+    winAfter >= 45 &&
+    isSacrifice(mv.fenBefore, mv.uci, after[0]?.pv ?? [], mv.color)
+  ) {
+    classification = 'brilliant';
   }
-  if (end.isGameOver()) {
-    return { lines: [{ multipv: 1, depth: 0, score: { type: 'cp', value: 0 }, pv: [], uciMove: '' }] };
+
+  // Chess.com Miss (✕):
+  // 1) Opponent just blundered/mistook and you failed to punish (while staying equal/better), OR
+  // 2) You had a forced checkmate and missed it (while still staying equal/better).
+  const oppDrop = prevMove?.winProbDrop ?? 0;
+  const missedPunishment =
+    oppDrop >= 12 && winBefore >= 58 && drop >= 8 && winAfter >= 38;
+  const missedForcedMate =
+    isMateFor(best.score, mv.color) && !isMateFor(evalAfter, mv.color) && winAfter >= 45;
+  const missed =
+    !inBook &&
+    (missedPunishment || missedForcedMate) &&
+    (classification === 'inaccuracy' || classification === 'mistake' || classification === 'blunder');
+  if (missed) classification = 'miss';
+
+  if (inBook && drop <= 10) {
+    classification = 'book';
   }
-  return null;
-};
+
+  const effectiveDrop = classification === 'book' || classification === 'best' ? 0 : drop;
+
+  const explanation = explainMove({
+    fenBefore: mv.fenBefore,
+    color: mv.color,
+    san: mv.san,
+    uci: mv.uci,
+    classification,
+    drop: effectiveDrop,
+    bestUci,
+    bestSan,
+    bestPv: best.pv,
+    replyPv: after[0]?.pv ?? [],
+    evalBefore: best.score,
+    evalAfter,
+    phase: mv.phase ?? 'middlegame',
+    clockSec: mv.clockSec,
+    timeTroubleSec,
+  });
+
+  return {
+    ...mv,
+    classification,
+    winProbBefore: winBefore,
+    winProbAfter: winAfter,
+    winProbDrop: effectiveDrop,
+    accuracyDrop: effectiveDrop,
+    cpLoss: classification === 'book' ? 0 : g.cpLoss,
+    bestMoveUci: bestUci,
+    bestMoveSan: bestSan,
+    bestPv: best.pv.slice(0, 6),
+    replyPv: (after[0]?.pv ?? []).slice(0, 6),
+    tacticalMotif: explanation?.motif,
+    sharpness,
+    evalAfter,
+    reason:
+      missed && missedPunishment
+        ? `Your opponent had just slipped, and ${mv.san} missed the punishment (${bestSan}). ${explanation?.reason ?? ''}`.trim()
+        : explanation?.reason,
+    tags: explanation?.tags,
+  };
+}
 
 /**
  * Scans every position with Stockfish using Chess.com-aligned Expected Points classification,
  * horizon-matched deep verification on critical moves, and deterministic coaching notes.
  * Resolves to null if cancelled.
+ *
+ * Several engines share a game. Each works through a stretch of neighbouring moves in game order, exactly
+ * as a single engine would: bench/quality.mjs checks that the grades stay within the variation a single
+ * engine shows between runs.
  */
 export async function analyzeGame(
   parsed: ParsedGame,
@@ -136,177 +283,141 @@ export async function analyzeGame(
   }
   const timeTroubleSec = Math.max(15, (parsed.baseSeconds ?? 600) * 0.1);
 
-  const run = (fen: string, depth = opts.depth) => stockfishEngine.analyze({ fen, depth, multipv: 2 });
   // Questionable & critical moves are re-checked deeper with horizon-matched depth (D before, D-1 after)
   // so shallow search swings don't misclassify moves compared to Chess.com.
   const verifyDepth = Math.min(18, Math.max(14, opts.depth + 4));
 
-  const grade = (before: EngineLine[], after: EngineLine[], mv: AnalyzedMove, prevMove?: AnalyzedMove) => {
-    const best = before[0];
-    const evalAfter = after[0]?.score;
-    if (!best || !evalAfter) return null;
+  /** Position 0 is the start; position n is the board after move n. */
+  const fens = [moves[0].fenBefore, ...moves.map((m) => m.fenAfter)];
+  const finished = fens.map(terminalLines);
+  const contexts = moves.map((mv, i) => moveContext(mv, moves[i - 1]));
+  const grade = (before: EngineLine[], after: EngineLine[], i: number) => gradeMove(before, after, moves[i], contexts[i]);
 
-    const winBefore = evalToPlayerWinPercent(best.score, mv.color);
-    const winAfter = evalToPlayerWinPercent(evalAfter, mv.color);
-    const winSecond = before[1] ? evalToPlayerWinPercent(before[1].score, mv.color) : undefined;
-    const sharpness = computeSharpness(before, mv.color);
-    const isTop = Boolean(best.uciMove && mv.uci === best.uciMove);
-    const cpLoss = isTop
-      ? 0
-      : Math.min(500, Math.max(0, moverCp(best.score, mv.color) - moverCp(evalAfter, mv.color)));
-    const { legalMovesCount, isSimpleRecapture } = moveContext(mv, prevMove);
-
-    const graded = classifyMove({
-      winProbBefore: winBefore,
-      winProbAfter: winAfter,
-      playedUci: mv.uci,
-      bestUci: best.uciMove,
-      sharpness,
-      evalBefore: best.score,
-      evalAfter,
-      playerColor: mv.color,
-      cpLoss,
-      legalMovesCount,
-      isSimpleRecapture,
-      winProbSecond: winSecond,
-    });
-
-    return {
-      best,
-      evalAfter,
-      winBefore,
-      winAfter,
-      sharpness,
-      legalMovesCount,
-      ...graded,
-      cpLoss,
-    };
+  /** Non-book critical moves: boundary drops >= 3.5%, candidate great moves, or sacrifices. */
+  const needsVerify = (g: Graded | null, after: EngineLine[], i: number): boolean => {
+    const mv = moves[i];
+    return Boolean(
+      g &&
+        i >= bookPlies &&
+        verifyDepth > opts.depth &&
+        (g.drop >= 3.5 ||
+          g.classification === 'great' ||
+          (g.drop <= 2 &&
+            g.winBefore < 85 &&
+            g.winAfter >= 45 &&
+            isSacrifice(mv.fenBefore, mv.uci, after[0]?.pv ?? [], mv.color)))
+    );
   };
 
-  let prev = (await run(moves[0].fenBefore)).lines;
-  if (opts.isCancelled()) return null;
+  const at = async (engine: EngineSession, pos: number, depth: number) =>
+    finished[pos] ?? (await engine.search(fens[pos], depth, 2));
 
-  for (let i = 0; i < moves.length; i++) {
-    if (opts.isCancelled()) return null;
-    const mv = moves[i];
-    const prevMove = i > 0 ? moves[i - 1] : undefined;
-    const inBook = i < bookPlies;
-    let next = terminal(mv.fenAfter, mv.color) ?? (await run(mv.fenAfter));
-    if (opts.isCancelled()) return null;
+  type Found = { g: Graded | null; after: EngineLine[] };
+  const found: (Found | undefined)[] = [];
 
-    let g = grade(prev, next.lines, mv, prevMove);
+  /** Grades move `i`, looking deeper when the first look says it matters. */
+  const settle = async (engine: EngineSession, i: number, before: EngineLine[], after: EngineLine[]) => {
+    const g = grade(before, after, i);
+    if (!needsVerify(g, after, i)) return { g, after };
+    const deepBefore = await at(engine, i, verifyDepth);
+    if (!deepBefore) return null;
+    const deepAfter = await at(engine, i + 1, Math.max(10, verifyDepth - 1));
+    if (!deepAfter) return null;
+    const again = grade(deepBefore, deepAfter, i);
+    return again ? { g: again, after: deepAfter } : { g, after };
+  };
 
-    // Re-verify non-book critical moves (boundary drops >= 3.5%, candidate great moves, or sacrifices)
-    // using matched search horizon (verifyDepth before, verifyDepth - 1 after).
-    const needsVerify =
-      g &&
-      !inBook &&
-      (g.drop >= 3.5 ||
-        g.classification === 'great' ||
-        (g.drop <= 2 &&
-          g.winBefore < 85 &&
-          g.winAfter >= 45 &&
-          isSacrifice(mv.fenBefore, mv.uci, next.lines[0]?.pv ?? [], mv.color)));
+  // A stretch is a run of moves still to be graded by one engine, in game order. Neighbouring positions
+  // share most of their search tree, so long stretches are both faster and more accurate than scattered
+  // moves. When an engine runs out of work it takes the back half of the longest stretch left.
+  const lanes = Math.max(1, Math.min(opts.engines ?? Math.min(ENGINES_PER_GAME, enginePool.size), Math.ceil(moves.length / 4)));
+  const primary = Math.min(opts.lanes ?? lanes, lanes);
+  const size = Math.ceil(moves.length / primary);
+  const stretches: Stretch[] = Array.from({ length: lanes }, (_, k) => ({
+    next: Math.min(moves.length, k * size),
+    to: k < primary ? Math.min(moves.length, (k + 1) * size) : Math.min(moves.length, k * size),
+  }));
 
-    if (needsVerify && verifyDepth > opts.depth) {
-      const deepBefore = (await run(mv.fenBefore, verifyDepth)).lines;
-      if (opts.isCancelled()) return null;
-      const deepAfter =
-        terminal(mv.fenAfter, mv.color) ?? (await run(mv.fenAfter, Math.max(10, verifyDepth - 1)));
-      if (opts.isCancelled()) return null;
-      const again = grade(deepBefore, deepAfter.lines, mv, prevMove);
-      if (again) {
-        g = again;
-        prev = deepBefore;
-        next = deepAfter;
+  const work = async (engine: EngineSession, mine: Stretch) => {
+    // A lane without moves of its own must hold an engine before it takes moves away from another.
+    if (mine.next === mine.to && !((await engine.ready()) && takeOver(stretches, mine))) return;
+    let at0 = -1;
+    let before: EngineLine[] | null = null;
+    do {
+      // The move before a stretch is worked out again (not reported) so that this engine starts from the
+      // same knowledge it would have had after playing through the game.
+      let i = at0 === mine.next ? at0 : Math.max(0, mine.next - 1);
+      if (at0 !== i) before = await at(engine, i, opts.depth);
+      for (; ; i++) {
+        const mineToGrade = i === mine.next;
+        if (mineToGrade && i >= mine.to) break;
+        if (mineToGrade) mine.next++;
+        const next: EngineLine[] | null = await at(engine, i + 1, opts.depth);
+        if (!before || !next) return;
+        const r = await settle(engine, i, before, next);
+        if (!r || opts.isCancelled()) return;
+        if (mineToGrade) {
+          found[i] = { g: r.g, after: r.after };
+          report(i);
+        }
+        before = r.after;
+        at0 = i + 1;
       }
-    }
+    } while (takeOver(stretches, mine));
+  };
 
-    if (g) {
-      const { best, evalAfter, winBefore, winAfter, sharpness, drop, legalMovesCount } = g;
-      let classification = g.classification;
-      const bestUci = best.uciMove;
-      const bestSan = bestUci ? uciToSan(mv.fenBefore, bestUci) : mv.san;
+  let done = 0;
+  let allDone = () => {};
+  const finish = (i: number) => {
+    const f = found[i];
+    if (f?.g) moves[i] = finishMove(parsed.moves[i], f.g, f.after, { inBook: i < bookPlies, prevMove: moves[i - 1], timeTroubleSec });
+  };
+  const report = (i: number) => {
+    done++;
+    finish(i);
+    // Whether a slip is a "miss" depends on the opponent's move before it, which may arrive later.
+    if (found[i + 1]) finish(i + 1);
+    opts.onProgress(moves.slice(), done);
+    if (done === moves.length) allDone();
+  };
 
-      if (
-        !inBook &&
-        legalMovesCount >= 2 &&
-        (classification === 'best' || classification === 'great' || classification === 'excellent') &&
-        drop <= 1.5 &&
-        winBefore < 85 &&
-        winAfter >= 45 &&
-        isSacrifice(mv.fenBefore, mv.uci, next.lines[0]?.pv ?? [], mv.color)
-      ) {
-        classification = 'brilliant';
-      }
+  const lease = opts.withEngine ?? withEngine;
+  const rank = opts.priority ?? 0;
+  // Lanes still queueing for an engine when the last move is graded have nothing left to do.
+  const isCancelled = () => done === moves.length || opts.isCancelled();
+  await new Promise<void>((resolve, reject) => {
+    allDone = resolve;
+    Promise.all(
+      stretches.map((mine, k) =>
+        lease({ priority: k < primary ? rank : rank + HELPER, isCancelled }, (engine) => work(engine, mine))
+      )
+    ).then(() => resolve(), reject);
+  });
+  return done === moves.length && !opts.isCancelled() ? moves : null;
+}
 
-      // Chess.com Miss (✕):
-      // 1) Opponent just blundered/mistook and you failed to punish (while staying equal/better), OR
-      // 2) You had a forced checkmate and missed it (while still staying equal/better).
-      const oppDrop = prevMove?.winProbDrop ?? 0;
-      const missedPunishment =
-        oppDrop >= 12 && winBefore >= 58 && drop >= 8 && winAfter >= 38;
-      const missedForcedMate =
-        isMateFor(best.score, mv.color) && !isMateFor(evalAfter, mv.color) && winAfter >= 45;
-      const missed =
-        !inBook &&
-        (missedPunishment || missedForcedMate) &&
-        (classification === 'inaccuracy' || classification === 'mistake' || classification === 'blunder');
-      if (missed) classification = 'miss';
+/** Added to a game's priority for lanes that only help out: every waiting game goes first. */
+const HELPER = 1_000_000;
 
-      if (inBook && drop <= 10) {
-        classification = 'book';
-      }
+/** Shorter stretches stay with their engine: getting up to speed would cost another one more than it saves. */
+const MIN_SHARED = 4;
 
-      const effectiveDrop = classification === 'book' || classification === 'best' ? 0 : drop;
+/** Moves `next` up to (not including) `to` are not started yet. */
+export interface Stretch {
+  next: number;
+  to: number;
+}
 
-      const explanation = explainMove({
-        fenBefore: mv.fenBefore,
-        color: mv.color,
-        san: mv.san,
-        uci: mv.uci,
-        classification,
-        drop: effectiveDrop,
-        bestUci,
-        bestSan,
-        bestPv: best.pv,
-        replyPv: next.lines[0]?.pv ?? [],
-        evalBefore: best.score,
-        evalAfter,
-        phase: mv.phase ?? 'middlegame',
-        clockSec: mv.clockSec,
-        timeTroubleSec,
-      });
-
-      moves[i] = {
-        ...mv,
-        classification,
-        winProbBefore: winBefore,
-        winProbAfter: winAfter,
-        winProbDrop: effectiveDrop,
-        accuracyDrop: effectiveDrop,
-        cpLoss: classification === 'book' ? 0 : g.cpLoss,
-        bestMoveUci: bestUci,
-        bestMoveSan: bestSan,
-        bestPv: best.pv.slice(0, 6),
-        replyPv: (next.lines[0]?.pv ?? []).slice(0, 6),
-        tacticalMotif: explanation?.motif,
-        sharpness,
-        evalAfter,
-        reason:
-          missed && missedPunishment
-            ? `Your opponent had just slipped, and ${mv.san} missed the punishment (${bestSan}). ${explanation?.reason ?? ''}`.trim()
-            : explanation?.reason,
-        tags: explanation?.tags,
-      };
-    }
-
-    prev = next.lines;
-    if ((i + 1) % 3 === 0 || i === moves.length - 1) {
-      opts.onProgress(moves.slice(), i + 1);
-    }
-  }
-  return moves;
+/** Gives `mine` the back half of the longest stretch left. False when nothing is worth sharing. */
+export function takeOver(all: Stretch[], mine: Stretch): boolean {
+  let longest: Stretch | null = null;
+  for (const s of all) if (s !== mine && s.to - s.next > (longest ? longest.to - longest.next : MIN_SHARED - 1)) longest = s;
+  if (!longest) return false;
+  const mid = longest.next + Math.ceil((longest.to - longest.next) / 2);
+  mine.next = mid;
+  mine.to = longest.to;
+  longest.to = mid;
+  return true;
 }
 
 /** Opening name and where the game left known theory. */
@@ -345,7 +456,7 @@ export interface GameMeta {
   siteAccuracy?: number;
 }
 
-function hashText(s: string): string {
+export function hashText(s: string): string {
   let h = 5381;
   for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
   return (h >>> 0).toString(36);
