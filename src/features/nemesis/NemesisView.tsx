@@ -15,6 +15,8 @@ import { db, logDailyActivity } from '../../db/database';
 import type { MistakeTag, NemesisCard } from '../../types/chess';
 import { TAG_LABEL } from '../review/gameStats';
 import { describeRefutation, nextTimeTip } from '../../analysis/mistakeCoach';
+import { ConsequenceList } from '../../components/training/ConsequenceList';
+import type { MoveToExplain } from '../../analysis/consequences';
 import { MistakeNote } from '../../components/training/MistakeNote';
 import { createPlayOut } from '../situations/playOut';
 import { isDue, nextDueCard, nextReviewAt } from './session';
@@ -56,6 +58,7 @@ export const NemesisView: React.FC<NemesisViewProps> = ({
   const [message, setMessage] = useState<string>('');
   const [wrongSan, setWrongSan] = useState<string | null>(null);
   const [wrongWhy, setWrongWhy] = useState<string | null>(null);
+  const [wrongMove, setWrongMove] = useState<MoveToExplain | null>(null);
   // Once the due cards are finished: a summary, unless the player asks to practise ahead.
   const [finished, setFinished] = useState(false);
   const [session, setSession] = useState({ done: 0, clean: 0 });
@@ -258,6 +261,7 @@ export const NemesisView: React.FC<NemesisViewProps> = ({
     let accepted = uci === expectedUci || chess.isCheckmate();
     let altNote = '';
     let refutation: string | null = null;
+    let replyPv: string[] = [];
 
     if (!accepted) {
       setChecking(true);
@@ -268,7 +272,8 @@ export const NemesisView: React.FC<NemesisViewProps> = ({
         if (myTok !== tokenRef.current) return;
         const sBefore = pre.lines[0]?.score;
         const sAfter = post.lines[0]?.score;
-        refutation = describeRefutation(fenBefore, uci, post.lines[0]?.pv ?? [], sAfter);
+        replyPv = post.lines[0]?.pv ?? [];
+        refutation = describeRefutation(fenBefore, uci, replyPv, sAfter);
         if (sBefore && sAfter) {
           const wBefore = evalToPlayerWinPercent(sBefore, activeCard.playerColor);
           const wAfter = evalToPlayerWinPercent(sAfter, activeCard.playerColor);
@@ -292,6 +297,7 @@ export const NemesisView: React.FC<NemesisViewProps> = ({
       setFailedAttempt(true);
       setWrongSan(mv.san);
       setWrongWhy(refutation);
+      setWrongMove({ fen: fenBefore, playedUci: uci, replyPv });
       setMessage('Not that one. Have another look, or show the answer.');
       return;
     }
@@ -597,6 +603,15 @@ export const NemesisView: React.FC<NemesisViewProps> = ({
                   <b className="text-white">{missedBefore ? 'The idea: ' : `Why ${activeCard.yourBadMoveSan} was wrong: `}</b>
                   {activeCard.why}
                 </p>
+                {activeCard.yourBadMoveUci && (
+                  <ConsequenceList
+                    fen={activeCard.fen}
+                    playedUci={activeCard.yourBadMoveUci}
+                    replyPv={activeCard.replyPv}
+                    bestUci={activeCard.bestMoveUci}
+                    reason={activeCard.why}
+                  />
+                )}
                 <p className="text-amber-100">
                   <b>Next time:</b> {nextTimeTip(activeCard.tags)}
                 </p>
@@ -643,6 +658,7 @@ export const NemesisView: React.FC<NemesisViewProps> = ({
               <MistakeNote
                 title={`${wrongSan} is not strong enough`}
                 why={wrongWhy}
+                move={wrongMove}
                 nextTime={nextTimeTip(activeCard.tags)}
               />
             )}

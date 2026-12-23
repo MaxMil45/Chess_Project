@@ -6,6 +6,7 @@ import { Chess } from 'chess.js';
 import type { BoardTheme, Color } from '../../types/chess';
 import { analyzePawnGeometry, sqToCoords } from '../../analysis/pawnGeometry';
 import { analyzeBoardVision } from '../../analysis/boardVision';
+import { boardSide, marksOn, useBoardMarks, withoutPlayed } from '../../store/useBoardMarks';
 import { describePosition, describeSquare, stepSquare } from './boardText';
 
 export interface BoardArrow {
@@ -48,23 +49,63 @@ function squareToSvgRect(sq: string, orientation: 'white' | 'black'): { x: numbe
   return { x: col * 100, y: row * 100 };
 }
 
+/** Squares and arrows of the risk being read (see ConsequenceList). */
+const RISK_COLOR = '#f59e0b';
+
 export const ChessBoardStage: React.FC<ChessBoardStageProps> = ({
-  fen,
+  fen: ownFen,
   orientation,
   theme,
-  interactive = true,
+  interactive: ownInteractive = true,
   allowedColor = 'both',
-  lastMove = null,
+  lastMove: ownLastMove = null,
   onMove,
   showPawnGeometry = false,
   showBoardVision = false,
-  customArrows = [],
-  highlightedSquares = [],
+  customArrows: ownArrows = [],
+  highlightedSquares: ownSquares = [],
   onSquareClick,
   calculationLockMode = false,
   hideCoordinates = false,
-  badge = null,
+  badge: ownBadge = null,
 }) => {
+  // While the player reads why a move was wrong, the board shows it. In drills the board is already
+  // back at the position to try again, so then it shows the wrong move until the board is touched.
+  const topic = useBoardMarks((s) => s.topic);
+  const { release, setBoard } = useBoardMarks.getState();
+  const side = boardSide(topic, ownFen);
+  const marks = useMemo(() => marksOn(topic, ownFen), [topic, ownFen]);
+  const preview = marks?.preview ?? false;
+  const fen = preview ? marks!.fen : ownFen;
+  const lastMove = preview ? marks!.lastMove : ownLastMove;
+  const interactive = ownInteractive && !preview;
+  const badge = preview ? null : ownBadge;
+  const riskArrows = marks?.risk.arrows.map(([from, to]) => ({ from, to, color: RISK_COLOR })) ?? [];
+  const riskSquares = marks?.risk.squares.map((square) => ({ square, color: RISK_COLOR })) ?? [];
+  // A risk the player picked is drawn alone; the main one joins what the screen already shows.
+  const customArrows: BoardArrow[] = marks?.picked
+    ? riskArrows
+    : marks
+    ? [...withoutPlayed(ownArrows, lastMove), ...riskArrows]
+    : ownArrows;
+  const highlightedSquares = marks?.picked ? riskSquares : [...ownSquares, ...riskSquares];
+
+  useEffect(() => {
+    if (!side) return;
+    setBoard(side);
+    return () => setBoard(null);
+  }, [side, setBoard]);
+  // Moving on to another position ends the preview.
+  useEffect(() => release(), [ownFen, release]);
+  // On a phone the board can be scrolled away above the text: bring it back when a point is tapped.
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const pickedText = marks?.picked ? marks.risk.text : null;
+  useEffect(() => {
+    if (!pickedText) return;
+    const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    stageRef.current?.scrollIntoView({ block: 'nearest', behavior: still ? 'auto' : 'smooth' });
+  }, [pickedText]);
+
   const boardRef = useRef<HTMLDivElement | null>(null);
   const cgRef = useRef<Api | null>(null);
   const onMoveRef = useRef(onMove);
@@ -171,7 +212,7 @@ export const ChessBoardStage: React.FC<ChessBoardStageProps> = ({
   const moveCursor = (square: string) => {
     lastCursor.current = square;
     setCursor(square);
-    setSpoken(describeSquare(fen, square));
+    setSpoken(describeSquare(ownFen, square));
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -313,13 +354,19 @@ export const ChessBoardStage: React.FC<ChessBoardStageProps> = ({
 
   return (
     <div
+      ref={stageRef}
       role="group"
       aria-roledescription="chess board"
       aria-label={usable ? 'Chess board. Arrow keys to move, Enter to pick up and place a piece.' : 'Chess board'}
       aria-describedby={helpId}
       tabIndex={usable ? 0 : undefined}
       onKeyDown={handleKeyDown}
+      // Runs before the board handles the press, so the same press can already pick up a piece.
+      onPointerDownCapture={() => {
+        if (preview) release();
+      }}
       onFocus={(e) => {
+        if (preview) release();
         if (e.target === e.currentTarget) moveCursor(lastCursor.current ?? (orientation === 'white' ? 'e2' : 'e7'));
       }}
       onBlur={() => {
@@ -328,7 +375,7 @@ export const ChessBoardStage: React.FC<ChessBoardStageProps> = ({
       }}
       // Mouse play must not take keyboard focus, or arrow keys would stop scrubbing the move list.
       onMouseDown={(e) => e.preventDefault()}
-      className={`relative aspect-square w-full select-none rounded-md overflow-hidden shadow-[0_10px_35px_rgba(0,0,0,0.55)] ring-1 ring-white/10 board-theme-${theme}`}
+      className={`relative scroll-mt-16 aspect-square w-full select-none rounded-md overflow-hidden shadow-[0_10px_35px_rgba(0,0,0,0.55)] ring-1 ring-white/10 board-theme-${theme}`}
     >
       <div ref={boardRef} aria-hidden="true" className="w-full h-full" />
       <p id={helpId} className="sr-only">

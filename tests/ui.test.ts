@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { analyzeBoardVision } from '../src/analysis/boardVision';
 import { describePosition, describeSquare, stepSquare } from '../src/components/board/boardText';
-import { buildTodaySteps, type TodayInput } from '../src/features/dashboard/todayPlan';
+import { buildTodaySteps, localDayNumber, type TodayInput } from '../src/features/dashboard/todayPlan';
 
 describe('board for keyboard and screen readers', () => {
   const start = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
@@ -39,6 +39,11 @@ describe('Today', () => {
     expect(a[0].key).toBe('tactics');
     expect(a[1].key).not.toBe(b[1].key);
     for (const s of a) expect(s.why.length > 0 && s.minutes > 0).toBe(true);
+  });
+  it('changes suggestions at local midnight, not UTC midnight', () => {
+    const day = localDayNumber(new Date(2026, 5, 10, 0, 1));
+    expect(localDayNumber(new Date(2026, 5, 10, 23, 59))).toBe(day);
+    expect(localDayNumber(new Date(2026, 5, 11, 0, 1))).toBe(day + 1);
   });
   it('offers the beginner guide only while it is in progress', () => {
     const has = (basicsDone: number) => buildTodaySteps({ ...base, basicsDone }).some((s) => s.key === 'basics');

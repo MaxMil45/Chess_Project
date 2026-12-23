@@ -9,6 +9,7 @@ import { evalToPlayerWinPercent } from '../../engine/moveClassifier';
 import { playMoveSound, tryMoveUci } from '../../utils/chessHelpers';
 import { soundFX } from '../../utils/sound';
 import { nextTimeTip } from '../../analysis/mistakeCoach';
+import { ConsequenceList } from '../../components/training/ConsequenceList';
 import { MistakeNote } from '../../components/training/MistakeNote';
 
 interface Props {
@@ -227,7 +228,12 @@ export const RetryMistakes: React.FC<Props> = ({ mistakes, onClose, onMissed, on
             {status === 'checking' && <div className="text-xs text-zinc-400 animate-pulse">Checking with Stockfish…</div>}
 
             {status === 'failed' ? (
-              <MistakeNote title="Not this time" why={`${msg} ${m.reason ?? ''}`.trim()} nextTime={nextTimeTip(m.tags)} saved />
+              <MistakeNote title="Not this time" why={`${msg} ${m.reason ?? ''}`.trim()} nextTime={nextTimeTip(m.tags)} saved>
+                <p className="text-xs text-zinc-400">
+                  About {m.san}, the move you played in the game:
+                </p>
+                <ConsequenceList fen={m.fenBefore} playedUci={m.uci} replyPv={m.replyPv} bestUci={m.bestMoveUci} reason={m.reason} />
+              </MistakeNote>
             ) : (
               msg && (
                 <div
@@ -247,6 +253,11 @@ export const RetryMistakes: React.FC<Props> = ({ mistakes, onClose, onMissed, on
                     <p className="mt-2 text-zinc-300">
                       <b className="text-zinc-100">In the game:</b> {m.reason}
                     </p>
+                  )}
+                  {status === 'solved' && (
+                    <div className="mt-2">
+                      <ConsequenceList fen={m.fenBefore} playedUci={m.uci} replyPv={m.replyPv} bestUci={m.bestMoveUci} reason={m.reason} />
+                    </div>
                   )}
                 </div>
               )

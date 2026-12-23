@@ -68,9 +68,16 @@ export interface PuzzleBank {
   byId: Map<string, BankPuzzle>;
   /**
    * A random puzzle near `target` rating. Widens the window if nothing fits and avoids ids in
-   * `exclude`. `themes` (any-of) restricts by primary theme.
+   * `exclude`. `themes` (any-of) restricts by primary theme. Puzzles in `lastSeen` (id to time of the
+   * last try) only come back once nothing new is left near this level, longest ago first.
    */
-  pick(opts: { target: number; spread?: number; themes?: string[]; exclude?: Set<string> }): BankPuzzle | null;
+  pick(opts: {
+    target: number;
+    spread?: number;
+    themes?: string[];
+    exclude?: Set<string>;
+    lastSeen?: Map<string, number>;
+  }): BankPuzzle | null;
   /** How many puzzles each theme has (primary theme). */
   countByTheme: Map<string, number>;
 }
@@ -92,7 +99,10 @@ export function loadPuzzleBank(): Promise<PuzzleBank> {
   return cache;
 }
 
-function buildBank(raw: RawBank): PuzzleBank {
+/** Beyond this many times the usual spread, repeating an old puzzle beats a new one at the wrong level. */
+const MAX_FRESH_WIDEN = 2;
+
+export function buildBank(raw: RawBank): PuzzleBank {
   const ids = raw.themes;
   const puzzles: BankPuzzle[] = raw.puzzles.map(([id, fen, moves, rating, mask]) => {
     const themes: string[] = [];
@@ -123,8 +133,9 @@ function buildBank(raw: RawBank): PuzzleBank {
     themeIds: ids,
     byId,
     countByTheme,
-    pick({ target, spread = 120, themes, exclude }) {
+    pick({ target, spread = 120, themes, exclude, lastSeen }) {
       const want = themes && themes.length ? new Set(themes) : null;
+      let repeats: BankPuzzle[] | null = null;
       for (let widen = 1; widen <= 64; widen *= 2) {
         const w = spread * widen;
         const from = lowerBound(target - w);
@@ -136,10 +147,18 @@ function buildBank(raw: RawBank): PuzzleBank {
           if (want && !want.has(p.primary)) continue;
           pool.push(p);
         }
-        if (pool.length > 0) return pool[Math.floor(Math.random() * pool.length)];
+        if (pool.length === 0) continue;
+        const fresh = lastSeen ? pool.filter((p) => !lastSeen.has(p.id)) : pool;
+        if (fresh.length > 0) return fresh[Math.floor(Math.random() * fresh.length)];
+        repeats ??= pool;
+        if (widen >= MAX_FRESH_WIDEN) break;
+      }
+      if (repeats) {
+        const seenAt = (p: BankPuzzle) => lastSeen?.get(p.id) ?? 0;
+        return repeats.reduce((oldest, p) => (seenAt(p) < seenAt(oldest) ? p : oldest));
       }
       // Everything seen: forget the exclusion list rather than run dry.
-      if (exclude && exclude.size > 0) return this.pick({ target, spread, themes });
+      if (exclude && exclude.size > 0) return this.pick({ target, spread, themes, lastSeen });
       return null;
     },
   };

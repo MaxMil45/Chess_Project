@@ -21,6 +21,8 @@ import { stockfishEngine } from '../../engine/stockfishController';
 import { evalToPlayerWinPercent } from '../../engine/moveClassifier';
 import { playMoveSound, tryMove, tryMoveUci, uciToSan } from '../../utils/chessHelpers';
 import { coachMistake, describeRefutation, type MistakeCoaching } from '../../analysis/mistakeCoach';
+import { ConsequenceList } from '../../components/training/ConsequenceList';
+import type { MoveToExplain } from '../../analysis/consequences';
 import { soundFX } from '../../utils/sound';
 import {
   addNemesisMistake,
@@ -120,6 +122,7 @@ export const TacticsView: React.FC<TacticsViewProps> = ({ onNemesisUpdated }) =>
   const [feedback, setFeedback] = useState<{
     type: 'info' | 'success' | 'error';
     text: string;
+    move?: MoveToExplain;
   } | null>(null);
   const advanceTimerRef = useRef<number | null>(null);
 
@@ -270,6 +273,7 @@ export const TacticsView: React.FC<TacticsViewProps> = ({ onNemesisUpdated }) =>
         setFeedback({
           type: 'error',
           text: `${refutation ?? `${mv.san} is not strong enough.`} Look at every check, capture and threat, then try again.`,
+          move: { fen: fenBefore, playedUci: uci, replyPv },
         });
         // Saved once per try, so a second wrong guess is not counted as forgetting it twice.
         if (!failed) await addNemesisMistake({
@@ -602,7 +606,10 @@ export const TacticsView: React.FC<TacticsViewProps> = ({ onNemesisUpdated }) =>
                 ) : (
                   <Sparkles className="w-4 h-4 shrink-0 mt-0.5" />
                 )}
-                <span>{feedback.text}</span>
+                <div className="min-w-0 space-y-2">
+                  <p>{feedback.text}</p>
+                  {feedback.move && <ConsequenceList {...feedback.move} />}
+                </div>
               </div>
             )}
 

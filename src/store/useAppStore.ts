@@ -98,7 +98,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   activeSection: initialRoute.section,
   boardTheme: savedTheme,
   soundEnabled: savedSound,
-  showEvalBar: true,
+  showEvalBar: safeGetItem('kf-eval-bar') !== 'false',
   showPawnGeometry: false,
   showBoardVision: false,
   engineReady: false,
@@ -133,7 +133,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     soundFX.enabled = soundEnabled;
     set({ soundEnabled });
   },
-  setShowEvalBar: (showEvalBar) => set({ showEvalBar }),
+  setShowEvalBar: (showEvalBar) => {
+    safeSetItem('kf-eval-bar', String(showEvalBar));
+    set({ showEvalBar });
+  },
   setShowPawnGeometry: (showPawnGeometry) => set({ showPawnGeometry }),
   setShowBoardVision: (showBoardVision) => set({ showBoardVision }),
   setEngineReady: (engineReady) => {

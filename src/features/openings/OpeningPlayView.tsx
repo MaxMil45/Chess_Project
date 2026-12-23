@@ -33,6 +33,8 @@ import {
 } from '../../engine/moveClassifier';
 import { loadOpeningTree, type ChildInfo, type OpeningTree } from '../../data/openingTree';
 import { playMoveSound, tryMove, uciToSan } from '../../utils/chessHelpers';
+import { ConsequenceList } from '../../components/training/ConsequenceList';
+import type { MoveToExplain } from '../../analysis/consequences';
 import { coachMistake, nextTimeTip } from '../../analysis/mistakeCoach';
 import { addNemesisMistake } from '../../db/database';
 import { soundFX } from '../../utils/sound';
@@ -126,6 +128,7 @@ export const OpeningPlayView: React.FC<Props> = ({ active, request, onNemesisUpd
   const [feedback, setFeedback] = useState<{
     type: 'info' | 'success' | 'warning' | 'error';
     text: string;
+    move?: MoveToExplain;
   } | null>(null);
   const [lastOpp, setLastOpp] = useState<OppOptions | null>(null);
   const [orientation, setOrientation] = useState<'white' | 'black'>('black');
@@ -480,8 +483,14 @@ export const OpeningPlayView: React.FC<Props> = ({ active, request, onNemesisUpd
             res.entry.bestMoveSan = bestSan;
             res.entry.evalAfter = post.lines[0].score;
             sync();
-            if (drop >= 12 && bestUci !== res.entry.uci) {
-              const coaching = coachMistake({
+            const move: MoveToExplain = {
+              fen: fenBefore,
+              playedUci: res.entry.uci,
+              replyPv: post.lines[0].pv.slice(0, 6),
+              bestUci,
+            };
+            const explain = () =>
+              coachMistake({
                 fen: fenBefore,
                 playedUci: res.entry.uci,
                 bestUci,
@@ -490,6 +499,16 @@ export const OpeningPlayView: React.FC<Props> = ({ active, request, onNemesisUpd
                 evalBefore: pre.lines[0].score,
                 evalAfter: post.lines[0].score,
               });
+            // Smaller slips are explained too, but only real mistakes are saved.
+            if (drop >= 5 && drop < 12 && bestUci !== res.entry.uci) {
+              setFeedback({
+                type: 'warning',
+                text: explain()?.why ?? `${res.mv.san} is a small slip. ${bestSan} was better.`,
+                move,
+              });
+            }
+            if (drop >= 12 && bestUci !== res.entry.uci) {
+              const coaching = explain();
               await addNemesisMistake({
                 fen: fenBefore,
                 playerColor: g.color,
@@ -527,6 +546,7 @@ export const OpeningPlayView: React.FC<Props> = ({ active, request, onNemesisUpd
                 setFeedback({
                   type: 'warning',
                   text: `${res.mv.san} loses ${Math.round(drop)}% of your winning chances: ${hintText}. Take it back or continue below.`,
+                  move: { ...move, bestUci: undefined },
                 });
                 return;
               }
@@ -534,6 +554,7 @@ export const OpeningPlayView: React.FC<Props> = ({ active, request, onNemesisUpd
               setFeedback({
                 type: 'error',
                 text: `${coaching?.why ?? `${res.mv.san} was a mistake. Best was ${bestSan}.`} Next time: ${coaching?.nextTime ?? nextTimeTip()} Saved to My Mistakes.`,
+                move,
               });
             }
           }
@@ -1032,6 +1053,7 @@ export const OpeningPlayView: React.FC<Props> = ({ active, request, onNemesisUpd
                 <div className="text-xs font-bold text-amber-200 flex items-center gap-1.5">
                   <Shield className="w-4 h-4" /> Coach Shield: {blunderPause.san} drops {blunderPause.drop}% ({blunderPause.hint})
                 </div>
+                {feedback?.move && <ConsequenceList {...feedback.move} />}
                 <div className="flex gap-2">
                   <button
                     onClick={handleTakeback}
@@ -1062,6 +1084,11 @@ export const OpeningPlayView: React.FC<Props> = ({ active, request, onNemesisUpd
                 }`}
               >
                 {feedback.text}
+                {feedback.move && (
+                  <div className="mt-2">
+                    <ConsequenceList {...feedback.move} reason={feedback.text} />
+                  </div>
+                )}
               </div>
             )}
 

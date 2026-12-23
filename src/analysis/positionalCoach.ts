@@ -158,7 +158,7 @@ export function diagnosePositionalMistake(input: PositionalInput): PositionalDia
   const afterReply = new Chess(afterPlayed.fen());
   const reply = replyUci ? tryMoveUci(afterReply, replyUci) : null;
 
-  const pawnSuffix = lostPawn && replySan ? ` (and ${replySan} wins a pawn)` : '';
+  const pawnSuffix = lostPawn && replySan ? ` (and you lose a pawn after ${replySan})` : '';
   const oppReplyText = replySan ? ` After ${playedSan}, your opponent gets ${replySan}.` : '';
 
   if (!played || !best) {
@@ -187,13 +187,13 @@ export function diagnosePositionalMistake(input: PositionalInput): PositionalDia
     const [kx, ky] = sqToXY(kingSqBefore);
     const castledKingside = ky === homeRank && kx >= 6;
     const castledQueenside = ky === homeRank && kx <= 2;
-    const shieldFile =
-      (castledKingside && playedFromX >= 5) || (castledQueenside && playedFromX <= 2);
+    const inShield = (x: number) => (castledKingside && x >= 5) || (castledQueenside && x <= 2);
+    const shieldFile = inShield(playedFromX);
     const onShieldRank = color === 'w' ? playedFromY === 1 : playedFromY === 6;
-    if (shieldFile && onShieldRank && best.piece !== 'p') {
+    if (shieldFile && onShieldRank && !(best.piece === 'p' && inShield(sqToXY(best.from)[0]))) {
       return {
         tag: 'king-safety',
-        reason: `Pushing ${playedSan} weakens the pawn shield in front of your castled king and creates dark/light-square holes. ${bestSan} kept your king safer while improving your position.${oppReplyText}`,
+        reason: `Pushing ${playedSan} weakens the pawn shield in front of your castled king, and pawns cannot move back to repair it. ${bestSan} kept your king safer while improving your position.${oppReplyText}`,
       };
     }
   }
@@ -347,9 +347,10 @@ export function diagnosePositionalMistake(input: PositionalInput): PositionalDia
 
   // 11. Phase-aware fallback (still concrete!)
   if (phase === 'opening') {
+    const canCastle = [...(fenBefore.split(' ')[2] ?? '')].some((c) => (color === 'w' ? 'KQ' : 'kq').includes(c));
     return {
       tag: 'piece-activity',
-      reason: `${bestSan} was stronger${pawnSuffix} — prioritize rapid development, central control, and castling.${oppReplyText}`,
+      reason: `${bestSan} was stronger${pawnSuffix} — prioritize rapid development${canCastle ? ', central control, and castling' : ' and central control'}.${oppReplyText}`,
     };
   }
   if (phase === 'endgame') {

@@ -24,6 +24,9 @@ import {
 import type { Color, ReplyDeckRef } from '../../types/chess';
 import { useAppStore } from '../../store/useAppStore';
 import { ChessBoardStage, type BoardArrow } from '../../components/board/ChessBoardStage';
+import { ConsequenceList } from '../../components/training/ConsequenceList';
+import type { MoveToExplain } from '../../analysis/consequences';
+import { describeRefutation } from '../../analysis/mistakeCoach';
 import { playMoveSound, tryMoveUci } from '../../utils/chessHelpers';
 import { soundFX } from '../../utils/sound';
 import { stockfishEngine } from '../../engine/stockfishController';
@@ -49,6 +52,7 @@ import {
   recordCardResult,
   repertoireStats,
   saveChoice,
+  scheduleCards,
   type CardRecord,
   type RepEdge,
   type RepNode,
@@ -304,6 +308,7 @@ const ReplyTrainerInner: React.FC<Props> = ({
             root={root}
             deck={deck}
             onPractise={(ucis) => startDrill(ucis)}
+            onSchedule={(ids) => setProgress(scheduleCards(ids, deckRef))}
             onOffBook={(ucis) => startDrill(ucis, 'offbook')}
           />
         ) : (
@@ -625,7 +630,12 @@ const ReplyDrill: React.FC<{
   const [missed, setMissed] = useState(false);
   const [showHint, setShowHint] = useState(false);
   const [textHint, setTextHint] = useState(false);
-  const [feedback, setFeedback] = useState<{ tone: 'info' | 'good' | 'bad'; headline: string; text: string }>(
+  const [feedback, setFeedback] = useState<{
+    tone: 'info' | 'good' | 'bad';
+    headline: string;
+    text: string;
+    move?: MoveToExplain;
+  }>(
     offStart
       ? {
           tone: 'info',
@@ -804,7 +814,8 @@ const ReplyDrill: React.FC<{
         text:
           g.grade === 'great'
             ? 'That matches the engine\'s top choice. Nice.'
-            : `Better was ${g.bestSan ?? 'another move'}.${g.idea ? ` ${g.idea}` : ''}`,
+            : `${ok ? '' : `${describeRefutation(fenBefore, uci, g.replyPv, g.evalAfter) ?? ''} `}Better was ${g.bestSan ?? 'another move'}.${g.idea ? ` ${g.idea}` : ''}`.trim(),
+        move: ok ? undefined : { fen: fenBefore, playedUci: uci, replyPv: g.replyPv },
       });
       if (ch.isGameOver() || freeStats.mine + 1 >= 5) {
         setPhase('done');
@@ -851,6 +862,7 @@ const ReplyDrill: React.FC<{
     const ch = new Chess(cur.fen);
     const played = tryMoveUci(ch, uci);
     if (!played) return;
+    const token = ++drillTokenRef.current; // drops the check of an earlier wrong try
 
     if (uci === answer.uci) {
       playMoveSound(played, played.san.includes('+') || played.san.includes('#'));
@@ -899,11 +911,31 @@ const ReplyDrill: React.FC<{
     soundFX.playError();
     setMissed(true);
     setStreak(0);
+    const tryAgain = 'Try again, or press Hint (first it only describes the move, then it shows it).';
+    const fenBefore = cur.fen;
     setFeedback({
       tone: 'bad',
       headline: `Not ${played.san}`,
-      text: 'Not the move from your repertoire. Try again, or press Hint (first it only describes the move, then it shows it).',
+      text: `Not the move from your repertoire. ${tryAgain}`,
+      move: { fen: fenBefore, playedUci: uci },
     });
+    // Then say what is actually wrong with it, or admit that it is fine and just not your line.
+    void gradeMove(fenBefore, uci, color)
+      .then((g) => {
+        if (token !== drillTokenRef.current || g.replyPv.length === 0) return;
+        const fine = g.grade === 'great' || g.grade === 'good';
+        setFeedback({
+          tone: fine ? 'info' : 'bad',
+          headline: fine ? `${played.san} is playable, but not your line` : `Not ${played.san}`,
+          text: fine
+            ? `Stockfish sees little or no harm in it. You are training a different answer here, so learn that one first. ${tryAgain}`
+            : `${describeRefutation(fenBefore, uci, g.replyPv, g.evalAfter) ?? ''} ${tryAgain}`.trim(),
+          move: fine ? undefined : { fen: fenBefore, playedUci: uci, replyPv: g.replyPv },
+        });
+      })
+      .catch(() => {
+        /* No engine: the first explanation stays. */
+      });
   };
 
   /** Blindfold input: type the move in algebraic notation (for example Nf3 or O-O). */
@@ -1110,6 +1142,7 @@ const ReplyDrill: React.FC<{
             )}
           </div>
           <p className="text-xs text-zinc-200 leading-relaxed">{feedback.text}</p>
+          {feedback.move && <ConsequenceList {...feedback.move} />}
           {phase === 'you' && textHint && answer && (
             <p className="text-xs text-amber-200 leading-relaxed rounded-lg bg-amber-500/10 border border-amber-500/25 p-2">
               <strong>Hint:</strong> move your {PIECE_WORD[answer.san[0]] ?? 'pawn'}

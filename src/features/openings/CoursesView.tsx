@@ -57,6 +57,8 @@ export interface OpenCourseTarget {
   name: string;
   ucis: string[];
   color: Color;
+  /** Practise from exactly this position, even if the opening has its own starting point. */
+  exact?: boolean;
   tab?: 'overview' | 'lessons' | 'map' | 'drill' | 'quiz' | 'play' | 'games' | 'explore';
 }
 

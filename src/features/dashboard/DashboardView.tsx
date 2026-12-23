@@ -36,7 +36,7 @@ import {
   type ProgressionUpdate,
 } from './accountProgress';
 import type { MistakeTag } from '../../types/chess';
-import { buildTodaySteps, type StepKey } from './todayPlan';
+import { buildTodaySteps, localDayNumber, type StepKey } from './todayPlan';
 import { BackupReminder } from './BackupReminder';
 
 interface DashboardStats {
@@ -284,7 +284,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     basicsTotal: CONTENT_COUNTS.basics,
     nextRace: stats.nextPawnRaceTitle,
     nextSituation: stats.nextSituationTitle,
-    dayNumber: Math.floor(Date.now() / 86_400_000),
+    dayNumber: localDayNumber(),
   });
   const [heroStep, ...otherSteps] = steps.slice(0, 4);
 

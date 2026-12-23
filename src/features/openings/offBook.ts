@@ -3,7 +3,7 @@
  * Everything runs locally (single-threaded Stockfish worker); positions are analysed at a modest depth.
  */
 import { Chess } from 'chess.js';
-import type { Color } from '../../types/chess';
+import type { Color, EvalScore } from '../../types/chess';
 import { stockfishEngine } from '../../engine/stockfishController';
 import { evalToPlayerWinPercent } from '../../engine/moveClassifier';
 import { tryMoveUci, uciToSan } from '../../utils/chessHelpers';
@@ -23,6 +23,9 @@ export interface MoveGrade {
   idea: string;
   /** Short label for chips. */
   label: string;
+  /** The engine's line after your move, starting with the opponent's reply. */
+  replyPv: string[];
+  evalAfter?: EvalScore;
 }
 
 export interface OpponentMove {
@@ -63,7 +66,7 @@ export async function bestReply(fen: string): Promise<{ uci: string; san: string
 export async function gradeMove(fenBefore: string, uci: string, color: Color): Promise<MoveGrade> {
   const after = new Chess(fenBefore);
   if (!tryMoveUci(after, uci)) {
-    return { grade: 'mistake', drop: 100, bestUci: null, bestSan: null, idea: '', label: 'Illegal' };
+    return { grade: 'mistake', drop: 100, bestUci: null, bestSan: null, idea: '', label: 'Illegal', replyPv: [] };
   }
   const fenAfter = after.fen();
   // Stockfish is a single-worker singleton; analyze sequentially so the 2nd call never cancels the 1st.
@@ -84,7 +87,7 @@ export async function gradeMove(fenBefore: string, uci: string, color: Color): P
       idea = [ex.headline ? `${ex.headline}.` : '', ex.text].filter(Boolean).join(' ');
     }
   }
-  return { grade, drop, bestUci, bestSan, idea, label };
+  return { grade, drop, bestUci, bestSan, idea, label, replyPv: post.lines[0]?.pv.slice(0, 6) ?? [], evalAfter: s2 };
 }
 
 export const GRADE_TONE: Record<Grade, 'good' | 'info' | 'bad'> = {

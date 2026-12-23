@@ -306,6 +306,25 @@ export function recordCardResult(id: string, firstTry: boolean, deck?: ReplyDeck
   });
 }
 
+/** Puts positions back into today's practice, e.g. the ones you got wrong in real games. Past results are kept. */
+export function scheduleCards(ids: string[], deck: ReplyDeckRef): Record<string, CardRecord> {
+  const now = Date.now();
+  for (const id of new Set(ids)) {
+    const prev = getCards()[id];
+    putCard({
+      id,
+      box: 0,
+      due: now,
+      seen: prev?.seen ?? 0,
+      right: prev?.right ?? 0,
+      lastWrong: true,
+      last: prev?.last ?? now,
+      deck: prev?.deck ?? deck,
+    });
+  }
+  return getCards();
+}
+
 export type CardStatus = 'new' | 'due' | 'learning' | 'solid';
 
 export function cardStatus(rec: CardRecord | undefined, now = Date.now()): CardStatus {

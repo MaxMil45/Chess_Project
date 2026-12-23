@@ -22,6 +22,18 @@ No account, no API keys, no server.
 
 ---
 
+## See why a move was wrong
+
+Most trainers tell you a move was bad. KnightForge explains what it leads to and shows it on the board:
+
+- **What your move gives up:** a pawn that becomes a target, squares your pawns can no longer guard, a piece that lost its only defender, or a line opened towards your king.
+- **On the board:** tap a point to mark the squares and see the route the enemy piece takes.
+- **What happens next:** the likely continuation, and why the better move was better.
+- **Straight into practice:** Game Review shows where you left the opening book and lets you practise from that exact position.
+
+It is worked out from the position and Stockfish's own line, with no AI-written text. You get it in Game Review,
+puzzles, My Mistakes, Situations, the middlegame lessons and opening practice.
+
 ## Features
 
 | Module | What it does |
@@ -31,11 +43,11 @@ No account, no API keys, no server.
 | **Tactics** | About 4,800 rated Lichess puzzles across 21 themes, a personal puzzle rating, Puzzle Rush, a theme radar, and motif lessons. |
 | **Situations** | Stockfish-verified endgame, defence and attacking drills (Lucena, Philidor, Greek Gift and more) across four difficulty tiers, plus a custom FEN creator. |
 | **Pawn Races** | Classic pawn-race studies and an endless generator, with a rule-of-the-square overlay and a "predict before you move" mode. |
-| **Openings** | Learn, Courses (149 openings), Play, Study and spaced-repetition Drills, with an opening encyclopedia and personal recommendations. |
-| **Game Review** | Import games from Chess.com or Lichess, or paste a PGN. Stockfish grades every move, spots tactical motifs, and lets you retry your mistakes. |
+| **Openings** | Learn, Courses (149 openings), Play, Study and spaced-repetition Drills, with an opening encyclopedia and personal recommendations. Finds where your own games left your repertoire and adds those positions to your practice. |
+| **Game Review** | Import games from Chess.com or Lichess, or paste a PGN. Stockfish grades every move, spots tactical motifs, explains what each mistake leads to, and lets you retry it. |
 | **Stats** | All-time Chess.com records, rating history, opening breakdowns, and a strengths and weaknesses profile. |
 | **Vision Gym** | Fast pattern drills: pawn races, hanging-piece spotting and coordinate blitz. |
-| **Nemesis Deck** | Your serious mistakes, saved automatically and brought back with spaced repetition. |
+| **My Mistakes** | Your serious mistakes, saved automatically and brought back with spaced repetition. |
 
 See the full **[feature guide](docs/FEATURES.md)** for details.
 

@@ -10,7 +10,7 @@ import { soundFX } from '../../utils/sound';
 /** The moment a puzzle went wrong. */
 export interface PuzzleMiss {
   fen: string;
-  /** The wrong move, or undefined when the solution was shown instead. */
+  /** The wrong move, or undefined when the move was shown instead (second hint or solution). */
   playedUci?: string;
   bestUci: string;
   /** The rest of the solution from this position. */
@@ -30,7 +30,7 @@ interface Props {
    * recorded as a miss but you can keep trying, with hints and the solution available.
    */
   strict?: boolean;
-  /** Fires exactly once per puzzle: solved first time, or the first mistake / solution reveal. */
+  /** Fires exactly once per puzzle: solved first time, or the first mistake / second hint / solution reveal. */
   onResult: (r: PuzzleResult) => void;
   /** Fires on every wrong move in training, with the reason text to show once it is known. */
   onWrong?: (miss: PuzzleMiss) => void;
@@ -199,7 +199,12 @@ export const PuzzleBoard: React.FC<Props> = ({ puzzle, strict = false, onResult,
   const hint = () => {
     if (status !== 'yourMove') return;
     setWrong(false);
-    setHintLevel((l) => Math.min(2, l + 1));
+    // The first hint only points at the piece. The second shows the move, so solving it proves nothing.
+    if (hintLevel >= 1) {
+      failedRef.current = true;
+      send(false, missNow());
+    }
+    setHintLevel(Math.min(2, hintLevel + 1));
   };
 
   const exp = status === 'yourMove' ? expectedUci() : undefined;
@@ -217,7 +222,7 @@ export const PuzzleBoard: React.FC<Props> = ({ puzzle, strict = false, onResult,
       : status === 'done' && solved && !failedRef.current
       ? { tone: 'bg-emerald-500/15 text-emerald-200 border-emerald-500/35', text: 'Solved!' }
       : status === 'done' && solved
-      ? { tone: 'bg-amber-500/15 text-amber-200 border-amber-500/35', text: 'Found it. The first miss still counts.' }
+      ? { tone: 'bg-amber-500/15 text-amber-200 border-amber-500/35', text: 'Found it, but not on your own first try, so it counts as a miss.' }
       : status === 'done'
       ? { tone: 'bg-rose-500/15 text-rose-200 border-rose-500/35', text: strict ? 'Missed. The arrow shows the move.' : 'Solution shown.' }
       : wrong
@@ -250,10 +255,11 @@ export const PuzzleBoard: React.FC<Props> = ({ puzzle, strict = false, onResult,
         <div className="flex gap-2">
           <button
             onClick={hint}
-            disabled={status !== 'yourMove'}
+            disabled={status !== 'yourMove' || hintLevel >= 2}
             className="flex-1 py-2.5 rounded-xl bg-[#2c2a26] hover:bg-[#383631] disabled:opacity-40 text-zinc-100 text-[13px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
           >
-            <Lightbulb className="w-4 h-4 text-amber-400" /> Hint
+            <Lightbulb className="w-4 h-4 text-amber-400" />
+            {hintLevel === 0 ? 'Hint' : failedRef.current ? 'Show the move' : 'Show the move (counts as a miss)'}
           </button>
           <button
             onClick={showSolution}

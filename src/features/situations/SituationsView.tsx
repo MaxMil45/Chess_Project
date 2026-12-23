@@ -41,6 +41,7 @@ import { MobileTopBar, ResponsiveSidebar } from '../../components/layout/MobileD
 import { computeMaterialDiff, formatClock, playMoveSound, uciToSan, tryMove } from '../../utils/chessHelpers';
 import { soundFX } from '../../utils/sound';
 import { coachMistake, type MistakeCoaching } from '../../analysis/mistakeCoach';
+import type { MoveToExplain } from '../../analysis/consequences';
 import { MistakeNote } from '../../components/training/MistakeNote';
 import { addNemesisMistake, db, recordDrillAttempt } from '../../db/database';
 import { analyzeBoardVision } from '../../analysis/boardVision';
@@ -94,7 +95,7 @@ export const SituationsView: React.FC<SituationsViewProps> = ({
   } | null>(null);
   const [hintArrow, setHintArrow] = useState<BoardArrow | null>(null);
   const [gameOver, setGameOver] = useState(false);
-  const [mistake, setMistake] = useState<{ played: string; best: string; coaching: MistakeCoaching | null } | null>(null);
+  const [mistake, setMistake] = useState<{ played: string; best: string; coaching: MistakeCoaching | null; move: MoveToExplain } | null>(null);
 
   // Live Anti-Blunder Coach Mode (threat arrows + second-chance blunder pause)
   const [coachMode, setCoachMode] = useState(false);
@@ -487,6 +488,7 @@ export const SituationsView: React.FC<SituationsViewProps> = ({
           evalBefore: preAnalysis.lines[0].score,
           evalAfter: postAnalysis.lines[0].score,
         });
+        const move: MoveToExplain = { fen: fenBefore, playedUci: uci, replyPv, bestUci };
         await addNemesisMistake({
           fen: fenBefore,
           playerColor: drill.playerColor,
@@ -520,7 +522,7 @@ export const SituationsView: React.FC<SituationsViewProps> = ({
             threatHint,
             proceed: () => {
               setPendingBlunder(null);
-              setMistake({ played: san, best: bestSan, coaching });
+              setMistake({ played: san, best: bestSan, coaching, move });
               continueAfterPlayerMove(chess, latestScore, nextMoves, fenAfter, newPly, token).catch(() => {
                 if (token !== sessionTokenRef.current) return;
                 setBotThinking(false);
@@ -531,7 +533,7 @@ export const SituationsView: React.FC<SituationsViewProps> = ({
           return;
         }
 
-        setMistake({ played: san, best: bestSan, coaching });
+        setMistake({ played: san, best: bestSan, coaching, move });
       } else if (classification === 'great') {
         setStatusBanner({
           type: 'success',
@@ -1082,6 +1084,7 @@ export const SituationsView: React.FC<SituationsViewProps> = ({
               best={mistake.best}
               why={mistake.coaching?.why}
               nextTime={mistake.coaching?.nextTime}
+              move={mistake.move}
               saved
             />
           </div>

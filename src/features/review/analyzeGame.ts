@@ -1,3 +1,4 @@
+import { bookExit, type BookExit } from '../openings/gameLeaks';
 import { Chess } from 'chess.js';
 import type { AnalyzedMove, Color, EngineLine, EvalScore } from '../../types/chess';
 import { terminalLines } from '../../engine/terminal';
@@ -420,22 +421,27 @@ export function takeOver(all: Stretch[], mine: Stretch): boolean {
   return true;
 }
 
+export interface OpeningSummary {
+  name: string | null;
+  exit: BookExit | null;
+}
+
 /** Opening name and where the game left known theory. */
 export async function describeOpening(
-  moves: AnalyzedMove[]
-): Promise<{ name: string | null; leftBookPly: number | null }> {
+  moves: AnalyzedMove[],
+  userColor?: Color
+): Promise<OpeningSummary> {
   const tree = await loadOpeningTree().catch(() => null);
-  if (!tree) return { name: null, leftBookPly: null };
+  if (!tree) return { name: null, exit: null };
   const ucis = moves.map((m) => m.uci);
   let name: string | null = null;
-  let k = 0;
-  for (; k < ucis.length; k++) {
+  for (let k = 0; k < ucis.length; k++) {
     const node = tree.walk(ucis.slice(0, k + 1));
     if (node === null) break;
     const entry = tree.nameAt(node);
     if (entry) name = entry.n;
   }
-  return { name, leftBookPly: k < ucis.length ? k + 1 : null };
+  return { name, exit: bookExit(tree, moves, userColor) };
 }
 
 /** What we know about a game being reviewed, wherever it came from. */

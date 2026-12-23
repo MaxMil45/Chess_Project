@@ -23,6 +23,9 @@ import {
 import type { Color } from '../../types/chess';
 import { useAppStore } from '../../store/useAppStore';
 import { ChessBoardStage, type BoardArrow } from '../../components/board/ChessBoardStage';
+import { ConsequenceList } from '../../components/training/ConsequenceList';
+import type { MoveToExplain } from '../../analysis/consequences';
+import { describeRefutation } from '../../analysis/mistakeCoach';
 import { playMoveSound, tryMoveUci, uciToSan } from '../../utils/chessHelpers';
 import { soundFX } from '../../utils/sound';
 import { stockfishEngine } from '../../engine/stockfishController';
@@ -103,6 +106,7 @@ export const VariationQuizPane: React.FC<Props> = ({
     tone: 'info' | 'good' | 'bad';
     headline: string;
     text: string;
+    move?: MoveToExplain;
   } | null>(null);
   const [mistake, setMistake] = useState<MistakeFeedback | null>(null);
   const [showingPunishment, setShowingPunishment] = useState(false);
@@ -370,6 +374,7 @@ export const VariationQuizPane: React.FC<Props> = ({
       tone: 'bad',
       headline: `Not ${played.san} — try again`,
       text: 'Coach is checking how the opponent punishes that move…',
+      move: { fen: fenBefore, playedUci: uci },
     });
 
     const token = ++quizTokenRef.current;
@@ -403,7 +408,8 @@ export const VariationQuizPane: React.FC<Props> = ({
           : `${played.san} lets the opponent punish with ${replySan ?? 'a strong reply'}`,
         text: engineSound
           ? `Stockfish likes ${played.san} too, though this variation practices ${expectedSan}. ${nextStep.text}`
-          : `After ${played.san}, the opponent can hit back with ${replySan ?? 'a strong move'}. Click "Show punishment" to see it on the board, or play ${expectedSan}.`,
+          : `${describeRefutation(fenBefore, uci, post.lines[0]?.pv ?? [], s2) ?? `After ${played.san}, the opponent has a strong reply.`} Click "Show punishment" to see it on the board, or play ${expectedSan}.`,
+        move: engineSound ? undefined : { fen: fenBefore, playedUci: uci, replyPv: post.lines[0]?.pv },
       });
     } catch {
       if (token !== quizTokenRef.current) return;
@@ -816,6 +822,8 @@ export const VariationQuizPane: React.FC<Props> = ({
                   ? currentVar?.subtitle
                   : coachBanner?.text || 'Drag your piece on the board to play the opening from Move 1.'}
               </p>
+
+              {!lineDone && reviewIdx === null && coachBanner?.move && <ConsequenceList {...coachBanner.move} />}
 
               {/* Punishment replay & Hint controls when the user makes a mistake */}
               {mistake && !lineDone && reviewIdx === null && (

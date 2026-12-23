@@ -1,6 +1,7 @@
 import React from 'react';
 import { BookmarkPlus, Lightbulb, Target } from 'lucide-react';
 import type { AnalyzedMove, Color, MistakeTag } from '../../types/chess';
+import type { OpeningSummary } from './analyzeGame';
 import { getClassificationMeta } from '../../engine/moveClassifier';
 import { PHASES, TAG_LABEL, TAG_TIP, type GameSummary, turningPoint } from './gameStats';
 
@@ -8,12 +9,13 @@ interface Props {
   moves: AnalyzedMove[];
   userColor: Color;
   summary: GameSummary;
-  opening: { name: string | null; leftBookPly: number | null } | null;
+  opening: OpeningSummary | null;
   puzzleCount: number;
   notice: string;
   onJump: (ply: number) => void;
   onMakePuzzles: () => void;
   onPractice: () => void;
+  onPractiseOpening: (ucis: string[]) => void;
 }
 
 export const CoachPanel: React.FC<Props> = ({
@@ -26,12 +28,14 @@ export const CoachPanel: React.FC<Props> = ({
   onJump,
   onMakePuzzles,
   onPractice,
+  onPractiseOpening,
 }) => {
   const turning = turningPoint(moves, userColor);
   const topTags = (Object.entries(summary.tags) as [MistakeTag, number][])
     .sort((a, b) => b[1] - a[1])
     .slice(0, 4);
-  const leftBook = opening?.leftBookPly ? moves[opening.leftBookPly - 1] : null;
+  const exit = opening?.exit ?? null;
+  const leftBook = exit ? moves[exit.ply - 1] : null;
 
   return (
     <div className="flex-1 overflow-y-auto p-3 space-y-3 bg-[#1c1b18]">
@@ -48,10 +52,22 @@ export const CoachPanel: React.FC<Props> = ({
         <div className="rounded-xl bg-[#22211d] border border-white/[0.06] p-2.5 text-xs text-zinc-300 leading-snug">
           <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400 mb-1">Opening</div>
           {opening.name && <div className="text-zinc-100 font-semibold">{opening.name}</div>}
-          {leftBook ? (
+          {exit && leftBook && exit.bookSans.length === 0 ? (
+            <div>
+              You both followed the book until it ended at move {Math.ceil(leftBook.ply / 2)}.
+            </div>
+          ) : exit && leftBook ? (
             <div>
               {leftBook.color === userColor ? 'You' : 'Your opponent'} left known theory at move{' '}
-              {Math.ceil(leftBook.ply / 2)} with <strong className="text-white">{leftBook.san}</strong>.
+              {Math.ceil(leftBook.ply / 2)} with <strong className="text-white">{leftBook.san}</strong>. The book plays {exit.bookSans.join(' or ')}.
+              {exit.practiseUcis && (
+                <button
+                  onClick={() => onPractiseOpening(exit.practiseUcis!)}
+                  className="mt-2 w-full py-2 rounded-lg bg-[#81b64c] hover:bg-[#8fc455] text-[#161512] font-extrabold flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Target className="w-3.5 h-3.5" /> Practise from this position
+                </button>
+              )}
             </div>
           ) : (
             <div>The whole game stayed inside book moves.</div>

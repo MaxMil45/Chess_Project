@@ -31,6 +31,7 @@ import { soundFX } from '../../utils/sound';
 import {
   analyzeGame,
   describeOpening,
+  type OpeningSummary,
   metaFromPgn,
   parseGame,
   type GameMeta,
@@ -43,6 +44,7 @@ import { ProgressView } from './ProgressView';
 import { RetryMistakes } from './RetryMistakes';
 import { createPlayOut } from '../situations/playOut';
 import { GameRecap } from './GameRecap';
+import { setPendingReplyLaunch } from '../openings/replyStore';
 import type { PracticeLink } from './nextPractice';
 import { isError, isSerious, summarize, turningMove } from './gameStats';
 import { useReviewedGames } from './useReviewedGames';
@@ -136,7 +138,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
     setActiveSection(next === 'progress' ? 'progress' : null);
   };
   const [batchBusy, setBatchBusy] = useState(false);
-  const [opening, setOpening] = useState<{ name: string | null; leftBookPly: number | null } | null>(null);
+  const [opening, setOpening] = useState<OpeningSummary | null>(null);
   const [showingBest, setShowingBest] = useState(false);
   const [showExplain, setShowExplain] = useState(false);
   const [retrying, setRetrying] = useState(false);
@@ -394,7 +396,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
       setStaleGrading(!versionOk || cached.depth < 12);
       setRightTab('moves');
       showRecap(cached.moves, meta.userColor);
-      void describeOpening(cached.moves).then((o) => token === scanTokenRef.current && setOpening(o));
+      void describeOpening(cached.moves, meta.userColor).then((o) => token === scanTokenRef.current && setOpening(o));
       return;
     }
 
@@ -439,7 +441,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
     setRightTab('moves');
     soundFX.playSuccess();
     showRecap(result, meta.userColor);
-    void describeOpening(result).then((info) => token === scanTokenRef.current && setOpening(info));
+    void describeOpening(result, meta.userColor).then((info) => token === scanTokenRef.current && setOpening(info));
     try {
       const toSave = practicable(result, meta.userColor)
         .sort((a, b) => (b.winProbDrop ?? 0) - (a.winProbDrop ?? 0))
@@ -1086,29 +1088,32 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
               <EvalBar score={activeEval} orientation={orientation} />
             </div>
             <div className="flex-1 min-w-0">
-              <ChessBoardStage
-                fen={displayedFen}
-                orientation={orientation}
-                theme={boardTheme}
-                interactive={!scanning && !playback}
-                allowedColor="both"
-                onMove={handleSandboxMove}
-                lastMove={
-                  playback
-                    ? playback.last
-                    : sandboxFen
-                    ? sandboxLastMove
-                    : activeBestPreview
-                    ? activeBestPreview.lastMove
-                    : activeMove
-                    ? [activeMove.uci.slice(0, 2), activeMove.uci.slice(2, 4)]
-                    : null
-                }
-                showBoardVision={showBoardVision}
-                showPawnGeometry={showPawnGeometry}
-                customArrows={reviewArrows}
-                badge={moveBadge}
-              />
+              {/* The retry screen has its own board; two boards would fight over the explained mistake. */}
+              {!retrying && (
+                <ChessBoardStage
+                  fen={displayedFen}
+                  orientation={orientation}
+                  theme={boardTheme}
+                  interactive={!scanning && !playback}
+                  allowedColor="both"
+                  onMove={handleSandboxMove}
+                  lastMove={
+                    playback
+                      ? playback.last
+                      : sandboxFen
+                      ? sandboxLastMove
+                      : activeBestPreview
+                      ? activeBestPreview.lastMove
+                      : activeMove
+                      ? [activeMove.uci.slice(0, 2), activeMove.uci.slice(2, 4)]
+                      : null
+                  }
+                  showBoardVision={showBoardVision}
+                  showPawnGeometry={showPawnGeometry}
+                  customArrows={reviewArrows}
+                  badge={moveBadge}
+                />
+              )}
             </div>
           </div>
 
@@ -1274,6 +1279,13 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
             }}
             onMakePuzzles={() => void handleMakePuzzles()}
             onPractice={() => setActiveTab('nemesis')}
+            onPractiseOpening={(ucis) => {
+              setPendingReplyLaunch({
+                deck: { name: opening?.name ?? 'Opening from your game', ucis, color: userColor },
+                tab: 'drill',
+              });
+              setActiveTab('openings');
+            }}
           />
         ) : (
           <MoveListPanel

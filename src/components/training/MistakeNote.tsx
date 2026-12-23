@@ -1,5 +1,7 @@
 import React from 'react';
 import { BookmarkCheck, Eye, X } from 'lucide-react';
+import type { MoveToExplain } from '../../analysis/consequences';
+import { ConsequenceList } from './ConsequenceList';
 
 interface MistakeNoteProps {
   /** The move that was played, in SAN. */
@@ -8,6 +10,8 @@ interface MistakeNoteProps {
   best?: string;
   why?: string | null;
   nextTime?: string | null;
+  /** The wrong move itself, to spell out what it leads to. Leave `bestUci` out while another try is allowed. */
+  move?: MoveToExplain | null;
   /** True once the position is in My Mistakes. */
   saved?: boolean;
   title?: string;
@@ -15,7 +19,7 @@ interface MistakeNoteProps {
 }
 
 /** The one way KnightForge explains a wrong move: what went wrong, then what to look for next time. */
-export const MistakeNote: React.FC<MistakeNoteProps> = ({ played, best, why, nextTime, saved, title, children }) => (
+export const MistakeNote: React.FC<MistakeNoteProps> = ({ played, best, why, nextTime, move, saved, title, children }) => (
   <section
     role="status"
     aria-label="Mistake explained"
@@ -34,6 +38,7 @@ export const MistakeNote: React.FC<MistakeNoteProps> = ({ played, best, why, nex
           Best was <span className="font-mono font-bold text-[#9ad163]">{best}</span>.
         </p>
       )}
+      {move && <ConsequenceList {...move} reason={`${why ?? ''} ${best ?? ''}`} />}
     </div>
     {nextTime && (
       <div className="px-3.5 py-3 bg-amber-300/[0.07] border-t border-amber-300/15">

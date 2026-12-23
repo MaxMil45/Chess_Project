@@ -9,7 +9,7 @@ import { MistakeNote } from '../../components/training/MistakeNote';
 import { uciToSan } from '../../utils/chessHelpers';
 import { PuzzleBoard, type PuzzleMiss, type PuzzleResult } from './PuzzleBoard';
 import { explainPuzzleMiss, savePuzzleMiss } from './savePuzzleMiss';
-import { currentRating, recordPuzzleAttempt, trainCount } from './puzzleStats';
+import { currentRating, lastSeenAt, recordPuzzleAttempt, trainCount } from './puzzleStats';
 
 type DifficultyOffset = -250 | 0 | 200;
 
@@ -57,7 +57,13 @@ export const PuzzleTrainer: React.FC<Props> = ({
     // A little variety around your rating keeps puzzles from feeling samey.
     const jitter = Math.round((Math.random() - 0.4) * 120);
     const target = Math.max(500, currentRating(attemptsRef.current) + difficultyOffset + jitter);
-    const next = bank.pick({ target, spread: 110, themes, exclude: seen.current });
+    const next = bank.pick({
+      target,
+      spread: 110,
+      themes,
+      exclude: seen.current,
+      lastSeen: lastSeenAt(attemptsRef.current),
+    });
     if (next) seen.current.add(next.id);
     setPuzzle(next);
     setComplete(null);
@@ -179,10 +185,20 @@ export const PuzzleTrainer: React.FC<Props> = ({
                 ? 'Working out why…'
                 : complete
                 ? note.report?.coaching?.why ?? THEME_INFO[puzzle?.primary ?? '']?.tip
-                : note.report?.refutation ?? (note.miss.playedUci ? 'There is something stronger here.' : 'Watch how it works.')
+                : note.report?.refutation ?? (note.miss.playedUci ? 'There is something stronger here.' : 'Follow the arrow and see how it works.')
             }
             best={complete ? lineToSan(note.miss.fen, note.miss.pv) : undefined}
             nextTime={complete ? THEME_INFO[puzzle?.primary ?? '']?.tip : undefined}
+            move={
+              note.miss.playedUci && !note.loading
+                ? {
+                    fen: note.miss.fen,
+                    playedUci: note.miss.playedUci,
+                    replyPv: note.report?.replyPv,
+                    bestUci: complete ? note.miss.bestUci : undefined,
+                  }
+                : null
+            }
             saved={saved}
           />
         )}
@@ -264,7 +280,7 @@ export const PuzzleTrainer: React.FC<Props> = ({
             </div>
             {complete === null ? (
               <p className="text-xs text-zinc-400 leading-relaxed">
-                Find the best move. Hints are free. A wrong move or the solution counts as a miss, and the puzzle comes back later in My Mistakes.
+                Find the best move. The first hint is free. A wrong move, or being shown the move, counts as a miss, and the puzzle comes back later in My Mistakes.
               </p>
             ) : (
               <div className="space-y-2">

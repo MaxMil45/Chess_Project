@@ -3,6 +3,7 @@
  * are speed practice and do not change it), and a per-theme breakdown used by the Theme Radar.
  */
 import { db, requestPersistenceOnce } from '../../db/database';
+import { trimRushRuns } from '../../db/localProgress';
 import type { PuzzleAttempt } from '../../types/chess';
 import type { BankPuzzle } from '../../data/puzzleBank';
 
@@ -32,6 +33,10 @@ export function trainCount(attempts: PuzzleAttempt[]): number {
   for (const a of attempts) if (a.mode === 'train') n++;
   return n;
 }
+
+/** When each puzzle was last tried, in any mode. `attempts` is in time order. */
+export const lastSeenAt = (attempts: PuzzleAttempt[]): Map<string, number> =>
+  new Map(attempts.map((a) => [a.puzzleId, a.at]));
 
 /** Saves one attempt and returns it (with the rating you now have). */
 export async function recordPuzzleAttempt(
@@ -136,12 +141,13 @@ export function loadRushRuns(): RushRun[] {
   }
 }
 
+/** Saves a run. Saving the same run again (same mode and start time) replaces it. */
 export function saveRushRun(run: RushRun): { best: number; isBest: boolean } {
-  const runs = loadRushRuns();
+  const runs = loadRushRuns().filter((r) => r.mode !== run.mode || r.at !== run.at);
   const prevBest = Math.max(0, ...runs.filter((r) => r.mode === run.mode).map((r) => r.score));
   runs.push(run);
   try {
-    localStorage.setItem(RUSH_KEY, JSON.stringify(runs.slice(-60)));
+    localStorage.setItem(RUSH_KEY, JSON.stringify(trimRushRuns(runs)));
   } catch {
     /* ignore storage quota or privacy-mode errors */
   }

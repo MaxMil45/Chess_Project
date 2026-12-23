@@ -45,6 +45,8 @@ export interface OpeningTarget {
   ucis: string[];
   color: Color;
   tab?: OpeningTab;
+  /** Practise from exactly `ucis`, even if the opening's own lessons start elsewhere. */
+  exact?: boolean;
   nonce: number;
 }
 
@@ -85,7 +87,13 @@ export const OpeningPage: React.FC<{
   onReviewGame?: (game: ImportedGame) => void;
 }> = ({ tree, target, onBack, onNemesisUpdated, onReviewGame }) => {
   const [color, setColor] = useState<Color>(target.color);
-  const [tab, setTab] = useState<OpeningTab>(target.tab ?? 'overview');
+  const [tab, setTabState] = useState<OpeningTab>(target.tab ?? 'overview');
+  const [exact, setExact] = useState(target.exact ?? false);
+  // Leaving the drill returns to the whole opening.
+  const setTab = (t: OpeningTab) => {
+    setTabState(t);
+    if (t !== 'drill') setExact(false);
+  };
   const [playLaunch, setPlayLaunch] = useState<PlayLaunch | null>(null);
   const [busy, setBusy] = useState(false);
   const [saveError, setSaveError] = useState('');
@@ -94,11 +102,16 @@ export const OpeningPage: React.FC<{
   // A new launch (e.g. from the dashboard) resets the page.
   useEffect(() => {
     setColor(target.color);
-    setTab(target.tab ?? 'overview');
+    setTabState(target.tab ?? 'overview');
+    setExact(target.exact ?? false);
     setPlayLaunch(null);
   }, [target]);
 
   const deck = useMemo(() => buildVariationDeck(tree, target.ucis, color, target.name), [tree, target.ucis, target.name, color]);
+  const trainerDeck = useMemo(
+    () => (exact && color === target.color ? { ...deck, baseUcis: target.ucis } : deck),
+    [deck, exact, color, target]
+  );
   const info = useMemo(() => getOpeningInfo(target.name, { defaultColor: color }), [target.name, color]);
   const id = savedId(color, deck.baseUcis);
   const isSaved = saved.some((s) => s.id === id);
@@ -244,9 +257,9 @@ export const OpeningPage: React.FC<{
         {tab === 'lessons' && <LessonsTab tree={tree} deck={deck} onReplyMap={() => setTab('map')} onPlay={goPlay} />}
         {REPLY_TABS.has(tab) && (
           <ReplyTrainerPane
-            key={`${color}|${deck.baseUcis.join(' ')}`}
+            key={`${color}|${trainerDeck.baseUcis.join(' ')}`}
             tree={tree}
-            deck={deck}
+            deck={trainerDeck}
             embedded
             tab={tab as ReplyTab}
             onTabChange={(t) => setTab(t === 'ideas' ? 'overview' : t)}

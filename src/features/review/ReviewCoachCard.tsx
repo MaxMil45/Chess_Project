@@ -24,6 +24,7 @@ import {
 } from '../../engine/moveClassifier';
 import { isError, TAG_LABEL } from './gameStats';
 import { nextTimeTip } from '../../analysis/mistakeCoach';
+import { ConsequenceList } from '../../components/training/ConsequenceList';
 import { explainGoodMove } from '../../analysis/positionalCoach';
 
 const PIECE_VALUES: Record<string, number> = { p: 1, n: 3, b: 3, r: 5, q: 9 };
@@ -304,7 +305,8 @@ export const ReviewCoachCard: React.FC<ReviewCoachCardProps> = ({
   return (
     <div className="p-3 border-b border-white/[0.07] bg-[#22211d] space-y-2.5">
       {/* Coach Avatar + Crisp Chess.com Speech Bubble */}
-      <div className="flex items-start gap-2.5">
+      {/* Long explanations scroll here, so Next and the move list stay on screen. */}
+      <div className="flex items-start gap-2.5 lg:max-h-[46vh] lg:overflow-y-auto">
         <CoachAvatar />
         <div className="relative flex-1 min-w-0 rounded-xl bg-[#f4f3ef] text-[#1f1e1a] px-3 py-2.5 shadow-sm">
           {/* Speech triangle */}
@@ -334,6 +336,24 @@ export const ReviewCoachCard: React.FC<ReviewCoachCardProps> = ({
           {autoExpand && (
             <div className="relative mt-1.5 space-y-2">
               <p className="text-[13px] text-[#33312d] leading-snug">{detailText}</p>
+              {!bestPreview && activeMove && isError(activeMove) && (
+                <>
+                  <ConsequenceList
+                    tone="light"
+                    fen={activeMove.fenBefore}
+                    playedUci={activeMove.uci}
+                    replyPv={activeMove.replyPv}
+                    bestUci={activeMove.bestMoveUci}
+                    reason={activeMove.reason}
+                  />
+                  {activeMove.winProbBefore !== undefined && activeMove.winProbAfter !== undefined && (
+                    <p className="text-[13px] text-[#33312d] leading-snug">
+                      <b>Cost:</b> winning chances went from {Math.round(activeMove.winProbBefore)}% to{' '}
+                      {Math.round(activeMove.winProbAfter)}%.
+                    </p>
+                  )}
+                </>
+              )}
               {!bestPreview && activeMove && activeMove.color === userColor && isError(activeMove) && (
                 <p className="text-[13px] text-[#33312d] leading-snug flex gap-1.5">
                   <Eye className="w-3.5 h-3.5 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />

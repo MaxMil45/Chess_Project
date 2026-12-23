@@ -35,6 +35,10 @@ export interface TodayInput {
   dayNumber: number;
 }
 
+/** Counts days in the player's own time zone, so suggestions change at their midnight. */
+export const localDayNumber = (d = new Date()): number =>
+  Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86_400_000);
+
 const n = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
 
 export function buildTodaySteps(i: TodayInput): TodayStep[] {

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Swords, Target } from 'lucide-react';
+import { CalendarPlus, Swords, Target } from 'lucide-react';
 import type { VariationDeck } from './learn';
 import type { RepNode } from './replyTrainer';
 import { loadLeakReport, type LeakReport } from './gameLeaks';
@@ -8,10 +8,12 @@ export const MyGamesPane: React.FC<{
   root: RepNode;
   deck: VariationDeck;
   onPractise: (ucis: string[]) => void;
+  onSchedule: (cardIds: string[]) => void;
   onOffBook: (afterUcis: string[]) => void;
-}> = ({ root, deck, onPractise, onOffBook }) => {
+}> = ({ root, deck, onPractise, onSchedule, onOffBook }) => {
   const [report, setReport] = useState<LeakReport | null>(null);
   const [error, setError] = useState('');
+  const [scheduled, setScheduled] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -40,6 +42,8 @@ export const MyGamesPane: React.FC<{
   }
 
   const { record } = report;
+  // A sound alternative is a matter of taste, not something to drill out of you.
+  const toSchedule = [...new Set(report.leaks.filter((l) => !l.soundAlternative).map((l) => l.cardId))];
   return (
     <div className="space-y-4 max-w-3xl">
       <div className="rounded-2xl bg-[#1e1d1a] border border-white/[0.08] p-4 space-y-2">
@@ -57,7 +61,24 @@ export const MyGamesPane: React.FC<{
       </div>
 
       <div className="space-y-2">
-        <div className="text-xs font-bold uppercase tracking-wider text-zinc-500">Where YOU left your repertoire</div>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="text-xs font-bold uppercase tracking-wider text-zinc-500">Where YOU left your repertoire</div>
+          {toSchedule.length > 0 && (
+            <button
+              onClick={() => {
+                onSchedule(toSchedule);
+                setScheduled(true);
+              }}
+              disabled={scheduled}
+              className="px-2.5 py-1.5 rounded-lg bg-[#262522] hover:bg-[#33312d] disabled:hover:bg-[#262522] disabled:cursor-default text-xs font-bold text-zinc-100 flex items-center gap-1.5 cursor-pointer"
+            >
+              <CalendarPlus className="w-3.5 h-3.5 text-[#81b64c]" />
+              {scheduled
+                ? 'Added to today’s practice'
+                : `Add ${toSchedule.length} position${toSchedule.length === 1 ? '' : 's'} to today’s practice`}
+            </button>
+          )}
+        </div>
         {report.leaks.length === 0 ? (
           <p className="text-xs text-zinc-400">You never left it. Nice work. Keep drilling so it stays that way.</p>
         ) : (

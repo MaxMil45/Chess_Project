@@ -52,7 +52,7 @@ export const OpeningsHub: React.FC<Props> = ({ onNemesisUpdated, initialCourse, 
 
   const open = useCallback(
     (t: OpenCourseTarget & { name?: string }) => {
-      setTarget({ name: t.name || 'Opening', ucis: t.ucis, color: t.color, tab: t.tab, nonce: Date.now() });
+      setTarget({ name: t.name || 'Opening', ucis: t.ucis, color: t.color, tab: t.tab, exact: t.exact, nonce: Date.now() });
       go('opening');
     },
     [go]
@@ -72,7 +72,7 @@ export const OpeningsHub: React.FC<Props> = ({ onNemesisUpdated, initialCourse, 
   useEffect(() => {
     if (!tree) return;
     const launch = takePendingReplyLaunch();
-    if (launch) open({ name: launch.deck.name, ucis: launch.deck.ucis, color: launch.deck.color, tab: launch.tab });
+    if (launch) open({ name: launch.deck.name, ucis: launch.deck.ucis, color: launch.deck.color, tab: launch.tab, exact: true });
   }, [tree, open]);
 
   // A deep link to a course name (Stats, Review plans) opens the home, which resolves it and opens the page.

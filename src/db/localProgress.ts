@@ -8,6 +8,14 @@ type Merge = (local: unknown, incoming: unknown) => unknown;
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
 
+/** Keeps the latest runs plus each mode's personal best, however old. `runs` is in time order. */
+export function trimRushRuns<T extends { mode?: unknown; score?: unknown }>(runs: T[]): T[] {
+  const recent = runs.slice(-60);
+  const best = new Map<unknown, T>();
+  for (const run of runs) if (num(run.score) > num(best.get(run.mode)?.score)) best.set(run.mode, run);
+  return [...[...best.values()].filter((run) => !recent.includes(run)), ...recent];
+}
+
 const mergeRushRuns: Merge = (local, incoming) => {
   const valid = (v: unknown) =>
     Array.isArray(v)
@@ -17,12 +25,7 @@ const mergeRushRuns: Merge = (local, incoming) => {
   for (const run of [...valid(incoming), ...valid(local)] as Record<string, unknown>[]) {
     byKey.set(`${run.mode}|${run.at}|${run.score}`, run);
   }
-  const runs = [...byKey.values()].sort((a, b) => num(a.at) - num(b.at));
-  // Only the latest runs are kept, so make sure a personal best is never one of the dropped ones.
-  const recent = runs.slice(-60);
-  const best = new Map<unknown, Record<string, unknown>>();
-  for (const run of runs) if (num(run.score) > num(best.get(run.mode)?.score)) best.set(run.mode, run);
-  return [...[...best.values()].filter((run) => !recent.includes(run)), ...recent].slice(-63);
+  return trimRushRuns([...byKey.values()].sort((a, b) => num(a.at) - num(b.at))).slice(-63);
 };
 
 const mergeMastery: Merge = (local, incoming) => {
@@ -58,6 +61,7 @@ const PREFERENCE_KEYS = [
   'kf-lichess-user',
   'kf-board-theme',
   'kf-sound',
+  'kf-eval-bar',
   'kf-human-bracket',
   'kf-player-name',
 ];

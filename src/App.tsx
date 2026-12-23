@@ -39,13 +39,23 @@ export const App: React.FC = () => {
   const handleEngineReady = useCallback(() => setEngineReady(true), [setEngineReady]);
 
   const refreshNemesisCount = useCallback(async () => {
-    const now = Date.now();
-    const due = await db.nemesisCards.where('dueAt').belowOrEqual(now).count();
-    setNemesisDueCount(due);
+    try {
+      setNemesisDueCount(await db.nemesisCards.where('dueAt').belowOrEqual(Date.now()).count());
+    } catch (err) {
+      console.error('Could not count the mistakes that are due:', err);
+    }
   }, [setNemesisDueCount]);
 
+  // Mistakes come due while the app stays open, so count again on every tab change and on returning to it.
   useEffect(() => {
-    refreshNemesisCount();
+    void refreshNemesisCount();
+  }, [refreshNemesisCount, activeTab]);
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void refreshNemesisCount();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
   }, [refreshNemesisCount]);
 
   // Once the first screen is up, fetch the other tabs so opening one never waits for the network.

@@ -5,7 +5,7 @@ import { isValidAccount, resetAccountBaseline } from '../dashboard/accountProgre
 import type { BoardTheme } from '../../types/chess';
 import { UpdaterCard } from './UpdaterCard';
 import { LichessTokenCard } from './LichessTokenCard';
-import { clearAllLocalData, exportAllData, importAllData } from '../../db/database';
+import { clearAllLocalData, exportAllData, getTodayDateKey, importAllData } from '../../db/database';
 import { reloadReplyStore, resetReplyStore } from '../openings/replyStore';
 import { StorageCard } from './StorageCard';
 import { AboutCard } from './AboutCard';
@@ -61,12 +61,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onDataChanged }) => 
   };
 
   const handleExport = async () => {
-    const json = await exportAllData();
+    let json: string;
+    try {
+      json = await exportAllData();
+    } catch (error) {
+      console.error('Could not export the backup:', error);
+      setStatusMsg({ kind: 'error', text: 'Could not create the backup. Nothing was downloaded. Reload the page and try again.' });
+      return;
+    }
     const blob = new Blob([json], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `knightforge-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `knightforge-backup-${getTodayDateKey()}.json`;
     a.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     try {

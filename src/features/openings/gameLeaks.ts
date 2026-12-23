@@ -3,10 +3,43 @@
  * (b) which opponent moves your repertoire map has no answer for yet.
  */
 import { db } from '../../db/database';
-import type { Color, ReviewedGame } from '../../types/chess';
+import type { OpeningTree } from '../../data/openingTree';
+import type { AnalyzedMove, Color, ReviewedGame } from '../../types/chess';
+import { uciToSan } from '../../utils/chessHelpers';
+import { SOUND_TOLERANCE_CP } from './openingStats';
 import { moveLabel, type RepEdge, type RepNode } from './replyTrainer';
 
+export interface BookExit {
+  /** The first move that is not in the book. */
+  ply: number;
+  /** Good book moves in that position; empty if the book simply ended there. */
+  bookSans: string[];
+  /** The position to practise from, when it was you who left the book. */
+  practiseUcis: string[] | null;
+}
+
+/** Where a game left the opening book; null if it never did. */
+export function bookExit(tree: OpeningTree, moves: AnalyzedMove[], userColor?: Color): BookExit | null {
+  const ucis = moves.map((m) => m.uci);
+  let node = tree.walk([]);
+  for (let i = 0; i < ucis.length && node !== null; i++) {
+    const next = tree.walk(ucis.slice(0, i + 1));
+    if (next === null) {
+      const known = tree.children(node).filter((c) => c.delta >= -SOUND_TOLERANCE_CP);
+      return {
+        ply: i + 1,
+        bookSans: known.slice(0, 3).map((c) => uciToSan(moves[i].fenBefore, c.uci)),
+        practiseUcis: known.length > 0 && moves[i].color === userColor ? ucis.slice(0, i) : null,
+      };
+    }
+    node = next;
+  }
+  return null;
+}
+
 export interface Leak {
+  /** The practice card for this position. */
+  cardId: string;
   /** Path to the position where you went wrong (before your move). */
   ucis: string[];
   label: string;
@@ -79,6 +112,7 @@ export function analyseGames(games: ReviewedGame[], root: RepNode, color: Color,
           }
         } else {
           leakMap.set(key, {
+            cardId: node.key,
             ucis: before,
             label: moveLabel(before, san(g, i)),
             playedSan: san(g, i),

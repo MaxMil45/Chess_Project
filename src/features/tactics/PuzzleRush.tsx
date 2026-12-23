@@ -5,7 +5,7 @@ import { themeLabel, type BankPuzzle, type PuzzleBank } from '../../data/puzzleB
 import { logDailyActivity } from '../../db/database';
 import { PuzzleBoard, type PuzzleResult } from './PuzzleBoard';
 import { explainPuzzleMiss, savePuzzleMiss } from './savePuzzleMiss';
-import { bestRush, currentRating, recordPuzzleAttempt, saveRushRun, type RushMode } from './puzzleStats';
+import { bestRush, currentRating, lastSeenAt, recordPuzzleAttempt, saveRushRun, type RushMode } from './puzzleStats';
 
 interface Props {
   bank: PuzzleBank;
@@ -48,7 +48,9 @@ export const PuzzleRush: React.FC<Props> = ({ bank, attempts, onAttempt, onDrill
   const seen = useRef(new Set<string>());
   const deadline = useRef<number | null>(null);
   const timers = useRef<number[]>([]);
-  const overRef = useRef(false);
+  const overRef = useRef(true);
+  /** The run in progress, identified by its start time. */
+  const runRef = useRef<{ mode: RushMode; at: number } | null>(null);
 
   const clearTimers = () => {
     timers.current.forEach((t) => window.clearTimeout(t));
@@ -56,19 +58,32 @@ export const PuzzleRush: React.FC<Props> = ({ bank, attempts, onAttempt, onDrill
   };
   useEffect(() => clearTimers, []);
 
+  // Leaving mid-run (another tab, or closing the page) still counts what was solved.
+  useEffect(() => {
+    const keep = () => {
+      if (!overRef.current && runRef.current && scoreRef.current > 0) saveRushRun({ ...runRef.current, score: scoreRef.current });
+    };
+    window.addEventListener('pagehide', keep);
+    return () => {
+      window.removeEventListener('pagehide', keep);
+      keep();
+      overRef.current = true;
+    };
+  }, []);
+
   const pickNext = useCallback(() => {
     // Climb gently from a bit below your rating: +55 per solved puzzle.
     const target = Math.min(2600, startRating.current + 55 * scoreRef.current);
-    const next = bank.pick({ target, spread: 90, exclude: seen.current });
+    const next = bank.pick({ target, spread: 90, exclude: seen.current, lastSeen: lastSeenAt(attemptsRef.current) });
     if (next) seen.current.add(next.id);
     setPuzzle(next);
   }, [bank]);
 
   const endRun = useCallback(() => {
-    if (overRef.current) return;
+    if (overRef.current || !runRef.current) return;
     overRef.current = true;
     clearTimers();
-    const res = saveRushRun({ mode, score: scoreRef.current, at: Date.now() });
+    const res = saveRushRun({ ...runRef.current, score: scoreRef.current });
     setSummary(res);
     setBests((b) => ({ ...b, [mode]: res.best }));
     setPhase('over');
@@ -77,6 +92,7 @@ export const PuzzleRush: React.FC<Props> = ({ bank, attempts, onAttempt, onDrill
   const start = (m: RushMode) => {
     clearTimers();
     overRef.current = false;
+    runRef.current = { mode: m, at: Date.now() };
     scoreRef.current = 0;
     strikesRef.current = 0;
     seen.current = new Set();

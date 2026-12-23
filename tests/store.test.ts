@@ -17,3 +17,11 @@ describe('engine status', () => {
     expect(useAppStore.getState().engineError).toBeNull();
   });
 });
+
+it('remembers a hidden evaluation bar after a reload', async () => {
+  expect(useAppStore.getState().showEvalBar).toBe(true);
+  useAppStore.getState().setShowEvalBar(false);
+  vi.resetModules();
+  const reloaded = await import('../src/store/useAppStore');
+  expect(reloaded.useAppStore.getState().showEvalBar).toBe(false);
+});

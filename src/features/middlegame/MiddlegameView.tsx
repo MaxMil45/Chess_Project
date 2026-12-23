@@ -15,6 +15,7 @@ import {
 import { MIDDLEGAME_LESSONS, MIDDLEGAME_PILLARS, PILLAR_DESC } from '../../data/middlegameLessons';
 import type { AnalyzedMove, MiddlegameLesson, MiddlegamePillar, MistakeTag, ReviewedGame } from '../../types/chess';
 import { useAppStore } from '../../store/useAppStore';
+import { ConsequenceList } from '../../components/training/ConsequenceList';
 import { ChessBoardStage, type BoardArrow } from '../../components/board/ChessBoardStage';
 import { MobileTopBar, ResponsiveSidebar } from '../../components/layout/MobileDrawer';
 import { stockfishEngine } from '../../engine/stockfishController';
@@ -856,6 +857,13 @@ export const MiddlegameView: React.FC<MiddlegameViewProps> = ({
               {activeLeak.move.reason && (
                 <p className="text-xs text-zinc-300 leading-relaxed">{activeLeak.move.reason}</p>
               )}
+              <ConsequenceList
+                fen={activeLeak.move.fenBefore}
+                playedUci={activeLeak.move.uci}
+                replyPv={activeLeak.move.replyPv}
+                bestUci={activeLeak.move.bestMoveUci}
+                reason={activeLeak.move.reason}
+              />
               {activeLeak.move.tags && activeLeak.move.tags.length > 0 && (
                 <div className="flex flex-wrap gap-1 pt-1">
                   {activeLeak.move.tags.map((t) => (
