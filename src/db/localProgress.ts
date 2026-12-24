@@ -55,6 +55,7 @@ const JSON_KEYS: Record<string, Merge> = {
   'kf-second-chance': mergeMastery,
   'kf-endgames': mergeMastery,
   'kf-flip-quick': mergeRushRuns,
+  'kf-sessions': mergeRushRuns,
 };
 
 /** Plain settings: restored only when this device has no value of its own. */

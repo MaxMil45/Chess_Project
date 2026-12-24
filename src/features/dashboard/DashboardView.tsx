@@ -37,7 +37,6 @@ import {
 } from './accountProgress';
 import type { MistakeTag } from '../../types/chess';
 import { buildTodaySteps, localDayNumber, type StepKey } from './todayPlan';
-import { BackupReminder } from './BackupReminder';
 
 interface DashboardStats {
   situationsSolved: number;
@@ -348,13 +347,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     { label: 'Tactics & mates solved', value: stats.tacticsSolved, total: CONTENT_COUNTS.tactics, color: 'bg-amber-400' },
     { label: 'Situation tiers', value: stats.tiersMastered, total: SITUATION_CATALOG.length * 4, color: 'bg-emerald-400' },
     { label: 'Pawn races solved', value: stats.pawnRacesSolved, total: PAWN_RACE_CATALOG.length, color: 'bg-sky-400' },
-    { label: 'Opening lines drilled', value: stats.openingLines, total: Math.max(stats.openingLines, 1), color: 'bg-violet-400', open: true },
   ];
 
   return (
     <div className="h-full overflow-y-auto bg-[#161512] p-3.5 sm:p-6 lg:p-10">
       <div className="max-w-4xl mx-auto space-y-6 sm:space-y-8">
-        <BackupReminder hasData={stats.reviewedCount > 0 || stats.nemesisTotal > 0} />
         {firstVisit ? (
           <section aria-labelledby="start-title" className="space-y-3">
             <div>
@@ -393,7 +390,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <>
             <div className="flex items-end justify-between gap-3">
               <div>
-                <h1 className="text-2xl font-extrabold text-white tracking-tight">Today</h1>
+                <h1 className="text-2xl font-extrabold text-white tracking-tight">Overview</h1>
                 <p className="mt-1 text-[13px] text-zinc-300">
                   {stats.todayDrills > 0
                     ? `${stats.todayDrills} exercise${stats.todayDrills === 1 ? '' : 's'} done today.`
@@ -783,16 +780,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <div key={r.label}>
                   <div className="flex items-center justify-between text-xs mb-1">
                     <span className="text-zinc-300">{r.label}</span>
-                    <span className="font-mono text-zinc-400">{r.open ? r.value : `${r.value} / ${r.total}`}</span>
+                    <span className="font-mono text-zinc-400">{r.value} / {r.total}</span>
                   </div>
-                  {!r.open && (
-                    <div className="h-1.5 rounded-full bg-[#2b2a26] overflow-hidden">
-                      <div
-                        className={`h-full ${r.color}`}
-                        style={{ width: `${Math.min(100, (r.value / Math.max(1, r.total)) * 100)}%` }}
-                      />
-                    </div>
-                  )}
+                  <div className="h-1.5 rounded-full bg-[#2b2a26] overflow-hidden">
+                    <div
+                      className={`h-full ${r.color}`}
+                      style={{ width: `${Math.min(100, (r.value / Math.max(1, r.total)) * 100)}%` }}
+                    />
+                  </div>
                 </div>
               ))}
             </div>

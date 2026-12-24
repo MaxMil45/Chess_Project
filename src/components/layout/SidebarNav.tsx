@@ -1,49 +1,15 @@
 import React from 'react';
-import {
-  LayoutDashboard,
-  Zap,
-  BookOpen,
-  FileSearch,
-  BarChart3,
-  Settings,
-  Cpu,
-  Gamepad2,
-  Joystick,
-} from 'lucide-react';
+import { Cpu, LayoutGrid, Swords } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
-import { ArcadeView, GameReviewView, OpeningsHub, PlaygroundView, SettingsView, StatsView, TrainingHub } from '../../views';
 import type { ActiveTab } from '../../types/chess';
 
-const NAV_ITEMS: {
-  id: ActiveTab;
-  label: string;
-  mobileLabel?: string;
-  icon: React.FC<{ className?: string }>;
-}[] = [
-  { id: 'dashboard', label: 'Home', icon: LayoutDashboard },
-  { id: 'openings', label: 'Openings', icon: BookOpen },
-  { id: 'train', label: 'Train', icon: Zap },
-  { id: 'playground', label: 'Play', icon: Gamepad2 },
-  { id: 'arcade', label: 'Arcade', icon: Joystick },
-  { id: 'review', label: 'Review', icon: FileSearch },
-  { id: 'stats', label: 'Stats', icon: BarChart3 },
-  { id: 'settings', label: 'Settings', icon: Settings },
+const NAV_ITEMS: { id: ActiveTab; label: string; icon: React.FC<{ className?: string }> }[] = [
+  { id: 'dashboard', label: 'Today', icon: Swords },
+  { id: 'more', label: 'More', icon: LayoutGrid },
 ];
 
-const TAB_VIEW: Partial<Record<ActiveTab, { preload: () => Promise<unknown> }>> = {
-  train: TrainingHub,
-  openings: OpeningsHub,
-  review: GameReviewView,
-  stats: StatsView,
-  settings: SettingsView,
-  playground: PlaygroundView,
-  arcade: ArcadeView,
-};
-
-const preloadTab = (tab: ActiveTab) => void TAB_VIEW[tab]?.preload().catch(() => {});
-
 export const SidebarNav: React.FC = () => {
-  const { activeTab, activeSection, setActiveTab, engineReady, engineError, nemesisDueCount } = useAppStore();
+  const { activeTab, activeSection, setActiveTab, engineReady, engineError } = useAppStore();
   const trainEngineSection = activeTab === 'train' && (
     ['middlegame', 'situations', 'pawn-races', 'nemesis'].includes(activeSection?.split(':')[0] ?? '') ||
     ['motifs', 'mistakes'].includes(activeSection?.split(':')[1] ?? '')
@@ -68,21 +34,19 @@ export const SidebarNav: React.FC = () => {
         </span>
       </button>
 
-      {/* Nav Items — 8 items fit on one mobile screen with zero horizontal scrolling */}
+      {/* Training first; everything else is one tap away under More */}
       <nav
         aria-label="Main navigation"
-        className="flex-1 min-w-0 grid grid-cols-8 md:flex md:flex-col gap-0.5 md:gap-1.5 w-full px-0 md:px-1.5"
+        className="flex-1 min-w-0 grid grid-cols-2 md:flex md:flex-col gap-0.5 md:gap-1.5 w-full px-0 md:px-1.5"
       >
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
-          const active = activeTab === item.id;
+          const active = (item.id === 'dashboard') === (activeTab === 'dashboard');
           return (
             <button
               key={item.id}
               onClick={() => setActiveTab(item.id)}
-              onMouseEnter={() => preloadTab(item.id)}
-              onFocus={() => preloadTab(item.id)}
-              aria-current={active ? 'page' : undefined}
+              aria-current={activeTab === item.id ? 'page' : active ? 'true' : undefined}
               title={item.label}
               className={`relative min-w-0 flex flex-col items-center justify-center gap-0.5 md:gap-1 py-1.5 md:py-2.5 px-0.5 md:px-1 rounded-xl transition cursor-pointer ${
                 active
@@ -96,18 +60,8 @@ export const SidebarNav: React.FC = () => {
                   <span className="absolute left-0 top-2.5 bottom-2.5 hidden md:block w-1 rounded-r-full bg-[#81b64c]" />
                 </>
               )}
-              <div className="relative">
-                <Icon className={`w-5 h-5 ${active ? 'text-[#81b64c]' : ''}`} />
-                {item.id === 'train' && nemesisDueCount > 0 && (
-                  <span className="absolute -top-1.5 -right-2.5 min-w-[15px] h-3.5 px-1 rounded-full bg-rose-500 text-white text-[9px] font-bold flex items-center justify-center">
-                    {nemesisDueCount > 99 ? '99+' : nemesisDueCount}
-                  </span>
-                )}
-              </div>
-              <span className="text-[9px] sm:text-[10px] md:text-[11px] font-semibold tracking-tight truncate max-w-full">
-                <span className="md:hidden">{item.mobileLabel ?? item.label}</span>
-                <span className="hidden md:inline">{item.label}</span>
-              </span>
+              <Icon className={`w-5 h-5 ${active ? 'text-[#81b64c]' : ''}`} />
+              <span className="text-[11px] font-semibold tracking-tight">{item.label}</span>
             </button>
           );
         })}

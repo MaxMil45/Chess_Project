@@ -119,7 +119,7 @@ export const isFixed = (r?: MomentRow): boolean => (r?.solves ?? 0) >= 2;
 
 export function recordAttempt(
   p: MomentProgress,
-  m: GameMoment,
+  m: Pick<GameMoment, 'id' | 'kind'>,
   solved: boolean,
   clocked: boolean,
   now: number

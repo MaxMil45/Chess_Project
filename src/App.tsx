@@ -3,9 +3,10 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { SidebarNav } from './components/layout/SidebarNav';
 import { useAppStore } from './store/useAppStore';
 import { db } from './db/database';
-import { DashboardView } from './features/dashboard/DashboardView';
+import { SessionHome } from './features/session/SessionHome';
+import { MoreView } from './features/more/MoreView';
 import { preloadWhenIdle } from './utils/loadable';
-import { ArcadeView, GameReviewView, OpeningsHub, PlaygroundView, SettingsView, StatsView, TAB_VIEWS, TrainingHub } from './views';
+import { ArcadeView, GameReviewView, OpeningsHub, OverviewView, PlaygroundView, SettingsView, StatsView, TAB_VIEWS, TrainingHub } from './views';
 import type { ImportedGame } from './features/review/chesscom';
 import type { MistakeTag } from './types/chess';
 import { isValidTab, parseLocation, replaceRoute, type AppRoute } from './utils/navigation';
@@ -131,8 +132,10 @@ export const App: React.FC = () => {
       <SidebarNav />
       <main className="flex-1 min-w-0 min-h-0 h-full overflow-hidden">
         <ErrorBoundary key={activeTab} label={activeTab}>
-            {activeTab === 'dashboard' && (
-              <DashboardView
+            {activeTab === 'dashboard' && <SessionHome />}
+            {activeTab === 'more' && <MoreView />}
+            {activeTab === 'overview' && (
+              <OverviewView
                 onJumpToSituation={handleJumpToSituation}
                 onJumpToPawnRace={handleJumpToPawnRace}
                 onJumpToProgress={handleJumpToProgress}

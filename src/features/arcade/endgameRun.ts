@@ -37,6 +37,8 @@ export interface EndgameOptions {
   task: EndgameTask;
   search: Search;
   paceMs?: number;
+  /** Good enough to stop: this many moves with the win still in hand. */
+  enough?: number;
   onDone?: (stars: number) => void;
 }
 
@@ -236,6 +238,10 @@ export class EndgameRun {
     const decided = ahead >= 5 && (this.loneKing() || winFor(line, color) >= 97);
     if (!this.mustMate && decided) {
       this.finish(true, 'They resign. You won!');
+      return;
+    }
+    if (this.opts.enough && this.state.goal === 'win' && this.state.moves >= this.opts.enough && winFor(line, color) >= 75) {
+      this.finish(true, `${this.state.moves} good moves and you are still winning. That is how you keep a win.`);
       return;
     }
     const mate = matesFor(line, color) ? Math.abs(line.score.value) : null;
