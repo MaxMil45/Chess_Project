@@ -30,7 +30,7 @@ import {
   recordDrillAttempt,
   recordTacticsSurvivalScore,
 } from '../../db/database';
-import { collectPuzzleSources } from '../review/progress';
+import { collectPuzzleSources, gamePuzzleMotif } from '../review/progress';
 
 const MOTIFS: ('All' | TacticMotif)[] = [
   'All',
@@ -84,7 +84,7 @@ export const TacticsView: React.FC<TacticsViewProps> = ({ onNemesisUpdated }) =>
       return {
         id: `game-tac-${game.id}-${move.ply}-${i}`,
         title: `vs ${opp} (Move ${Math.ceil(move.ply / 2)})`,
-        motif: move.tacticalMotif ?? (move.tags?.includes('missed-mate') ? 'Mate in 2+' : 'Fork'),
+        motif: gamePuzzleMotif(move),
         difficulty: (move.winProbDrop ?? 0) >= 25 ? 1 : 2,
         fen: move.fenBefore,
         playerColor: move.color,
@@ -580,7 +580,7 @@ export const TacticsView: React.FC<TacticsViewProps> = ({ onNemesisUpdated }) =>
             <div className="rounded-xl bg-[#24231f] border border-white/[0.07] p-3.5 space-y-1.5">
               <div className="text-[11px] font-bold uppercase tracking-wider text-amber-400 flex items-center gap-1.5">
                 <Trophy className="w-3.5 h-3.5" />
-                {mode === 'survival' ? 'Survival Mode (No Motif Spoiled)' : `Motif: ${puzzle.motif}`}
+                {mode === 'survival' ? 'Survival Mode (No Motif Spoiled)' : puzzle.motif === 'Best move' ? 'Find the best move' : `Motif: ${puzzle.motif}`}
               </div>
               <div className="text-sm font-bold text-white">
                 {mode === 'survival' ? `Find the tactic (${puzzle.playerColor === 'w' ? 'White' : 'Black'} to move)` : puzzle.title}

@@ -1,4 +1,4 @@
-import { Chess } from 'chess.js';
+import { Chess, type Square } from 'chess.js';
 import type { Color, TacticMotif } from '../types/chess';
 import { tryMoveUci } from '../utils/chessHelpers';
 
@@ -20,6 +20,17 @@ function sqToXY(sq: string): [number, number] {
 function xyToSq(x: number, y: number): string | null {
   if (x < 0 || x > 7 || y < 0 || y > 7) return null;
   return `${FILES[x]}${y + 1}`;
+}
+
+function withTurn(fen: string, byColor: Color): Chess {
+  // A warning often looks one turn ahead. Give the attacker the move and
+  // discard the other side's en passant right before checking legality.
+  const fields = fen.split(' ');
+  if (fields[1] !== byColor) {
+    fields[1] = byColor;
+    fields[3] = '-';
+  }
+  return new Chess(fields.join(' '));
 }
 
 export interface DetectedMotif {
@@ -74,7 +85,7 @@ export function detectMoveMotif(fenBefore: string, uci: string): DetectedMotif |
     // 2. Check FORK: the moved piece itself attacks >= 2 valuable enemy targets (or King + piece >= 3)
     const [tx, ty] = sqToXY(mv.to);
     const attackedByMoved = squaresAttackedByPiece(after, mv.to, effectivePiece, mover);
-    const forkTargets: { sq: string; type: string; val: number }[] = [];
+    let forkTargets: { sq: string; type: string; val: number }[] = [];
     for (const sq of attackedByMoved) {
       const p = after.get(sq as never);
       if (!p || p.color !== enemy) continue;
@@ -84,6 +95,10 @@ export function detectMoveMotif(fenBefore: string, uci: string): DetectedMotif |
       if (p.type === 'k' || val > PIECE_VAL[effectivePiece] || (!defended && val >= 3)) {
         forkTargets.push({ sq, type: p.type, val });
       }
+    }
+    if (forkTargets.length >= 2) {
+      const legal = withTurn(after.fen(), mover).moves({ square: mv.to, verbose: true });
+      forkTargets = forkTargets.filter((t) => t.type === 'k' || legal.some((m) => m.to === t.sq));
     }
     if (forkTargets.length >= 2) {
       forkTargets.sort((a, b) => b.val - a.val);
@@ -122,8 +137,11 @@ export function detectMoveMotif(fenBefore: string, uci: string): DetectedMotif |
         if (first && second && first.color === enemy && second.color === enemy) {
           const v1 = PIECE_VAL[first.type];
           const v2 = PIECE_VAL[second.type];
-          // Pin: front piece is worth less than back piece (e.g. knight pinned to queen/king)
-          if (v1 >= 3 && v2 > v1 && (second.type === 'k' || v2 >= 5)) {
+          // A relative pin must threaten to win the rear piece if the front one moves.
+          // For example, giving up a queen for a defended rook is no threat.
+          const profitable = v2 > PIECE_VAL[effectivePiece] ||
+            !after.attackers(second.sq as Square, enemy).some((sq) => sq !== first.sq);
+          if (v1 >= 3 && v2 > v1 && profitable) {
             return {
               motif: 'Pin',
               description: `${mv.san} pins the ${PIECE_NAME[first.type]} on ${first.sq} to the ${PIECE_NAME[second.type]} on ${second.sq}`,
@@ -295,7 +313,7 @@ export interface ImmediateThreat {
  */
 export function detectImmediateThreats(fen: string, byColor: Color): ImmediateThreat[] {
   try {
-    const chess = new Chess(fen);
+    const chess = withTurn(fen, byColor);
     const victim: Color = byColor === 'w' ? 'b' : 'w';
     const threats: ImmediateThreat[] = [];
 
@@ -305,7 +323,9 @@ export function detectImmediateThreats(fen: string, byColor: Color): ImmediateTh
         const p = chess.get(sq as never);
         if (!p || p.color !== victim || p.type === 'k') continue;
 
-        const attackers = chess.attackers(sq as never, byColor);
+        const attackers = chess.attackers(sq as Square, byColor).filter((from) =>
+          chess.moves({ square: from, verbose: true }).some((move) => move.to === sq)
+        );
         if (attackers.length === 0) continue;
         const defenders = chess.attackers(sq as never, victim);
 
