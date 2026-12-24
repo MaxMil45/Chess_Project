@@ -1,4 +1,4 @@
-const CACHE_NAME = 'knightforge-static-v4';
+const CACHE_NAME = 'knightforge-static-v5';
 // Room for two complete builds, so an update never evicts files the open page still needs.
 const MAX_CACHED_ASSETS = 140;
 
@@ -24,6 +24,15 @@ async function storeShell(response) {
   const cache = await caches.open(CACHE_NAME);
   const html = await response.text();
   const files = [...html.matchAll(/(?:src|href)="([^"]*assets\/[^"]+)"/g)].map((m) => new URL(m[1], shellUrl()).href);
+  // On the first visit, lazy imports run before the worker controls the page.
+  // Cache the same tabs and the two training datasets in the background.
+  const training = html.match(/name="offline-training" content="([^"]+)"/)?.[1];
+  if (training) {
+    for (const path of training.split(' ')) {
+      const url = new URL(path, shellUrl()).href;
+      if (!files.includes(url)) files.push(url);
+    }
+  }
   const assets = await Promise.all(files.map((file) => cachedAsset(cache, file)));
   const fonts = new Set();
   for (const [i, file] of files.entries()) {
@@ -36,6 +45,15 @@ async function storeShell(response) {
   headers.delete('content-encoding');
   headers.delete('content-length');
   await cache.put(shellUrl(), new Response(html.replace('</head>', `${links.join('')}</head>`), { headers }));
+
+  // Most assets now enter via storeShell. Never evict an unchanged file still used by this build.
+  const prefix = new URL('assets/', shellUrl()).href;
+  const keys = (await cache.keys()).filter((key) => key.url.startsWith(prefix));
+  if (keys.length > MAX_CACHED_ASSETS) {
+    const keep = new Set([...files, ...fonts]);
+    const stale = keys.filter((key) => !keep.has(key.url));
+    await Promise.all(stale.slice(0, keys.length - MAX_CACHED_ASSETS).map((key) => cache.delete(key)));
+  }
 }
 
 const isShell = (response) =>
@@ -105,14 +123,7 @@ self.addEventListener('fetch', (event) => {
       if (response.status === 200 && response.type === 'basic' && !contentType.includes('text/html')) {
         try {
           await cache.put(request, response.clone());
-          if (relativePath.startsWith('assets/')) {
-            const keys = (await cache.keys()).filter((key) =>
-              new URL(key.url).pathname.slice(basePath.length).startsWith('assets/')
-            );
-            if (keys.length > MAX_CACHED_ASSETS) {
-              await Promise.all(keys.slice(0, keys.length - MAX_CACHED_ASSETS).map((key) => cache.delete(key)));
-            }
-          } else if (relativePath.startsWith('stockfish/')) {
+          if (relativePath.startsWith('stockfish/')) {
             // Evict any older versioned stockfish directories when a new engine version is cached.
             const versionDir = relativePath.split('/').slice(0, 2).join('/') + '/';
             const stale = (await cache.keys()).filter((key) => {
