@@ -35,7 +35,7 @@ import { loadOpeningTree, type ChildInfo, type OpeningTree } from '../../data/op
 import { playMoveSound, tryMove, uciToSan } from '../../utils/chessHelpers';
 import { ConsequenceList } from '../../components/training/ConsequenceList';
 import type { MoveToExplain } from '../../analysis/consequences';
-import { coachMistake, nextTimeTip } from '../../analysis/mistakeCoach';
+import { blunderHint, coachMistake, nextTimeTip } from '../../analysis/mistakeCoach';
 import { addNemesisMistake } from '../../db/database';
 import { soundFX } from '../../utils/sound';
 import {
@@ -528,11 +528,7 @@ export const OpeningPlayView: React.FC<Props> = ({ active, request, onNemesisUpd
 
               if (coachMode && drop >= 15) {
                 soundFX.playError();
-                const oppCol: Color = g.color === 'w' ? 'b' : 'w';
-                const threats = detectImmediateThreats(g.chess.fen(), oppCol);
-                const hintText =
-                  threats[0]?.text ??
-                  `opponent can answer with ${uciToSan(g.chess.fen(), post.lines[0].uciMove)}`;
+                const hintText = blunderHint(fenBefore, res.entry.uci, post.lines[0].pv, post.lines[0].score);
                 setThinking(false);
                 setBlunderPause({
                   san: res.mv.san,
@@ -545,7 +541,7 @@ export const OpeningPlayView: React.FC<Props> = ({ active, request, onNemesisUpd
                 });
                 setFeedback({
                   type: 'warning',
-                  text: `${res.mv.san} loses ${Math.round(drop)}% of your winning chances: ${hintText}. Take it back or continue below.`,
+                  text: `${res.mv.san} loses ${Math.round(drop)}% of your winning chances. ${hintText} Take it back or continue below.`,
                   move: { ...move, bestUci: undefined },
                 });
                 return;
@@ -1051,8 +1047,9 @@ export const OpeningPlayView: React.FC<Props> = ({ active, request, onNemesisUpd
             {blunderPause && (
               <div className="rounded-xl px-3.5 py-2.5 bg-amber-500/15 border border-amber-500/40 space-y-2">
                 <div className="text-xs font-bold text-amber-200 flex items-center gap-1.5">
-                  <Shield className="w-4 h-4" /> Coach Shield: {blunderPause.san} drops {blunderPause.drop}% ({blunderPause.hint})
+                  <Shield className="w-4 h-4" /> Coach Shield: {blunderPause.san} drops {blunderPause.drop}%
                 </div>
+                <p className="text-xs text-amber-100/90">{blunderPause.hint}</p>
                 {feedback?.move && <ConsequenceList {...feedback.move} />}
                 <div className="flex gap-2">
                   <button

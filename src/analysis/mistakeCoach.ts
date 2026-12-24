@@ -2,7 +2,7 @@ import { Chess } from 'chess.js';
 import type { EvalScore, MistakeTag } from '../types/chess';
 import { explainMove, gamePhase } from '../features/review/explain';
 import { TAG_TIP } from '../features/review/gameStats';
-import { computeMaterialDiff, tryMoveUci } from '../utils/chessHelpers';
+import { computeMaterialDiff, tryMoveUci, uciToSan } from '../utils/chessHelpers';
 
 export interface MistakeCoaching {
   /** What was wrong with the move, from the engine's own lines. */
@@ -99,6 +99,17 @@ export function describeRefutation(fen: string, playedUci: string, replyPv: stri
   }
   if (reply.san.includes('+')) return `After ${played.san}, your opponent has the check ${reply.san}, and you lose ground.`;
   return `After ${played.san}, your opponent answers ${reply.san}, and you lose ground.`;
+}
+
+/**
+ * The hint shown while a blunder can still be taken back. It has to be about what Stockfish would really
+ * do: the board is full of loose pieces that have nothing to do with the mistake.
+ */
+export function blunderHint(fen: string, playedUci: string, replyPv: string[], evalAfter?: EvalScore): string {
+  return (
+    describeRefutation(fen, playedUci, replyPv, evalAfter) ??
+    `${uciToSan(fen, playedUci)} gives away a large part of your winning chances.`
+  );
 }
 
 /** Plays a line out and returns the mate score it ends in, if it ends in checkmate. */
