@@ -13,6 +13,7 @@ import {
   evaluateTrainingImpact,
   MIN_GAMES_PER_SIDE,
   MIN_OPPORTUNITIES_PER_SIDE,
+  type TrainingImpactInput,
 } from '../src/features/review/trainingImpact';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -544,5 +545,46 @@ describe('evaluateTrainingImpact', () => {
       drillProgress: [],
     });
     expect(tooFew.areas).toHaveLength(0);
+  });
+});
+
+describe('luck is not called a change', () => {
+  /** A repeatable random number source (mulberry32). */
+  const random = (seed: number) => () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+
+  /** Share of simulated players told "rarer", when mistakes are `after` times as common after training. */
+  function toldRarer(gamesPerSide: number, after: number): number {
+    const next = random(11);
+    const players = 500;
+    let rarer = 0;
+    for (let n = 0; n < players; n++) {
+      const games = Array.from({ length: gamesPerSide * 2 }, (_, i) => {
+        const trained = i >= gamesPerSide;
+        // A third of the games go much worse than the rest, as real ones do.
+        const rate = 0.04 * (trained ? after : 1) * (next() < 1 / 3 ? 2 : 0.5);
+        const moves = Array.from({ length: 30 }, () => {
+          const slip = next() < rate;
+          return { color: 'w', phase: 'middlegame', classification: slip ? 'blunder' : 'good', tags: slip ? ['hung-piece'] : [] };
+        });
+        return { playedAt: (trained ? 5000 : 1000) + i, userColor: 'w', moves };
+      });
+      const card = { tags: ['hung-piece'], reps: 1, lapses: 0, createdAt: 3000, firstTrainedAt: 4000, dueAt: 9000, intervalDays: 1 };
+      const input = { games, nemesisCards: [card], puzzleAttempts: [], drillProgress: [] };
+      if (evaluateTrainingImpact(input as unknown as TrainingImpactInput).areas[0].status === 'rarer') rarer++;
+    }
+    return rarer / players;
+  }
+
+  it('seldom says "rarer" to players whose play did not change', () => {
+    for (const games of [5, 20]) expect(toldRarer(games, 1)).toBeLessThan(0.05);
+  });
+
+  it('still notices a large real drop', () => {
+    expect(toldRarer(20, 0.25)).toBeGreaterThan(0.75);
   });
 });

@@ -58,7 +58,7 @@ const STATUS_META: Record<ImpactStatus, { label: string; className: string }> = 
     className: 'bg-[#81b64c]/20 text-[#9ad163] border-[#81b64c]/40',
   },
   steady: {
-    label: 'About the same',
+    label: 'No clear change',
     className: 'bg-zinc-700/40 text-zinc-200 border-white/10',
   },
   'more-common': {

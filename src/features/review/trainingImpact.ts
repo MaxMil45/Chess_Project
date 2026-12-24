@@ -10,8 +10,10 @@
  *   Fewer than 5 games / 40 moves per side is dominated by single-game luck (one bad game or
  *   short trap swings the rate wildly), while 5+ games per side is the smallest window where
  *   multi-game rates begin to settle and stays reachable for a club player importing 10–20 games.
- * - Guards against tiny fluctuations with both a practical deadband and a two-rate Poisson
- *   standard score (|z| >= 1.0), and uses descriptive wording only (never claims causation).
+ * - Calls a change only when it is unlikely to be luck: a practical deadband, and a standard score of
+ *   at least MIN_Z_SCORE that allows for some games being much worse than others. In simulated players
+ *   whose play did not change, it says "rarer" 1 to 3% of the time (see the tests).
+ * - Uses descriptive wording only (never claims causation).
  */
 import type {
   AnalyzedMove,
@@ -38,8 +40,8 @@ export const MIN_RATE_DIFF_PER_100 = 0.5;
 /** Minimum relative change (15%) when baseline rate > 0. */
 export const MIN_RELATIVE_CHANGE = 0.15;
 
-/** Minimum two-rate Poisson standard score so 1-mistake noise stays "about the same". */
-export const MIN_Z_SCORE = 1.0;
+/** Minimum standard score, the usual 95% level, so that luck is seldom called a change. */
+export const MIN_Z_SCORE = 1.96;
 
 export type TrainingAreaId =
   | 'hung-piece'
@@ -59,6 +61,8 @@ export interface PeriodStats {
   per100Moves: number | null;
   /** Mistakes per comparable game, or null when games === 0. */
   perGame: number | null;
+  /** Moves and mistakes of each comparable game. */
+  byGame: { opportunities: number; mistakes: number }[];
 }
 
 export interface TrainingSummary {
@@ -82,7 +86,7 @@ export interface AreaImpact {
   diffPer100: number | null;
   /** (after - before) / before when before > 0, null if insufficient or before === 0. */
   relativeChange: number | null;
-  /** Two-rate Poisson z-score (negative = rarer), null if insufficient. */
+  /** Two-rate z-score, reduced when mistakes bunch up in a few games (negative = rarer), null if insufficient. */
   zScore: number | null;
   /** True when compared games span more than one time control (e.g. blitz and rapid). */
   mixedTimeControls: boolean;
@@ -312,6 +316,7 @@ function tallyPeriod(games: ReviewedGame[], def: AreaDefinition): PeriodStats {
   let comparableGames = 0;
   let opportunities = 0;
   let mistakes = 0;
+  const byGame: PeriodStats['byGame'] = [];
 
   for (const g of games) {
     if (def.gameEligible && !def.gameEligible(g)) continue;
@@ -327,6 +332,7 @@ function tallyPeriod(games: ReviewedGame[], def: AreaDefinition): PeriodStats {
     comparableGames++;
     opportunities += gameOpp;
     mistakes += gameErr;
+    byGame.push({ opportunities: gameOpp, mistakes: gameErr });
   }
 
   return {
@@ -335,7 +341,28 @@ function tallyPeriod(games: ReviewedGame[], def: AreaDefinition): PeriodStats {
     mistakes,
     per100Moves: opportunities > 0 ? (mistakes / opportunities) * 100 : null,
     perGame: comparableGames > 0 ? mistakes / comparableGames : null,
+    byGame,
   };
+}
+
+/**
+ * How much more the mistakes vary from game to game than chance alone explains (1 = no more).
+ * One terrible game holds many mistakes at once, so counting each as separate evidence overstates it.
+ */
+function dispersion(periods: PeriodStats[]): number {
+  let chi = 0;
+  let games = 0;
+  for (const p of periods) {
+    const rate = p.mistakes / p.opportunities;
+    if (rate > 0) {
+      for (const g of p.byGame) {
+        const expected = rate * g.opportunities;
+        chi += (g.mistakes - expected) ** 2 / expected;
+      }
+    }
+    games += p.games;
+  }
+  return Math.max(1, chi / (games - periods.length));
 }
 
 function hasMixedTimeControls(games: ReviewedGame[]): boolean {
@@ -388,7 +415,7 @@ export function evaluateTrainingImpact(input: TrainingImpactInput): TrainingImpa
         zScore = 0;
         status = 'steady';
       } else {
-        const se = Math.sqrt(pooled * (1 / before.opportunities + 1 / after.opportunities));
+        const se = Math.sqrt(dispersion([before, after]) * pooled * (1 / before.opportunities + 1 / after.opportunities));
         zScore = se > 0 ? (after.mistakes / after.opportunities - before.mistakes / before.opportunities) / se : 0;
         const enoughDiff = Math.abs(diffPer100) >= MIN_RATE_DIFF_PER_100;
         const enoughRel = relativeChange === null ? true : Math.abs(relativeChange) >= MIN_RELATIVE_CHANGE;
