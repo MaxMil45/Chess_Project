@@ -19,8 +19,8 @@ interface Props {
 const screenFromSection = (s: string | null): Screen => (s === 'explore' ? 'explore' : s === 'opening' ? 'opening' : 'home');
 
 /**
- * Openings: one home (your openings, what is due, the library) and one page per opening that walks
- * through the whole learning path: ideas → lessons → reply map → practice → quiz → play → your games.
+ * Openings: one home (your openings, what is due, the library) and one practice screen per opening:
+ * they move, you answer, and you see why.
  */
 export const OpeningsHub: React.FC<Props> = ({ onNemesisUpdated, initialCourse, onReviewGame }) => {
   const { activeSection, setActiveSection } = useAppStore();
@@ -52,7 +52,7 @@ export const OpeningsHub: React.FC<Props> = ({ onNemesisUpdated, initialCourse, 
 
   const open = useCallback(
     (t: OpenCourseTarget & { name?: string }) => {
-      setTarget({ name: t.name || 'Opening', ucis: t.ucis, color: t.color, tab: t.tab, exact: t.exact, nonce: Date.now() });
+      setTarget({ name: t.name || 'Opening', ucis: t.ucis, color: t.color, mode: t.mode, nonce: Date.now() });
       go('opening');
     },
     [go]
@@ -72,7 +72,7 @@ export const OpeningsHub: React.FC<Props> = ({ onNemesisUpdated, initialCourse, 
   useEffect(() => {
     if (!tree) return;
     const launch = takePendingReplyLaunch();
-    if (launch) open({ name: launch.deck.name, ucis: launch.deck.ucis, color: launch.deck.color, tab: launch.tab, exact: true });
+    if (launch) open({ name: launch.deck.name, ucis: launch.deck.ucis, color: launch.deck.color, mode: launch.mode });
   }, [tree, open]);
 
   // A deep link to a course name (Stats, Review plans) opens the home, which resolves it and opens the page.
@@ -121,7 +121,7 @@ export const OpeningsHub: React.FC<Props> = ({ onNemesisUpdated, initialCourse, 
         </div>
         {screen === 'explore' &&
           (tree ? (
-            <ExploreView tree={tree} onOpen={(o) => open({ name: o.name ?? '', ucis: o.ucis, color: o.color, tab: o.tab })} />
+            <ExploreView tree={tree} onOpen={(o) => open({ name: o.name ?? '', ucis: o.ucis, color: o.color })} />
           ) : (
             <Spinner />
           ))}

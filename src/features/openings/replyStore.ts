@@ -1,5 +1,5 @@
 /**
- * Persistence for the Reply Trainer. Progress lives in Dexie (so it is included in the backup/export);
+ * Persistence for the opening trainer. Progress lives in Dexie (so it is included in the backup/export);
  * a small in-memory cache keeps the trainer's code synchronous. Call `initReplyStore()` before reading.
  */
 import { db } from '../../db/database';
@@ -125,11 +125,12 @@ export async function replyDueSummary(now = Date.now()): Promise<DueSummary> {
   }
 }
 
-// ───────── hand-off from the dashboard to the Learn page ─────────
+// ───────── hand-off from other tabs to the Openings page ─────────
 
 export interface ReplyLaunch {
   deck: ReplyDeckRef;
-  tab: 'map' | 'drill';
+  /** What is due in this opening, or exactly the position in `deck.ucis`. */
+  mode: 'review' | 'position';
 }
 
 let pending: ReplyLaunch | null = null;

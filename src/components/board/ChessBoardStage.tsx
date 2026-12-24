@@ -292,6 +292,8 @@ export const ChessBoardStage: React.FC<ChessBoardStageProps> = ({
     // nothing seems to happen for two frames. Replies, scrubbing and playback still glide.
     const board = boardRef.current;
     const ownInput = () => {
+      // The page may have moved the board without resizing it; stale bounds would hit the wrong square.
+      api.state.dom.bounds.clear();
       api.state.animation.enabled = false;
       window.setTimeout(() => {
         api.state.animation.enabled = animate;

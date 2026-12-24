@@ -34,8 +34,9 @@ import {
   type Course,
   type PlayLaunch,
 } from './courses';
-import { buildVariationDeck, type VariationLine } from './learn';
-import { loadAllMastery, type VariationMastery } from './mastery';
+import type { OpenMode } from './OpeningPage';
+import { loadCardProgress } from './replyTrainer';
+import { hasNotes } from './trainerPrep';
 import { matchOpeningQuery } from './openingSearch';
 import { findPlaybookByName } from './playbooks';
 import { coverage, loadVisits, pgnToUcis } from './openingStats';
@@ -45,21 +46,15 @@ import { buildOpeningAdvisor, normalizeOpeningKey, type PersonalRecord } from '.
 import { scoreOf } from '../stats/allTime';
 import { useReviewedGames } from '../review/useReviewedGames';
 import { db } from '../../db/database';
-import { replyDueSummary, type DueSummary } from './replyStore';
+import { initReplyStore, replyDueSummary, type DueSummary } from './replyStore';
 import type { ArchiveGame, Color } from '../../types/chess';
-
-export type CourseLearnLaunch = PlayLaunch & {
-  mode?: 'deck' | 'lesson' | 'quiz';
-  variationId?: string;
-};
 
 export interface OpenCourseTarget {
   name: string;
   ucis: string[];
   color: Color;
-  /** Practise from exactly this position, even if the opening has its own starting point. */
-  exact?: boolean;
-  tab?: 'overview' | 'lessons' | 'map' | 'drill' | 'quiz' | 'play' | 'games' | 'explore';
+  /** Practice from move 1 unless set. */
+  mode?: OpenMode;
 }
 
 interface Props {
@@ -129,7 +124,7 @@ export const CoursesView: React.FC<Props> = ({ active, initialCourse, onOpen, on
   const [moveGroup, setMoveGroup] = useState<MoveGroup>('all');
   const [limit, setLimit] = useState(36);
   const [archiveGames, setArchiveGames] = useState<ArchiveGame[]>([]);
-  const [mastery, setMastery] = useState<Record<string, VariationMastery>>(loadAllMastery);
+  const [progress, setProgress] = useState<Map<string, OpeningProgress>>(new Map());
   const reviewedGames = useReviewedGames();
   const [due, setDue] = useState<DueSummary>({ total: 0, top: null });
 
@@ -137,9 +132,9 @@ export const CoursesView: React.FC<Props> = ({ active, initialCourse, onOpen, on
     if (active) void replyDueSummary().then(setDue);
   }, [active]);
 
-  // Refresh variation mastery whenever returning to Courses.
+  // Refresh progress whenever returning to the library.
   useEffect(() => {
-    if (active) setMastery(loadAllMastery());
+    if (active) void initReplyStore().then(() => setProgress(progressByOpening()));
   }, [active]);
 
   // Load locally cached Chess.com archive games for the user's default account.
@@ -204,19 +199,6 @@ export const CoursesView: React.FC<Props> = ({ active, initialCourse, onOpen, on
     return m;
   }, [courses, tree]);
 
-  // Quick mastery count per curated playbook for catalog cards.
-  const playbookMasteryMap = useMemo(() => {
-    const m = new Map<string, { mastered: number; total: number }>();
-    for (const c of courses) {
-      const pb = findPlaybookByName(c.name);
-      if (!pb) continue;
-      const done = pb.variations.filter((v) => mastery[v.id]?.status === 'mastered').length;
-      m.set(c.name, { mastered: done, total: pb.variations.length });
-    }
-    return m;
-  }, [courses, mastery]);
-
-
   // Deep-link directly into a course (e.g., from Progress & Plan "Study the Sicilian Defense").
   const appliedCourseNonce = React.useRef<number | null>(null);
   useEffect(() => {
@@ -255,7 +237,7 @@ export const CoursesView: React.FC<Props> = ({ active, initialCourse, onOpen, on
       if (sideFilter !== 'all' && c.defaultColor !== sideFilter) return false;
       const group = info?.role === 'White 1.e4' ? 'e4' : info?.role === 'White 1.d4' ? 'd4' : info?.role === 'White Flank' ? 'flank' : info?.role === 'Black vs 1.e4' ? 'e4' : info?.role === 'Black vs 1.d4' ? 'd4' : 'other';
       if (moveGroup !== 'all' && group !== moveGroup) return false;
-      if (subFilter === 'playbooks' && !findPlaybookByName(c.name)) return false;
+      if (subFilter === 'playbooks' && !coached(c)) return false;
       if (subFilter === 'beginner' && info?.difficulty !== 'Beginner') return false;
       if (subFilter === 'gambit' && info?.style !== 'Gambit' && !/gambit/i.test(c.name)) return false;
       if (subFilter === 'vs-e4' && info?.role !== 'Black vs 1.e4' && info?.role !== 'Black Universal') return false;
@@ -277,7 +259,7 @@ export const CoursesView: React.FC<Props> = ({ active, initialCourse, onOpen, on
           famousPlayers: info?.famousPlayers,
           style: info?.style,
           whyPlay: info?.whyPlay,
-          hasPlaybook: Boolean(findPlaybookByName(c.name)),
+          hasPlaybook: coached(c),
         },
         q
       );
@@ -292,8 +274,8 @@ export const CoursesView: React.FC<Props> = ({ active, initialCourse, onOpen, on
 
   useEffect(() => setLimit(36), [query, sideFilter, subFilter, moveGroup]);
 
-  const openCourse = (c: Course, side?: Color, tab?: OpenCourseTarget['tab']) => {
-    onOpen({ name: c.name, ucis: pgnToUcis(c.entry.p), color: side ?? c.defaultColor, tab });
+  const openCourse = (c: Course, side?: Color) => {
+    onOpen({ name: c.name, ucis: pgnToUcis(c.entry.p), color: side ?? c.defaultColor });
   };
 
   const savedProgress = useMemo(() => {
@@ -329,7 +311,7 @@ export const CoursesView: React.FC<Props> = ({ active, initialCourse, onOpen, on
             <div>
               <h1 className="text-2xl font-extrabold text-white tracking-tight">Openings</h1>
               <p className="text-xs text-zinc-400 mt-0.5">
-                Pick an opening to open its page: understand the ideas, learn the lines, practise every reply, then play it.
+                Pick an opening. See everything they can play, and learn what you do about it.
               </p>
             </div>
             <div className="relative ml-auto w-full sm:w-96">
@@ -429,7 +411,7 @@ export const CoursesView: React.FC<Props> = ({ active, initialCourse, onOpen, on
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             {due.total > 0 && due.top ? (
               <button
-                onClick={() => due.top && onOpen({ name: due.top.deck.name, ucis: due.top.deck.ucis, color: due.top.deck.color, tab: 'drill' })}
+                onClick={() => due.top && onOpen({ name: due.top.deck.name, ucis: due.top.deck.ucis, color: due.top.deck.color, mode: 'review' })}
                 className="text-left rounded-2xl bg-amber-500/10 border border-amber-500/30 hover:border-amber-400/60 p-4 flex items-center gap-3 cursor-pointer"
               >
                 <Zap className="w-5 h-5 text-amber-300 shrink-0" />
@@ -569,19 +551,13 @@ export const CoursesView: React.FC<Props> = ({ active, initialCourse, onOpen, on
                     </div>
                     <div className="flex gap-1.5">
                       <button
-                        onClick={() => onOpen({ name: s.name, ucis: s.saved.ucis, color: s.color, tab: 'overview' })}
+                        onClick={() => onOpen({ name: s.name, ucis: s.saved.ucis, color: s.color })}
                         className="flex-1 py-1.5 rounded-lg bg-[#81b64c] hover:bg-[#8fc455] text-[#161512] text-xs font-extrabold flex items-center justify-center gap-1 cursor-pointer"
                       >
-                        <BookOpen className="w-3 h-3" /> Continue
+                        <BookOpen className="w-3 h-3" /> Practise
                       </button>
                       <button
-                        onClick={() => onOpen({ name: s.name, ucis: s.saved.ucis, color: s.color, tab: 'drill' })}
-                        className="flex-1 py-1.5 rounded-lg bg-[#2c2a26] hover:bg-[#383631] text-zinc-100 text-xs font-semibold flex items-center justify-center gap-1 cursor-pointer"
-                      >
-                        <Zap className="w-3 h-3 text-amber-400" /> Practise
-                      </button>
-                      <button
-                        onClick={() => onOpen({ name: s.name, ucis: s.saved.ucis, color: s.color, tab: 'play' })}
+                        onClick={() => onOpen({ name: s.name, ucis: s.saved.ucis, color: s.color, mode: 'play' })}
                         className="flex-1 py-1.5 rounded-lg bg-[#2c2a26] hover:bg-[#383631] text-zinc-100 text-xs font-semibold flex items-center justify-center gap-1 cursor-pointer"
                       >
                         <Play className="w-3 h-3 fill-current" /> Play
@@ -609,7 +585,7 @@ export const CoursesView: React.FC<Props> = ({ active, initialCourse, onOpen, on
                   course={c}
                   info={courseInfoMap.get(c.name) ?? getOpeningInfo(c.name, { defaultColor: c.defaultColor })}
                   personal={advisor.personalByOpening.get(normalizeOpeningKey(c.name))}
-                  playbookMastery={playbookMasteryMap.get(c.name)}
+                  progress={progress.get(`${c.defaultColor}|${c.name}`)}
                   onOpen={() => openCourse(c)}
                 />
               ))}
@@ -631,7 +607,7 @@ export const CoursesView: React.FC<Props> = ({ active, initialCourse, onOpen, on
                   course={c}
                   info={courseInfoMap.get(c.name) ?? getOpeningInfo(c.name, { defaultColor: c.defaultColor })}
                   personal={advisor.personalByOpening.get(normalizeOpeningKey(c.name))}
-                  playbookMastery={playbookMasteryMap.get(c.name)}
+                  progress={progress.get(`${c.defaultColor}|${c.name}`)}
                   onOpen={() => openCourse(c)}
                 />
               ))}
@@ -660,7 +636,7 @@ export const CoursesView: React.FC<Props> = ({ active, initialCourse, onOpen, on
                 course={c}
                 info={courseInfoMap.get(c.name) ?? getOpeningInfo(c.name, { defaultColor: c.defaultColor })}
                 personal={advisor.personalByOpening.get(normalizeOpeningKey(c.name))}
-                playbookMastery={playbookMasteryMap.get(c.name)}
+                progress={progress.get(`${c.defaultColor}|${c.name}`)}
                 via={matches.via.get(c.name)}
                 onOpen={() => openCourse(c)}
               />
@@ -700,17 +676,27 @@ const ColorBadge: React.FC<{ color: Color; label?: string; compact?: boolean }> 
   </span>
 );
 
-const VariationTag: React.FC<{ tag: VariationLine['tag'] }> = ({ tag }) => {
-  const cls =
-    tag === 'Trap'
-      ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
-      : tag === 'Main Line'
-      ? 'bg-[#81b64c]/15 text-[#9ad163] border-[#81b64c]/30'
-      : tag === 'Refutation'
-      ? 'bg-rose-500/15 text-rose-300 border-rose-500/30'
-      : 'bg-sky-500/15 text-sky-300 border-sky-500/25';
-  return <span className={`px-1.5 py-0.5 rounded text-[11px] font-bold border ${cls}`}>{tag}</span>;
-};
+interface OpeningProgress {
+  seen: number;
+  known: number;
+}
+
+/** Practised positions per opening, keyed by side and name. */
+function progressByOpening(): Map<string, OpeningProgress> {
+  const m = new Map<string, OpeningProgress>();
+  for (const r of Object.values(loadCardProgress())) {
+    if (!r.deck || r.seen === 0) continue;
+    const k = `${r.deck.color}|${r.deck.name}`;
+    const p = m.get(k) ?? { seen: 0, known: 0 };
+    p.seen += 1;
+    // A known position that is due for review is still one you learned.
+    if (r.box >= 2) p.known += 1;
+    m.set(k, p);
+  }
+  return m;
+}
+
+const coached = (c: Course) => Boolean(findPlaybookByName(c.name)) || hasNotes(c.defaultColor, pgnToUcis(c.entry.p));
 
 const SectionTitle: React.FC<{ title: string; hint?: string; icon?: React.ReactNode }> = ({ title, hint, icon }) => (
   <div className="flex items-baseline gap-2 flex-wrap">
@@ -724,10 +710,10 @@ const CourseCard: React.FC<{
   course: Course;
   info: OpeningInfo;
   personal?: PersonalRecord;
-  playbookMastery?: { mastered: number; total: number };
+  progress?: OpeningProgress;
   via?: string;
   onOpen: () => void;
-}> = ({ course, info, personal, playbookMastery, via, onOpen }) => {
+}> = ({ course, info, personal, progress, via, onOpen }) => {
   const isWhite = course.defaultColor === 'w';
   const shortContext = info.role.replace(/^(White|Black)\s*/i, '').trim();
   const personalScore = personal && personal.total.games > 0 ? Math.round(scoreOf(personal.total) * 100) : null;
@@ -757,7 +743,7 @@ const CourseCard: React.FC<{
               label={`${isWhite ? 'White' : 'Black'}${shortContext ? ` · ${shortContext}` : ''}`}
               compact
             />
-            {playbookMastery && (
+            {coached(course) && (
               <span className="text-[11px] font-extrabold px-1.5 py-0.5 rounded-full bg-[#81b64c]/20 text-[#9ad163] flex items-center gap-0.5">
                 <Bot className="w-2.5 h-2.5" /> Coach
               </span>
@@ -781,27 +767,14 @@ const CourseCard: React.FC<{
 
         <p className="text-xs text-zinc-300 leading-snug line-clamp-2">{info.whyPlay}</p>
 
-        {/* Bottom: Mastery bar (for playbooks) or WDL + footer */}
+        {/* Bottom: what you have learned so far, then the footer */}
         <div className="mt-auto space-y-2 pt-1">
-          {playbookMastery ? (
-            <div className="space-y-1">
-              <div className="flex justify-between text-[11px]">
-                <span className="text-zinc-400 font-semibold">Variation mastery</span>
-                <span className="font-mono font-bold text-[#9ad163]">
-                  {playbookMastery.mastered}/{playbookMastery.total}
-                  {playbookMastery.mastered === playbookMastery.total && playbookMastery.total > 0 ? ' ✓' : ''}
-                </span>
-              </div>
-              <div className="h-1.5 rounded-full bg-[#2b2a26] overflow-hidden">
-                <div
-                  className="h-full bg-[#81b64c]"
-                  style={{
-                    width: `${Math.round((playbookMastery.mastered / Math.max(1, playbookMastery.total)) * 100)}%`,
-                  }}
-                />
-              </div>
+          {progress && (
+            <div className="text-xs text-zinc-300">
+              {progress.seen} position{progress.seen === 1 ? '' : 's'} seen,{' '}
+              <strong className="text-[#9ad163]">{progress.known} known</strong>
             </div>
-          ) : null}
+          )}
 
           <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-white/[0.05] text-[11px] text-zinc-500">
             <span>{info.difficulty}</span>
@@ -811,7 +784,7 @@ const CourseCard: React.FC<{
               </span>
             ) : (
               <span className="text-zinc-400 group-hover:text-[#9ad163] font-semibold flex items-center gap-0.5 transition">
-                Open course <ChevronRight className="w-3 h-3" />
+                Practise <ChevronRight className="w-3 h-3" />
               </span>
             )}
           </div>

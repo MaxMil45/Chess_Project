@@ -310,7 +310,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       case 'mistakes':
         return onJumpToNemesis();
       case 'openings-due':
-        if (replyDue.top) setPendingReplyLaunch({ deck: replyDue.top.deck, tab: 'drill' });
+        if (replyDue.top) setPendingReplyLaunch({ deck: replyDue.top.deck, mode: 'review' });
         return setActiveTab('openings');
       case 'plan': {
         const primary = stats.plan?.actions[0];

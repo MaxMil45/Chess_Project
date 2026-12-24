@@ -9,8 +9,7 @@ export const MyGamesPane: React.FC<{
   deck: VariationDeck;
   onPractise: (ucis: string[]) => void;
   onSchedule: (cardIds: string[]) => void;
-  onOffBook: (afterUcis: string[]) => void;
-}> = ({ root, deck, onPractise, onSchedule, onOffBook }) => {
+}> = ({ root, deck, onPractise, onSchedule }) => {
   const [report, setReport] = useState<LeakReport | null>(null);
   const [error, setError] = useState('');
   const [scheduled, setScheduled] = useState(false);
@@ -33,7 +32,7 @@ export const MyGamesPane: React.FC<{
       <div className="rounded-2xl bg-[#1e1d1a] border border-white/[0.08] p-5 space-y-2 max-w-2xl">
         <div className="text-sm font-extrabold text-white">No analysed games with {deck.name} yet</div>
         <p className="text-xs text-zinc-400 leading-relaxed">
-          This tab compares your real games with your repertoire. Import your games in the <strong className="text-zinc-200">Review</strong> tab
+          This page compares your real games with your repertoire. Import your games in the <strong className="text-zinc-200">Review</strong> tab
           and analyse them. Games where you played {deck.color === 'w' ? 'White' : 'Black'} and started with this opening will show up
           here, with the exact move where you left your preparation.
         </p>
@@ -106,24 +105,24 @@ export const MyGamesPane: React.FC<{
       </div>
 
       <div className="space-y-2">
-        <div className="text-xs font-bold uppercase tracking-wider text-zinc-500">Opponent moves your map has no answer for</div>
+        <div className="text-xs font-bold uppercase tracking-wider text-zinc-500">Opponent moves you have not prepared for</div>
         {report.unprepared.length === 0 ? (
-          <p className="text-xs text-zinc-400">Every opponent move in your games was covered by your map.</p>
+          <p className="text-xs text-zinc-400">Every opponent move in your games was one you are prepared for.</p>
         ) : (
           report.unprepared.slice(0, 8).map((u) => (
             <div key={u.after.join(' ')} className="rounded-xl bg-[#1e1d1a] border border-white/[0.07] p-3.5 space-y-1.5">
               <div className="text-xs text-zinc-200 leading-relaxed">
-                They played <strong className="text-white">{u.label}</strong>, which is not in your map.
+                They played <strong className="text-white">{u.label}</strong>, which is not in your notes.
               </div>
               <div className="text-xs text-zinc-400">
                 {u.count} time{u.count === 1 ? '' : 's'}
                 {u.losses > 0 ? ` · you lost ${u.losses}` : ''}
               </div>
               <button
-                onClick={() => onOffBook(u.after)}
+                onClick={() => onPractise(u.after)}
                 className="px-2.5 py-1.5 rounded-lg bg-[#262522] hover:bg-[#33312d] text-xs font-bold text-zinc-100 flex items-center gap-1.5 cursor-pointer"
               >
-                <Swords className="w-3.5 h-3.5" /> Practise against the engine from here
+                <Swords className="w-3.5 h-3.5" /> Find out what to play
               </button>
             </div>
           ))

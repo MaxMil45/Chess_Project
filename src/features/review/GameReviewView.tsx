@@ -1282,7 +1282,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
             onPractiseOpening={(ucis) => {
               setPendingReplyLaunch({
                 deck: { name: opening?.name ?? 'Opening from your game', ucis, color: userColor },
-                tab: 'drill',
+                mode: 'position',
               });
               setActiveTab('openings');
             }}

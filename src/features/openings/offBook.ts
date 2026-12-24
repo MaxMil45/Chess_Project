@@ -1,5 +1,5 @@
 /**
- * Off-book training: when the opponent leaves the opening book, Stockfish plays their moves and grades yours.
+ * Off-book training: where our notes and the opening book stop, Stockfish finds replies and grades your moves.
  * Everything runs locally (single-threaded Stockfish worker); positions are analysed at a modest depth.
  */
 import { Chess } from 'chess.js';
@@ -28,32 +28,17 @@ export interface MoveGrade {
   evalAfter?: EvalScore;
 }
 
-export interface OpponentMove {
-  uci: string;
-  san: string;
-  /** True when this is a sound move that is not in the book. */
-  offBook: boolean;
-}
-
-/**
- * Choose the opponent's move from the engine's top candidates. With `avoid` (book moves) the pick is a
- * sound move that is NOT in the book, so you practise meeting a deviation. Falls back to the best move.
- */
-export async function chooseOpponentMove(
-  fen: string,
-  opponent: Color,
-  avoid: string[] = [],
-  rng: () => number = Math.random
-): Promise<OpponentMove | null> {
+/** Sensible opponent moves that are not in `known`, so a position is never a dead end. */
+export async function engineReplies(fen: string, known: string[], limit: number): Promise<string[]> {
+  const opponent = new Chess(fen).turn() as Color;
   const res = await stockfishEngine.analyze({ fen, depth: DEPTH, multipv: 6 });
   const lines = res.lines.filter((l) => l.pv.length > 0 && l.score);
-  if (lines.length === 0) return null;
+  if (lines.length === 0) return [];
   const top = evalToPlayerWinPercent(lines[0].score, opponent);
-  const sound = lines.filter((l) => top - evalToPlayerWinPercent(l.score, opponent) <= 12);
-  const pool = sound.filter((l) => !avoid.includes(l.pv[0]));
-  const chosen = pool.length > 0 ? pool[Math.floor(rng() * pool.length)] : lines[0];
-  const uci = chosen.pv[0];
-  return { uci, san: uciToSan(fen, uci), offBook: pool.length > 0 && avoid.length > 0 };
+  return lines
+    .filter((l) => top - evalToPlayerWinPercent(l.score, opponent) <= 12 && !known.includes(l.pv[0]))
+    .slice(0, limit)
+    .map((l) => l.pv[0]);
 }
 
 export async function bestReply(fen: string): Promise<{ uci: string; san: string } | null> {
@@ -89,10 +74,3 @@ export async function gradeMove(fenBefore: string, uci: string, color: Color): P
   }
   return { grade, drop, bestUci, bestSan, idea, label, replyPv: post.lines[0]?.pv.slice(0, 6) ?? [], evalAfter: s2 };
 }
-
-export const GRADE_TONE: Record<Grade, 'good' | 'info' | 'bad'> = {
-  great: 'good',
-  good: 'good',
-  inaccuracy: 'info',
-  mistake: 'bad',
-};

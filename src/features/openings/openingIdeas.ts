@@ -1,17 +1,10 @@
 /**
  * Hand-written "what is this opening actually about" cards: plan, where the pieces go, pawn moves,
- * castling, common mistakes, plus small multiple-choice questions. Memorising moves is not enough;
+ * castling and common mistakes. Memorising moves is not enough;
  * these are what you need once the book runs out.
  */
 import type { Color } from '../../types/chess';
 import { getOpeningInfo } from '../../data/openingEncyclopedia';
-
-export interface PlanQuestion {
-  q: string;
-  /** First option is the correct one; the quiz shuffles them. */
-  options: [string, ...string[]];
-  why: string;
-}
 
 export interface OpeningIdeas {
   title: string;
@@ -20,7 +13,6 @@ export interface OpeningIdeas {
   pawns: string[];
   castling: string;
   mistakes: string[];
-  questions: PlanQuestion[];
   /** True when this card was generated from general guidance rather than hand-written. */
   generic?: boolean;
 }
@@ -53,23 +45,6 @@ const IDEAS: { match: RegExp; ideas: OpeningIdeas }[] = [
         'Forgetting c7. Against Nb5 ideas, have ...c6 or keep it defended.',
         'Grabbing pawns with the queen and falling far behind in development.',
       ],
-      questions: [
-        {
-          q: 'After 1.e4 d5 2.exd5 Qxd5 3.Nc3, the knight attacks your queen. What do you do?',
-          options: ['Move it to a safe square such as a5, d6 or d8', 'Leave it, it is protected', 'Take the knight with the queen'],
-          why: 'The queen cannot stay on d5. Retreat to a5, d6 or d8 and carry on developing.',
-        },
-        {
-          q: 'Where should the c8 bishop go in the Scandinavian?',
-          options: ['Outside the pawn chain (f5 or g4) before ...e6', 'Keep it on c8 until move 10', 'To d7 first, always'],
-          why: 'After ...e6 the bishop is blocked in. Bring it out first.',
-        },
-        {
-          q: 'Which pawn move supports d5 and b5 and gives your queen a retreat square?',
-          options: ['...c6', '...a6', '...h6'],
-          why: '...c6 is the solid backbone of the setup.',
-        },
-      ],
     },
   },
   {
@@ -97,18 +72,6 @@ const IDEAS: { match: RegExp; ideas: OpeningIdeas }[] = [
         'Taking a pawn on e4 and falling behind in development.',
         'Forgetting the ...c5 break and staying passive for the whole game.',
       ],
-      questions: [
-        {
-          q: 'Why does Black play ...c6 before ...d5?',
-          options: ['It supports d5 with a pawn and keeps the c8 bishop free', 'It attacks the d4 pawn immediately', 'It prepares ...Qa5 for sure'],
-          why: 'Supporting d5 with a pawn is the key difference from the French and Scandinavian.',
-        },
-        {
-          q: 'When should you play ...e6 in the Caro-Kann?',
-          options: ['After your light-squared bishop is developed', 'As early as possible', 'Never'],
-          why: 'Otherwise the bishop is stuck behind the e6 pawn.',
-        },
-      ],
     },
   },
   {
@@ -131,18 +94,6 @@ const IDEAS: { match: RegExp; ideas: OpeningIdeas }[] = [
         'Ignoring the c8 bishop and ending up with a passive position.',
         'Not challenging d4. Without ...c5 you just get squeezed.',
         'Moving pieces randomly instead of attacking the pawn chain.',
-      ],
-      questions: [
-        {
-          q: 'Which pawn move is the main way to fight White\'s centre in the French?',
-          options: ['...c5', '...a6', '...h6'],
-          why: '...c5 attacks the base of the pawn chain on d4.',
-        },
-        {
-          q: 'Which of your pieces is usually the problem child in the French?',
-          options: ['The light-squared bishop on c8', 'The h8 rook', 'The b8 knight'],
-          why: 'It sits behind the e6 pawn, so plan how to get it into play.',
-        },
       ],
     },
   },
@@ -167,18 +118,6 @@ const IDEAS: { match: RegExp; ideas: OpeningIdeas }[] = [
         'Moving the same piece repeatedly instead of finishing development.',
         'Forgetting that ...d5 is Black\'s main freeing move.',
       ],
-      questions: [
-        {
-          q: 'What square does the c4 bishop aim at in the Italian Game?',
-          options: ['f7', 'h7', 'b7'],
-          why: 'f7 is protected only by the king at the start, so it is the target.',
-        },
-        {
-          q: 'Which two moves usually prepare the d4 break?',
-          options: ['c3 and then d4', 'a3 and then d4', 'h3 and then d4'],
-          why: 'c3 supports d4 so the pawn can stay in the centre.',
-        },
-      ],
     },
   },
   {
@@ -202,25 +141,13 @@ const IDEAS: { match: RegExp; ideas: OpeningIdeas }[] = [
         'Forgetting that ...c5 and ...Qb6 pressure d4 and b2.',
         'Being too passive and letting Black take the centre.',
       ],
-      questions: [
-        {
-          q: 'Why does White play Bf4 before e3 in the London?',
-          options: ['After e3 the bishop would be blocked in', 'Bf4 attacks the king immediately', 'It is a forced rule'],
-          why: 'The idea is to develop the bishop outside the pawn chain first.',
-        },
-        {
-          q: 'Which Black pawn break is the main way to fight the London pyramid?',
-          options: ['...c5', '...a5', '...h5'],
-          why: '...c5 attacks the d4 pawn.',
-        },
-      ],
     },
   },
 ];
 
 /** Hand-written idea card if we have one, otherwise a general one built from the opening's own guidance. */
 export function ideasFor(name: string, color: Color, plan: string, watchOut: string): OpeningIdeas {
-  const hit = IDEAS.find((i) => i.match.test(name));
+  const hit = IDEAS.find((i) => i.match.test(name) && i.ideas.title.endsWith(color === 'w' ? '(White)' : '(Black)'));
   if (hit) return hit.ideas;
   const info = getOpeningInfo(name, { defaultColor: color });
   return {
@@ -230,11 +157,6 @@ export function ideasFor(name: string, color: Color, plan: string, watchOut: str
     pawns: [],
     castling: 'Castle early so your king is safe before the centre opens.',
     mistakes: [watchOut],
-    questions: [],
     generic: true,
   };
-}
-
-export function hasCuratedIdeas(name: string): boolean {
-  return IDEAS.some((i) => i.match.test(name));
 }

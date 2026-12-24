@@ -12,7 +12,6 @@ import { detectImmediateThreats, detectMoveMotif } from '../../analysis/tactical
 import { findPlaybook, OPENING_PLAYBOOKS, type PlaybookVariation } from './playbooks';
 import { matchOpeningQuery } from './openingSearch';
 import { getOpeningInfo } from '../../data/openingEncyclopedia';
-import { stockfishEngine } from '../../engine/stockfishController';
 
 export interface OpeningGuide {
   plan: string;
@@ -429,24 +428,6 @@ export function buildStepsFromUcis(
   return steps;
 }
 
-/**
- * A lesson is the whole opening played from move 1: the moves already chosen (`baseUcis`) followed by
- * the best book move for you and the most common sound reply for the opponent.
- */
-export function buildLesson(tree: OpeningTree, baseUcis: string[], color: Color, maxPlies = 16): LessonStep[] {
-  const ucis = [...baseUcis];
-  let node = tree.walk(ucis);
-  while (node !== null && ucis.length < maxPlies) {
-    const kids = tree.children(node);
-    if (kids.length === 0) break;
-    const mine = tree.turnAt(node) === color;
-    const pick = mine ? kids[0] : [...soundOf(kids)].sort((a, b) => b.size - a.size)[0];
-    ucis.push(pick.uci);
-    node = pick.node;
-  }
-  return buildStepsFromUcis(tree, ucis, color);
-}
-
 export interface VariationLine {
   id: string;
   title: string;
@@ -472,76 +453,6 @@ export interface VariationDeck {
   curated: boolean;
   variations: VariationLine[];
   generatedContinuation?: boolean;
-}
-
-/** Fill short or terminal book entries with labelled Stockfish continuations so they can teach a real line. */
-export async function extendShortDeck(
-  tree: OpeningTree,
-  deck: VariationDeck,
-  minPlies = 10,
-  isCancelled?: () => boolean
-): Promise<VariationDeck> {
-  const extended: VariationLine[] = [];
-  let generatedAny = false;
-
-  for (const variation of deck.variations) {
-    if (isCancelled?.()) return deck;
-    if (variation.steps.length >= minPlies) {
-      extended.push(variation);
-      continue;
-    }
-
-    const fen = variation.steps.at(-1)?.fenAfter ?? new Chess().fen();
-    const analysis = await stockfishEngine.analyze({ fen, depth: 12, multipv: 4 });
-    if (isCancelled?.()) return deck;
-    const candidates: VariationLine[] = [];
-    const seen = new Set<string>();
-
-    for (const line of analysis.lines) {
-      if (candidates.length >= 4) break;
-      const chess = new Chess(fen);
-      const continuation: string[] = [];
-      for (const uci of line.pv) {
-        const move = tryMoveUci(chess, uci);
-        if (!move) break;
-        continuation.push(uci);
-        if (variation.ucis.length + continuation.length >= minPlies) break;
-      }
-      if (continuation.length === 0) continue;
-      const ucis = [...variation.ucis, ...continuation];
-      const key = ucis.join(' ');
-      if (seen.has(key)) continue;
-      seen.add(key);
-      const steps = buildStepsFromUcis(tree, ucis, deck.color);
-      candidates.push({
-        ...variation,
-        id: `${variation.id}:engine:${continuation[0]}`,
-        title: candidates.length === 0 ? `${variation.title} · suggested line` : `Alternative continuation ${candidates.length + 1}`,
-        subtitle: 'The opening book ends here. This local Stockfish continuation gives you more moves to study; it is not established opening theory.',
-        tag: candidates.length === 0 ? variation.tag : 'Sideline',
-        ucis,
-        steps,
-        source: 'engine',
-      });
-    }
-
-    if (candidates.length > 0) {
-      generatedAny = true;
-      extended.push(...candidates);
-    } else {
-      extended.push(variation);
-    }
-  }
-
-  return generatedAny ? { ...deck, variations: extended, generatedContinuation: true } : deck;
-}
-
-/** Put variations opponents choose most often first; ties keep the deck's teaching order. */
-export function orderVariationsForLearning(variations: VariationLine[]): VariationLine[] {
-  return variations
-    .map((variation, index) => ({ variation, index }))
-    .sort((a, b) => b.variation.opponentPopularity - a.variation.opponentPopularity || a.index - b.index)
-    .map(({ variation }) => variation);
 }
 
 function firstDivergencePly(a: string[], b: string[]): number | null {
