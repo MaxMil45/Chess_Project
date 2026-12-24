@@ -1,11 +1,17 @@
 import type { Color, EngineLine } from '../types/chess';
 import { startEngineWorker } from './engineWorker';
-import { assertSafeFen, parseInfoLine, sortedLines } from './uci';
+import { assertSafeFen, parseInfoLine, positionCommand, sortedLines, type PositionHistory } from './uci';
 
 /** One engine, held by one piece of work at a time. Tests supply their own. */
 export interface PoolEngine {
   /** Resolves to null when `isCancelled` turned true before the search finished. */
-  search(fen: string, depth: number, multipv: number, isCancelled?: () => boolean): Promise<EngineLine[] | null>;
+  search(
+    fen: string,
+    depth: number,
+    multipv: number,
+    isCancelled?: () => boolean,
+    history?: PositionHistory
+  ): Promise<EngineLine[] | null>;
   /** Forgets everything learned so far, so the next result depends only on what follows. */
   clear(): void;
   dispose(): void;
@@ -36,8 +42,15 @@ class WorkerEngine implements PoolEngine {
     this.worker.postMessage('ucinewgame');
   }
 
-  search(fen: string, depth: number, multipv: number, isCancelled?: () => boolean): Promise<EngineLine[] | null> {
+  search(
+    fen: string,
+    depth: number,
+    multipv: number,
+    isCancelled?: () => boolean,
+    history?: PositionHistory
+  ): Promise<EngineLine[] | null> {
     const safeFen = assertSafeFen(fen);
+    const cmd = positionCommand(safeFen, history);
     const turn: Color = safeFen.split(' ')[1] === 'b' ? 'b' : 'w';
     const last = new Map<number, EngineLine>();
     let stopped = false;
@@ -62,7 +75,7 @@ class WorkerEngine implements PoolEngine {
         this.worker.postMessage(`setoption name MultiPV value ${multipv}`);
         this.multipv = multipv;
       }
-      this.worker.postMessage(`position fen ${safeFen}`);
+      this.worker.postMessage(cmd);
       this.worker.postMessage(`go depth ${depth}`);
     });
   }

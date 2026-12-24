@@ -1,11 +1,12 @@
 import type { EngineLine } from '../types/chess';
 import { readCached, searchKey, writeCached } from '../db/evalCache';
 import { enginePool, type EnginePool, type Lease, type PoolEngine } from './enginePool';
+import type { PositionHistory } from './uci';
 
 /** An engine as the grader sees it. Neighbouring positions searched in one session help each other. */
 export interface EngineSession {
   /** Best lines for the side to move, or null when cancelled. */
-  search(fen: string, depth: number, multipv: number): Promise<EngineLine[] | null>;
+  search(fen: string, depth: number, multipv: number, history?: PositionHistory): Promise<EngineLine[] | null>;
   /** Waits until an engine is actually held. False when cancelled first. */
   ready(): Promise<boolean>;
 }
@@ -29,16 +30,19 @@ export function createWithEngine(pool: Pick<EnginePool, 'acquire' | 'release'>):
     };
     const session: EngineSession = {
       ready: async () => (await hold()) !== null,
-      async search(fen, depth, multipv) {
-        const key = searchKey(fen, depth, multipv);
-        const known = await readCached(key);
-        if (known) return known;
+      async search(fen, depth, multipv, history) {
+        const useCache = !history || history.moves.length === 0;
+        const key = useCache ? searchKey(fen, depth, multipv) : null;
+        if (key) {
+          const known = await readCached(key);
+          if (known) return known;
+        }
         if (lease.isCancelled?.()) return null;
         const held = await hold();
         if (!held) return null;
         try {
-          const lines = await held.search(fen, depth, multipv, lease.isCancelled);
-          if (lines) writeCached(key, lines);
+          const lines = await held.search(fen, depth, multipv, lease.isCancelled, history);
+          if (lines && key) writeCached(key, lines);
           return lines;
         } catch (error) {
           broken = true;
