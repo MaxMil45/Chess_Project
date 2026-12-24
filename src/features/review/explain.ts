@@ -2,7 +2,7 @@
  * Turns engine output into plain-language coaching notes. Everything here is deterministic
  * (material counting + the engine's own lines), no AI involved.
  */
-import { Chess } from 'chess.js';
+import { Chess, type Square } from 'chess.js';
 import type { Color, EvalScore, GamePhase, MistakeTag, MoveClassification, TacticMotif } from '../../types/chess';
 import { evalToPlayerWinPercent } from '../../engine/moveClassifier';
 import { tryMoveUci } from '../../utils/chessHelpers';
@@ -47,6 +47,23 @@ function play(fen: string, pv: string[], plies: number): { chess: Chess; sans: s
     sans.push(m.san);
   }
   return { chess, sans };
+}
+
+/** Material `color` has gained after the first `plies` moves of a line. */
+function gainAfter(fen: string, pv: string[], plies: number, color: Color): number {
+  return balance(play(fen, pv, plies).chess, color) - balance(new Chess(fen), color);
+}
+
+/**
+ * Material a line wins once the opponent has answered: stopping on our own capture would count a piece
+ * that is about to be taken back.
+ */
+function settledGain(fen: string, pv: string[], color: Color): number {
+  if (pv.length >= 4) return gainAfter(fen, pv, 4, color);
+  const { chess } = play(fen, pv, pv.length);
+  const last = pv[pv.length - 1];
+  const canRecapture = pv.length % 2 === 1 && chess.moves({ verbose: true }).some((m) => m.to === last.slice(2, 4));
+  return gainAfter(fen, pv, canRecapture ? pv.length - 1 : pv.length, color);
 }
 
 export function gamePhase(fen: string, ply: number): GamePhase {
@@ -170,12 +187,14 @@ export function explainMove(input: ExplainInput): Explanation | null {
     if (m?.captured) capturedByReply = { type: m.captured, square: m.to };
   }
 
-  let wonMaterialByBest = 0;
-  if (input.bestPv.length > 0) {
-    const n = input.bestPv.length >= 3 ? 3 : input.bestPv.length;
-    const b = play(input.fenBefore, input.bestPv, n);
-    wonMaterialByBest = balance(b.chess, color) - base;
-  }
+  // Only material the two moves really differ by explains the mistake.
+  const playedPv = [input.uci, ...input.replyPv];
+  const costOver = (plies: number) =>
+    gainAfter(input.fenBefore, input.bestPv, plies, color) - gainAfter(input.fenBefore, playedPv, plies, color);
+  const lostByMove = Math.min(lostMaterial, costOver(5));
+  const wonMaterialByBest = input.bestPv.length > 0 ? settledGain(input.fenBefore, input.bestPv, color) : 0;
+  const wonOnlyByBest = Math.min(wonMaterialByBest, costOver(4));
+  const guarded = capturedByReply !== null && afterPlayed.attackers(capturedByReply.square as Square, color).length > 0;
 
   const bestMove = new Chess(input.fenBefore);
   const bestPlayed = input.bestUci ? tryMoveUci(bestMove, input.bestUci) : null;
@@ -194,16 +213,25 @@ export function explainMove(input: ExplainInput): Explanation | null {
     notes.push(
       `You had a forced checkmate in ${myMate} with ${bestSan}${bestMotif ? ` (${bestMotif.description})` : ''}. Always check every check and capture first.`
     );
+  } else if (theirMate !== null && mateAgainst(input.evalBefore, color) !== null) {
+    tags.push('allowed-mate');
+    notes.push(
+      `Your opponent already had a forced checkmate. ${san} lets it come in ${theirMate}${replySan ? ` (starting with ${replySan})` : ''}, while ${bestSan} would have held out longer.`
+    );
   } else if (theirMate !== null) {
     tags.push('allowed-mate');
     notes.push(
       `${san} lets your opponent force checkmate in ${theirMate}${replySan ? ` (starting with ${replySan})` : ''}${replyMotif ? ` — ${replyMotif.description}` : ''}. Before moving, look at what checks your opponent has against your king.`
     );
-  } else if (lostMaterial >= 2) {
+  } else if (lostByMove >= 2) {
     tags.push('hung-piece');
     if (replyMotif && replyMotif.motif !== 'Checkmate') {
       notes.push(
         `${san} runs into a ${replyMotif.motif.toLowerCase()}: ${replyMotif.description}, losing about ${lostMaterial} pawns of material.`
+      );
+    } else if (capturedByReply && guarded) {
+      notes.push(
+        `After ${san}, ${replySan} takes your ${NAME[capturedByReply.type]} on ${capturedByReply.square}. It was protected, but you still lose about ${lostMaterial} pawns of material. Before you move, count what each side gives up on that square.`
       );
     } else if (capturedByReply && playedMove && capturedByReply.square === playedMove.to) {
       notes.push(
@@ -218,7 +246,7 @@ export function explainMove(input: ExplainInput): Explanation | null {
         `${san} loses about ${lostMaterial} pawns of material after ${replySan || 'your opponent’s reply'}. Look one move deeper at what your opponent can force.`
       );
     }
-  } else if (wonMaterialByBest >= 2) {
+  } else if (wonOnlyByBest >= 2) {
     tags.push('missed-win');
     if (bestMotif) {
       notes.push(
@@ -233,6 +261,11 @@ export function explainMove(input: ExplainInput): Explanation | null {
     tags.push('missed-forcing');
     notes.push(
       `Missed tactical motif (${bestMotif.motif}): ${bestMotif.description}. Look for forks, pins, skewers, and forcing moves first.`
+    );
+  } else if (bestPlayed?.captured && playedMove?.captured && bestPlayed.to === playedMove.to) {
+    tags.push('missed-plan');
+    notes.push(
+      `Taking the ${NAME[bestPlayed.captured]} on ${bestPlayed.to} was right, but ${bestSan} ${standing}. When several pieces can capture, compare what each one leaves behind.`
     );
   } else if (bestPlayed && (bestPlayed.captured || bestMove.inCheck()) && input.bestUci !== input.uci) {
     tags.push('missed-forcing');
@@ -251,7 +284,7 @@ export function explainMove(input: ExplainInput): Explanation | null {
       replySan,
       evalBefore: input.evalBefore,
       phase: input.phase,
-      lostPawn: lostMaterial >= 1,
+      lostPawn: lostByMove >= 1,
     });
     tags.push(diag.tag);
     notes.push(diag.reason);

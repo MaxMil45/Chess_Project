@@ -331,7 +331,8 @@ export function diagnosePositionalMistake(input: PositionalInput): PositionalDia
         reason: `${playedSan} overlooks your opponent's plan: ${replySan} invades on ${reply.to} with active piece play${pawnSuffix}. ${bestSan} was stronger prophylaxis and fought for key squares first.`,
       };
     }
-    if (reply.piece === 'p' && isPawnBreak(afterPlayed, reply.from, reply.to, color === 'w' ? 'b' : 'w')) {
+    const takesPiece = reply.captured !== undefined && reply.captured !== 'p';
+    if (reply.piece === 'p' && !takesPiece && isPawnBreak(afterPlayed, reply.from, reply.to, color === 'w' ? 'b' : 'w')) {
       return {
         tag: 'missed-plan',
         reason: `${playedSan} lets your opponent strike with the ${replySan} pawn break${pawnSuffix}. Ask "what is my opponent's next break?" — ${bestSan} contested it first.`,
