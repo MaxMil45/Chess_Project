@@ -9,6 +9,7 @@ import { stockfishEngine } from '../../engine/stockfishController';
 import { ChessComError, fetchRecentGames, validUsername } from './chesscom';
 import { fetchLichessGames, validLichessUsername } from './lichess';
 import { analyseAndSaveAll, metaFromImported } from './library';
+import { clockPattern, MIN_CLOCK_GAMES, MIN_CLOCK_PAIRS } from './clockPattern';
 import { aggregatePatterns, PHASES, summarize, TAG_LABEL } from './gameStats';
 import {
   buildPlan,
@@ -99,6 +100,67 @@ const Card: React.FC<{ title?: string; children: React.ReactNode; className?: st
     {children}
   </div>
 );
+
+const ClockCard: React.FC<{ games: ReviewedGame[] }> = ({ games }) => {
+  const result = useMemo(() => clockPattern(games), [games]);
+  const title = 'Move time and errors';
+  if (result.status === 'insufficient') {
+    return (
+      <Card title={title}>
+        <p className="text-sm font-bold text-white">Not enough games yet</p>
+        <p className="mt-1 text-xs text-zinc-400 leading-relaxed">
+          {pluralWord(result.pairs, 'matched pair')} of {MIN_CLOCK_PAIRS} needed at one time control
+          (across at least {MIN_CLOCK_GAMES} games on each side). That is normal until you have
+          around 20–30 analysed games with clocks at the same pace.
+        </p>
+      </Card>
+    );
+  }
+
+  const { control, median, pairs, status } = result;
+  const seconds = (value: number) => `${Number(value.toFixed(2))}s`;
+  const playerLabel = result.player.trim() || 'your games';
+  return (
+    <Card title={title}>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+        <p className="text-sm font-bold text-white">
+          {status === 'unclear' ? 'No clear pattern' :
+            status === 'quick' ? 'More errors on quick moves' : 'More errors after long thinks'}
+        </p>
+        <span className="text-xs text-zinc-400">{control} &middot; Median {seconds(median)}</span>
+      </div>
+      <div className="grid grid-cols-2 gap-2 my-2.5">
+        {(['quick', 'long'] as const).map((pace) => (
+          <div key={pace} className="rounded-xl bg-[#161512] border border-white/[0.06] p-2.5">
+            <div className="text-xs text-zinc-300">
+              {pace === 'quick' ? `Quick ≤ ${seconds(median / 2)}` : `Long ≥ ${seconds(median * 1.5)}`}
+            </div>
+            <div className="flex flex-wrap items-baseline gap-x-2">
+              <span className={`text-xl font-black font-mono ${status === pace ? 'text-amber-400' : 'text-white'}`}>
+                {Math.round(result[pace].mistakes * 100 / pairs)}%
+              </span>
+              <span className="text-[11px] text-zinc-400">{pluralWord(result[pace].mistakes, 'error')} in {pairs}</span>
+            </div>
+          </div>
+        ))}
+      </div>
+      <p className="text-xs text-zinc-400 leading-relaxed">
+        {status === 'unclear'
+          ? 'Your error rates on quick moves and long thinks are close enough to be ordinary game-to-game variation — a normal result.'
+          : 'This shows a link in similarly sharp positions, not a cause — harder choices can still take longer, so move time alone does not explain errors.'}
+      </p>
+      <details className="mt-1.5 text-[11px] text-zinc-400 leading-relaxed">
+        <summary className="cursor-pointer text-zinc-300 font-semibold">How moves are matched</summary>
+        Across your library, {playerLabel} at {control} had the most matched pairs. Quick moves take at most
+        half your median time and long thinks take at least 1.5 times as long, counting the clock increment.
+        Moves are grouped into fixed sharpness bands (the win-probability gap between the engine’s top two moves,
+        starting at 5 points) and paired evenly across your games. We skip book moves, forced moves, recaptures
+        and time trouble. Errors include inaccuracies, and errors bunched into a few games count as weaker
+        evidence than errors spread across many games.
+      </details>
+    </Card>
+  );
+};
 
 export const ProgressView: React.FC<Props> = ({
   saved,
@@ -481,6 +543,8 @@ export const ProgressView: React.FC<Props> = ({
                 )}
               </Card>
             </div>
+
+            <ClockCard games={saved} />
 
             {/* Middlegame diagnostic breakdown (Aimchess-style) */}
             <Card title="Middlegame breakdown — where games slip away">
