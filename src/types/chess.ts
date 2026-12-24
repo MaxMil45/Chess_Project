@@ -333,7 +333,8 @@ export type ActiveTab =
   | 'stats'
   | 'nemesis'
   | 'settings'
-  | 'playground';
+  | 'playground'
+  | 'arcade';
 
 export type MiddlegamePillar =
   | 'Transition'

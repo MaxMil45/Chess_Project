@@ -172,3 +172,81 @@
 .cg-wrap coords.black coord:nth-child(even) { color: var(--sq-light); }
 .cg-wrap coords coord:nth-child(even),
 .cg-wrap coords.black coord:nth-child(odd) { color: var(--sq-dark); }
+
+/* Flip Side: a cover turns away and shows the board from the other side. */
+.kf-flip-cover {
+  visibility: hidden;
+  animation: kf-flip-cover 0.7s ease-in;
+}
+@keyframes kf-flip-cover {
+  0%,
+  35% {
+    visibility: visible;
+    transform: perspective(1200px);
+  }
+  100% {
+    visibility: visible;
+    transform: perspective(1200px) rotateY(90deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .kf-flip-cover {
+    animation: none;
+  }
+}
+
+/* Captured pieces beside a player's name, drawn with the board's own piece images. */
+.cg-wrap.kf-captured {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  width: auto !important;
+  height: 1.25rem !important;
+  container-type: normal;
+}
+.kf-captured piece {
+  position: static;
+  flex: none;
+  width: 1.25rem;
+  height: 1.25rem;
+  margin-left: -0.6rem;
+  will-change: auto;
+}
+.kf-captured piece:first-child {
+  margin-left: 0;
+}
+.kf-captured piece.kf-next-kind {
+  margin-left: -0.15rem;
+}
+/* Black pieces would vanish on the dark page. */
+.kf-captured piece.black {
+  filter: drop-shadow(0.7px 0 0 #d4d4d8) drop-shadow(-0.7px 0 0 #d4d4d8) drop-shadow(0 0.7px 0 #d4d4d8) drop-shadow(0 -0.7px 0 #d4d4d8);
+}
+
+/* Points just earned in Flip Side's quick game. */
+.kf-gain {
+  animation: kf-gain 1.6s ease-out forwards;
+}
+@keyframes kf-gain {
+  0% {
+    transform: scale(0.6);
+    opacity: 0;
+  }
+  15% {
+    transform: scale(1.25);
+    opacity: 1;
+  }
+  30%,
+  70% {
+    transform: none;
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .kf-gain {
+    animation: none;
+  }
+}

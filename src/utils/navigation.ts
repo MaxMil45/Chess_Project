@@ -15,6 +15,7 @@ const VALID_TABS = new Set<ActiveTab>([
   'nemesis',
   'settings',
   'playground',
+  'arcade',
 ]);
 
 const TRAIN_SUBTABS = new Set<ActiveTab>(['basics', 'tactics', 'middlegame', 'situations', 'pawn-races', 'vision', 'nemesis']);

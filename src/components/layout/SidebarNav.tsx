@@ -8,9 +8,10 @@ import {
   Settings,
   Cpu,
   Gamepad2,
+  Joystick,
 } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
-import { GameReviewView, OpeningsHub, PlaygroundView, SettingsView, StatsView, TrainingHub } from '../../views';
+import { ArcadeView, GameReviewView, OpeningsHub, PlaygroundView, SettingsView, StatsView, TrainingHub } from '../../views';
 import type { ActiveTab } from '../../types/chess';
 
 const NAV_ITEMS: {
@@ -23,6 +24,7 @@ const NAV_ITEMS: {
   { id: 'openings', label: 'Openings', icon: BookOpen },
   { id: 'train', label: 'Train', icon: Zap },
   { id: 'playground', label: 'Play', icon: Gamepad2 },
+  { id: 'arcade', label: 'Arcade', icon: Joystick },
   { id: 'review', label: 'Review', icon: FileSearch },
   { id: 'stats', label: 'Stats', icon: BarChart3 },
   { id: 'settings', label: 'Settings', icon: Settings },
@@ -35,6 +37,7 @@ const TAB_VIEW: Partial<Record<ActiveTab, { preload: () => Promise<unknown> }>> 
   stats: StatsView,
   settings: SettingsView,
   playground: PlaygroundView,
+  arcade: ArcadeView,
 };
 
 const preloadTab = (tab: ActiveTab) => void TAB_VIEW[tab]?.preload().catch(() => {});
@@ -65,10 +68,10 @@ export const SidebarNav: React.FC = () => {
         </span>
       </button>
 
-      {/* Nav Items — 7 items fit on one mobile screen with zero horizontal scrolling */}
+      {/* Nav Items — 8 items fit on one mobile screen with zero horizontal scrolling */}
       <nav
         aria-label="Main navigation"
-        className="flex-1 min-w-0 grid grid-cols-7 md:flex md:flex-col gap-0.5 md:gap-1.5 w-full px-0 md:px-1.5"
+        className="flex-1 min-w-0 grid grid-cols-8 md:flex md:flex-col gap-0.5 md:gap-1.5 w-full px-0 md:px-1.5"
       >
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
@@ -101,7 +104,7 @@ export const SidebarNav: React.FC = () => {
                   </span>
                 )}
               </div>
-              <span className="text-[10px] md:text-[11px] font-semibold tracking-tight truncate max-w-full">
+              <span className="text-[9px] sm:text-[10px] md:text-[11px] font-semibold tracking-tight truncate max-w-full">
                 <span className="md:hidden">{item.mobileLabel ?? item.label}</span>
                 <span className="hidden md:inline">{item.label}</span>
               </span>

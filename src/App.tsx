@@ -5,7 +5,7 @@ import { useAppStore } from './store/useAppStore';
 import { db } from './db/database';
 import { DashboardView } from './features/dashboard/DashboardView';
 import { preloadWhenIdle } from './utils/loadable';
-import { GameReviewView, OpeningsHub, PlaygroundView, SettingsView, StatsView, TAB_VIEWS, TrainingHub } from './views';
+import { ArcadeView, GameReviewView, OpeningsHub, PlaygroundView, SettingsView, StatsView, TAB_VIEWS, TrainingHub } from './views';
 import type { ImportedGame } from './features/review/chesscom';
 import type { MistakeTag } from './types/chess';
 import { isValidTab, parseLocation, replaceRoute, type AppRoute } from './utils/navigation';
@@ -166,6 +166,7 @@ export const App: React.FC = () => {
                 onReviewGame={handleReviewGame}
               />
             )}
+            {activeTab === 'arcade' && <ArcadeView />}
             {activeTab === 'review' && (
               <GameReviewView
                 onNemesisUpdated={refreshNemesisCount}

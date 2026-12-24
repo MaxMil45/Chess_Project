@@ -6,7 +6,8 @@ export const OpeningsHub = loadable(() => import('./features/openings/OpeningsHu
 export const GameReviewView = loadable(() => import('./features/review/GameReviewView').then((m) => m.GameReviewView));
 export const StatsView = loadable(() => import('./features/stats/StatsView').then((m) => m.StatsView));
 export const PlaygroundView = loadable(() => import('./features/playground/PlaygroundView').then((m) => m.PlaygroundView));
+export const ArcadeView = loadable(() => import('./features/arcade/ArcadeView').then((m) => m.ArcadeView));
 export const SettingsView = loadable(() => import('./features/settings/SettingsView').then((m) => m.SettingsView));
 
 /** Every top-level tab, most likely next one first. */
-export const TAB_VIEWS = [GameReviewView, TrainingHub, TacticsHub, OpeningsHub, PlaygroundView, StatsView, SettingsView] as Loadable<never>[];
+export const TAB_VIEWS = [GameReviewView, TrainingHub, TacticsHub, OpeningsHub, PlaygroundView, ArcadeView, StatsView, SettingsView] as Loadable<never>[];
