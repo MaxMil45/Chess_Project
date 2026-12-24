@@ -16,6 +16,9 @@ const USER_KEY = 'kf-chesscom-user';
 const LICHESS_KEY = 'kf-lichess-user';
 const SITE_KEY = 'kf-import-site';
 const gameCache = new Map<string, ImportedGame[]>();
+/** Opening or returning to Review within this time of the last load does not load again. */
+const AUTO_LOAD_INTERVAL_MS = 60_000;
+const loadedAt = new Map<string, number>();
 
 const SAMPLE_PGN = `1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. c3 Nf6 5. d4 exd4 6. cxd4 Bb4+ 7. Nc3 Nxe4 8. O-O Nxc3 9. bxc3 Bxc3 10. Qb3 Bxa1 11. Bxf7+ Kf8 12. Bg5 Ne7 13. Ne5 Bxd4 14. Bg6 d5 15. Qf3+ Bf5 16. Bxf5 Bxe5 17. Be6+ Bf6 18. Bxf6`;
 
@@ -37,6 +40,9 @@ interface Props {
 
 const when = (ms: number) =>
   new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+
+const whenExact = (ms: number) =>
+  new Date(ms).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
 function readStorage(key: string): string | null {
   try {
@@ -119,18 +125,32 @@ export const ImportPanel: React.FC<Props> = ({
     setLoading(true);
     setError('');
     setLoadedNote('');
+    let incomplete = false;
     try {
       const list =
         targetSite === 'lichess'
           ? await fetchLichessGames(name, { signal: ac.signal })
-          : await fetchRecentGames(name, { signal: ac.signal });
+          : await fetchRecentGames(name, {
+              signal: ac.signal,
+              onIncomplete: () => {
+                incomplete = true;
+              },
+            });
       if (abortRef.current !== ac || ac.signal.aborted) return;
-      gameCache.set(`${targetSite}:${name.toLowerCase()}`, list);
+      const key = `${targetSite}:${name.toLowerCase()}`;
+      gameCache.set(key, list);
       setGames(list);
+      if (incomplete) {
+        setError("Could not load this month's Chess.com games, so your newest ones may be missing. Press Load to retry.");
+        return;
+      }
+      loadedAt.set(key, Date.now());
       if (list.length === 0) {
         setError('No recent standard games found for that player.');
       } else {
-        setLoadedNote(`Updated · ${list.length} recent game${list.length === 1 ? '' : 's'}`);
+        setLoadedNote(
+          `Updated · ${list.length} recent game${list.length === 1 ? '' : 's'} · newest ${whenExact(list[0].endTime)}`
+        );
       }
     } catch (e) {
       if ((e as Error).name === 'AbortError' || abortRef.current !== ac) return;
@@ -146,6 +166,32 @@ export const ImportPanel: React.FC<Props> = ({
     !!defaultAccount &&
     (site !== defaultAccount.site ||
       username.trim().toLowerCase() !== defaultAccount.username.toLowerCase());
+
+  const autoLoad = () => {
+    // Never replace another player's list, or restart a load already running.
+    if (!defaultAccount || isScoutingOther || loading) return;
+    const key = `${defaultAccount.site}:${defaultAccount.username.toLowerCase()}`;
+    if (Date.now() - (loadedAt.get(key) ?? 0) < AUTO_LOAD_INTERVAL_MS) return;
+    void loadFor(defaultAccount.site, defaultAccount.username);
+  };
+  const autoLoadRef = useRef(autoLoad);
+  useEffect(() => {
+    autoLoadRef.current = autoLoad;
+  });
+
+  // Load the linked account's latest games when Review opens, and when the player returns to it after a game.
+  useEffect(() => {
+    const refresh = () => {
+      if (document.visibilityState === 'visible') autoLoadRef.current();
+    };
+    refresh();
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, []);
 
   const patterns = useMemo(() => aggregatePatterns(saved), [saved]);
   const worstTags = useMemo(

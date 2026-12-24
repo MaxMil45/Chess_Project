@@ -36,7 +36,13 @@ export const DRAW_RESULTS = new Set([
   'timevsinsufficient',
 ]);
 
-export class ChessComError extends Error {}
+export class ChessComError extends Error {
+  readonly status?: number;
+  constructor(message: string, status?: number) {
+    super(message);
+    this.status = status;
+  }
+}
 
 export function validUsername(name: string): boolean {
   return /^[A-Za-z0-9_-]{2,25}$/.test(name.trim());
@@ -88,9 +94,9 @@ export async function getJson<T>(
       continue;
     }
 
-    if (res.status === 404) throw new ChessComError('No Chess.com player with that username.');
-    if (res.status === 429) throw new ChessComError('Chess.com is rate limiting requests. Wait a minute and retry.');
-    if (!res.ok) throw new ChessComError(`Chess.com returned an error (${res.status}).`);
+    if (res.status === 404) throw new ChessComError('No Chess.com player with that username.', 404);
+    if (res.status === 429) throw new ChessComError('Chess.com is rate limiting requests. Wait a minute and retry.', 429);
+    if (!res.ok) throw new ChessComError(`Chess.com returned an error (${res.status}).`, res.status);
     return (await res.json()) as T;
   }
 
@@ -161,7 +167,13 @@ export function currentMonthArchiveUrl(username: string): string {
 /** Most recent standard-chess games, newest first. Reads the latest `months` monthly archives. */
 export async function fetchRecentGames(
   username: string,
-  opts: { months?: number; limit?: number; signal?: AbortSignal } = {}
+  opts: {
+    months?: number;
+    limit?: number;
+    signal?: AbortSignal;
+    /** Called when this month's games could not be loaded, so the result may lack the newest ones. */
+    onIncomplete?: () => void;
+  } = {}
 ): Promise<ImportedGame[]> {
   const name = username.trim();
   if (!validUsername(name)) throw new ChessComError('Enter a valid Chess.com username.');
@@ -202,7 +214,11 @@ export async function fetchRecentGames(
       });
     } catch (e) {
       if ((e as Error).name === 'AbortError') throw e;
-      if (isSpeculative) continue;
+      if (isSpeculative) {
+        // 404 only means no games this month yet.
+        if (!(e instanceof ChessComError && e.status === 404)) opts.onIncomplete?.();
+        continue;
+      }
       throw e;
     }
 
