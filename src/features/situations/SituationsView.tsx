@@ -40,7 +40,7 @@ import { MoveListPanel } from '../../components/board/MoveListPanel';
 import { MobileTopBar, ResponsiveSidebar } from '../../components/layout/MobileDrawer';
 import { computeMaterialDiff, formatClock, playMoveSound, uciToSan, tryMove } from '../../utils/chessHelpers';
 import { soundFX } from '../../utils/sound';
-import { coachMistake, type MistakeCoaching } from '../../analysis/mistakeCoach';
+import { blunderHint, coachMistake, type MistakeCoaching } from '../../analysis/mistakeCoach';
 import type { MoveToExplain } from '../../analysis/consequences';
 import { MistakeNote } from '../../components/training/MistakeNote';
 import { addNemesisMistake, db, recordDrillAttempt } from '../../db/database';
@@ -509,11 +509,7 @@ export const SituationsView: React.FC<SituationsViewProps> = ({
         // Coach Mode Second-Chance Blunder Shield!
         if (coachMode && drop >= 15) {
           soundFX.playError();
-          const oppCol = drill.playerColor === 'w' ? 'b' : 'w';
-          const threats = detectImmediateThreats(fenAfter, oppCol);
-          const threatHint =
-            threats[0]?.text ??
-            `opponent can punish with ${uciToSan(fenAfter, postAnalysis.lines[0].uciMove)}`;
+          const threatHint = blunderHint(fenBefore, uci, replyPv, postAnalysis.lines[0].score);
           setBotThinking(false);
           setPendingBlunder({
             fenBefore,
@@ -1047,7 +1043,7 @@ export const SituationsView: React.FC<SituationsViewProps> = ({
               <Shield className="w-4 h-4 shrink-0" />
               {pendingBlunder.san} loses {pendingBlunder.drop}% of your winning chances
             </div>
-            <p className="text-xs text-amber-100/90">{pendingBlunder.threatHint}.</p>
+            <p className="text-xs text-amber-100/90">{pendingBlunder.threatHint}</p>
             <div className="grid grid-cols-2 gap-1.5">
               <button
                 onClick={() => {
