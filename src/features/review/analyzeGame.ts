@@ -4,6 +4,7 @@ import type { AnalyzedMove, Color, EngineLine, EvalScore } from '../../types/che
 import { terminalLines } from '../../engine/terminal';
 import { ENGINES_PER_GAME, enginePool } from '../../engine/enginePool';
 import { withEngine, type EngineSession, type WithEngine } from '../../engine/positionSearch';
+import type { PositionHistory } from '../../engine/uci';
 import {
   classifyMove,
   computeSharpness,
@@ -291,6 +292,41 @@ export async function analyzeGame(
   /** Position 0 is the start; position n is the board after move n. */
   const fens = [moves[0].fenBefore, ...moves.map((m) => m.fenAfter)];
   const finished = fens.map(terminalLines);
+  const histories: (PositionHistory | undefined)[] = new Array(fens.length);
+  {
+    let base = 0;
+    let counts = new Map<string, number>();
+    let hasRepeat = false;
+    let prevCastling = fens[0].split(' ')[2];
+
+    for (let pos = 0; pos < fens.length; pos++) {
+      const fields = fens[pos].split(' ');
+      const halfmove = Number(fields[4]);
+      const castling = fields[2];
+      // Pawn moves, captures (halfmove === 0) and castling-right changes cannot be undone,
+      // so no position before this point can repeat again.
+      if (pos > 0 && (halfmove === 0 || castling !== prevCastling)) {
+        base = pos;
+        counts = new Map();
+        hasRepeat = false;
+      }
+      prevCastling = castling;
+
+      const key = fields.slice(0, 4).join(' ');
+      const count = (counts.get(key) ?? 0) + 1;
+      counts.set(key, count);
+      if (count >= 2) hasRepeat = true;
+
+      if (count >= 3 && !finished[pos]) {
+        finished[pos] = [{ multipv: 1, depth: 0, score: { type: 'cp', value: 0 }, pv: [], uciMove: '' }];
+      } else if (hasRepeat && pos > base) {
+        histories[pos] = {
+          baseFen: fens[base],
+          moves: moves.slice(base, pos).map((m) => m.uci),
+        };
+      }
+    }
+  }
   const contexts = moves.map((mv, i) => moveContext(mv, moves[i - 1]));
   const grade = (before: EngineLine[], after: EngineLine[], i: number) => gradeMove(before, after, moves[i], contexts[i]);
 
@@ -311,7 +347,7 @@ export async function analyzeGame(
   };
 
   const at = async (engine: EngineSession, pos: number, depth: number) =>
-    finished[pos] ?? (await engine.search(fens[pos], depth, 2));
+    finished[pos] ?? (await engine.search(fens[pos], depth, 2, histories[pos]));
 
   type Found = { g: Graded | null; after: EngineLine[] };
   const found: (Found | undefined)[] = [];

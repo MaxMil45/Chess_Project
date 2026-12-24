@@ -2,7 +2,10 @@ import { describe, expect, it } from 'vitest';
 import type { EngineLine } from '../src/types/chess';
 import { Chess } from 'chess.js';
 import { analyzeGame, parseGame, takeOver, type ParsedGame, type Stretch } from '../src/features/review/analyzeGame';
-import type { EngineSession, WithEngine } from '../src/engine/positionSearch';
+import { createWithEngine, type EngineSession, type WithEngine } from '../src/engine/positionSearch';
+import type { PoolEngine } from '../src/engine/enginePool';
+import { positionCommand, type PositionHistory } from '../src/engine/uci';
+import { clearEvalCache } from '../src/db/evalCache';
 
 const PGN = `1. e4 e5 2. Nf3 Nc6 3. Bc4 Nd4 4. Nxe5 Qg5 5. Nxf7 Qxg2 6. Rf1 Qxe4+ 7. Be2 Nf3#`;
 const LONG = `1. d4 d5 2. c4 e6 3. Nc3 Nf6 4. Bg5 Be7 5. e3 O-O 6. Nf3 h6 7. Bh4 b6 8. cxd5 Nxd5 9. Bxe7 Qxe7 10. Nxd5 exd5
@@ -64,6 +67,146 @@ describe('analyzeGame', () => {
   it('passes on an engine failure', async () => {
     const broken: WithEngine = (_lease, work) => work({ search: () => Promise.reject(new Error('crashed')), ready: async () => true });
     await expect(run(LONG, 4, { withEngine: broken })).rejects.toThrow('crashed');
+  });
+
+  it('passes move history when positions repeat so allowing threefold repetition is graded a blunder', async () => {
+    const posKey = (fen: string) => fen.split(' ').slice(0, 4).join(' ');
+    const seenHistories: (PositionHistory | undefined)[] = [];
+
+    // Simulates Stockfish's repetition awareness on a rook-up endgame (+500 for White):
+    // if `history` shows a position has already occurred twice and the side to move can reach it
+    // on this turn, that move scores 0.00 (draw by threefold repetition); otherwise White is +500.
+    const repetitionAwareSearch: EngineSession['search'] = async (fen, depth, multipv, history) => {
+      seenHistories.push(history);
+      const board = new Chess(fen);
+      const legal = board.moves({ verbose: true });
+
+      const priorCounts = new Map<string, number>();
+      if (history && history.moves.length > 0) {
+        const replay = new Chess(history.baseFen);
+        priorCounts.set(posKey(replay.fen()), 1);
+        for (const u of history.moves) {
+          replay.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] });
+          const k = posKey(replay.fen());
+          priorCounts.set(k, (priorCounts.get(k) ?? 0) + 1);
+        }
+      }
+
+      const drawMove = legal.find((m) => {
+        const next = new Chess(fen);
+        next.move(m);
+        return (priorCounts.get(posKey(next.fen())) ?? 0) >= 2;
+      });
+
+      const lines: EngineLine[] = [];
+      if (drawMove && board.turn() === 'b') {
+        const uci = `${drawMove.from}${drawMove.to}${drawMove.promotion ?? ''}`;
+        lines.push({ multipv: 1, depth, score: { type: 'cp', value: 0 }, pv: [uci], uciMove: uci });
+      }
+      for (const m of legal) {
+        if (lines.length >= multipv) break;
+        const uci = `${m.from}${m.to}${m.promotion ?? ''}`;
+        if (lines.some((l) => l.uciMove === uci)) continue;
+        // Prefer a non-repeating winning move (e.g. Kf1/Rd3) ahead of Rd1 when White is to move.
+        lines.push({
+          multipv: lines.length + 1,
+          depth,
+          score: { type: 'cp', value: 500 - lines.length * 10 },
+          pv: [uci],
+          uciMove: uci,
+        });
+      }
+      return lines;
+    };
+
+    // White is up a clean rook (+5) in a quiet endgame and repeats instead of winning:
+    // 4. Rd1 allows 4... Ke8, which reaches the starting position for the 3rd time (draw).
+    const repPgn = `[SetUp "1"]
+[FEN "4k3/p4pp1/1p5p/8/8/1P5P/P4PP1/3RK3 w - - 0 1"]
+
+1. Rd2 Kf8 2. Rd1 Ke8 3. Rd2 Kf8 4. Rd1 Ke8`;
+    const result = await analyzeGame(game(repPgn), {
+      depth: 10,
+      isCancelled: () => false,
+      onProgress: () => {},
+      withEngine: (_lease, work) => work({ search: repetitionAwareSearch, ready: async () => true }),
+      engines: 1,
+    });
+
+    expect(result).not.toBeNull();
+    const fourthWhite = result![6]; // 4. Rd1
+    const fourthBlack = result![7]; // 4... Ke8 (completes 3-fold draw)
+    expect(fourthWhite.san).toBe('Rd1');
+    expect(fourthWhite.classification).toBe('blunder');
+    expect(fourthWhite.winProbDrop).toBeGreaterThanOrEqual(20);
+    expect(fourthBlack.san).toBe('Ke8');
+    expect(['best', 'great']).toContain(fourthBlack.classification);
+
+    // Positions before any repetition stay on the fast FEN-only path; positions after a 2nd occurrence carry history.
+    expect(seenHistories[0]).toBeUndefined();
+    const withHist = seenHistories.find((h) => h && h.moves.length === 7);
+    expect(withHist).toEqual({
+      baseFen: '4k3/p4pp1/1p5p/8/8/1P5P/P4PP1/3RK3 w - - 0 1',
+      moves: ['d1d2', 'e8f8', 'd2d1', 'f8e8', 'd1d2', 'e8f8', 'd2d1'],
+    });
+    expect(positionCommand('5k2/p4pp1/1p5p/8/8/1P5P/P4PP1/3RK3 b - - 7 4', withHist)).toBe(
+      'position fen 4k3/p4pp1/1p5p/8/8/1P5P/P4PP1/3RK3 w - - 0 1 moves d1d2 e8f8 d2d1 f8e8 d1d2 e8f8 d2d1'
+    );
+  });
+
+  it('scores a direct third-occurrence position as a draw and never poisons the FEN eval cache', async () => {
+    await clearEvalCache();
+    // White is up a queen and plays directly into a 3rd occurrence of a position.
+    const directPgn = `[SetUp "1"]
+[FEN "4k3/p4pp1/1p5p/8/8/1P5P/P4PP1/3QK3 b - - 0 1"]
+
+1... Kf8 2. Qd2 Ke8 3. Qd1 Kf8 4. Qd2 Ke8 5. Qd1`;
+    const alwaysWinning: EngineSession['search'] = async (fen, depth, multipv) => {
+      const m = new Chess(fen).moves({ verbose: true })[0];
+      const uci = m ? `${m.from}${m.to}${m.promotion ?? ''}` : '';
+      return Array.from({ length: multipv }, (_, i) => ({
+        multipv: i + 1,
+        depth,
+        score: { type: 'cp' as const, value: 900 - i * 10 },
+        pv: uci ? [uci] : [],
+        uciMove: uci,
+      }));
+    };
+    const res = await analyzeGame(game(directPgn), {
+      depth: 10,
+      isCancelled: () => false,
+      onProgress: () => {},
+      withEngine: (_lease, work) => work({ search: alwaysWinning, ready: async () => true }),
+      engines: 1,
+    });
+    const lastMove = res![res!.length - 1]; // 5. Qd1 -> 3rd occurrence of start position
+    expect(lastMove.san).toBe('Qd1');
+    expect(lastMove.evalAfter).toEqual({ type: 'cp', value: 0 });
+    expect(lastMove.classification).toBe('blunder');
+
+    // Verify history-aware searches do not read from or write to the FEN-only eval cache.
+    const calls: (string[] | undefined)[] = [];
+    const stubEngine: PoolEngine = {
+      clear: () => {},
+      dispose: () => {},
+      search: async (_fen, depth, _multipv, _isCancelled, history) => {
+        calls.push(history?.moves);
+        const value = history?.moves.length ? 0 : 500;
+        return [{ multipv: 1, depth, score: { type: 'cp', value }, pv: ['f8e8'], uciMove: 'f8e8' }];
+      },
+    };
+    const withStub = createWithEngine({
+      acquire: async () => stubEngine,
+      release: () => {},
+    });
+    const fen = '5k2/p4pp1/1p5p/8/8/1P5P/P4PP1/3RK3 b - - 7 4';
+    const withHistory = await withStub({}, (e) =>
+      e.search(fen, 10, 2, { baseFen: '4k3/p4pp1/1p5p/8/8/1P5P/P4PP1/3RK3 w - - 0 1', moves: ['d1d2', 'e8f8', 'd2d1'] })
+    );
+    const withoutHistory = await withStub({}, (e) => e.search(fen, 10, 2));
+    expect(withHistory![0].score).toEqual({ type: 'cp', value: 0 });
+    expect(withoutHistory![0].score).toEqual({ type: 'cp', value: 500 });
+    expect(calls).toHaveLength(2);
   });
 });
 
