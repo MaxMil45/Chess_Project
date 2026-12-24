@@ -208,6 +208,30 @@ describe('analyzeGame', () => {
     expect(withoutHistory![0].score).toEqual({ type: 'cp', value: 500 });
     expect(calls).toHaveLength(2);
   });
+
+  it('judges the next move on the position itself when play goes on after a third repetition', async () => {
+    const pgn = `[SetUp "1"]
+[FEN "4k3/p4pp1/1p5p/8/8/1P5P/P4PP1/3RK3 b - - 0 1"]
+
+1... Kf8 2. Rd2 Ke8 3. Rd1 Kf8 4. Rd2 Ke8 5. Rd1 Ke7 6. Rd3 Ke6 7. Ke2 Ke5 *`;
+    const winning: EngineSession['search'] = async (fen, depth, multipv) =>
+      new Chess(fen)
+        .moves({ verbose: true })
+        .slice(0, multipv)
+        .map((m, i) => ({ multipv: i + 1, depth, score: { type: 'cp', value: 500 - i * 10 }, pv: [m.lan], uciMove: m.lan }));
+    const result = await analyzeGame(game(pgn), {
+      depth: 10,
+      isCancelled: () => false,
+      onProgress: () => {},
+      withEngine: (_lease, work) => work({ search: winning, ready: async () => true }),
+      engines: 1,
+    });
+    const [allowed, next] = [result![7], result![8]];
+    expect([allowed.san, allowed.classification]).toEqual(['Rd1', 'blunder']);
+    expect(next.san).toBe('Ke7');
+    expect(next.classification).not.toBe('blunder');
+    expect(next.bestMoveUci).not.toBe('');
+  });
 });
 
 describe('takeOver', () => {

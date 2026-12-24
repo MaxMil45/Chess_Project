@@ -132,6 +132,8 @@ function moveContext(
   }
 }
 
+const DRAWN: EngineLine[] = [{ multipv: 1, depth: 0, score: { type: 'cp', value: 0 }, pv: [], uciMove: '' }];
+
 function gradeMove(before: EngineLine[], after: EngineLine[], mv: AnalyzedMove, context: ReturnType<typeof moveContext>) {
   const best = before[0];
   const evalAfter = after[0]?.score;
@@ -292,6 +294,8 @@ export async function analyzeGame(
   /** Position 0 is the start; position n is the board after move n. */
   const fens = [moves[0].fenBefore, ...moves.map((m) => m.fenAfter)];
   const finished = fens.map(terminalLines);
+  /** Reaching this position for the third time lets either player claim a draw. */
+  const repeated: boolean[] = fens.map(() => false);
   const histories: (PositionHistory | undefined)[] = new Array(fens.length);
   {
     let base = 0;
@@ -317,9 +321,8 @@ export async function analyzeGame(
       counts.set(key, count);
       if (count >= 2) hasRepeat = true;
 
-      if (count >= 3 && !finished[pos]) {
-        finished[pos] = [{ multipv: 1, depth: 0, score: { type: 'cp', value: 0 }, pv: [], uciMove: '' }];
-      } else if (hasRepeat && pos > base) {
+      repeated[pos] = count >= 3 && !finished[pos];
+      if (hasRepeat && pos > base) {
         histories[pos] = {
           baseFen: fens[base],
           moves: moves.slice(base, pos).map((m) => m.uci),
@@ -349,6 +352,13 @@ export async function analyzeGame(
   const at = async (engine: EngineSession, pos: number, depth: number) =>
     finished[pos] ?? (await engine.search(fens[pos], depth, 2, histories[pos]));
 
+  /**
+   * The position as the result of a move. A third repetition counts as the draw it allows, but if nobody
+   * claims it and play goes on, the next move is judged on the position itself, through `at`.
+   */
+  const reached = async (engine: EngineSession, pos: number, depth: number) =>
+    repeated[pos] ? DRAWN : at(engine, pos, depth);
+
   type Found = { g: Graded | null; after: EngineLine[] };
   const found: (Found | undefined)[] = [];
 
@@ -358,7 +368,7 @@ export async function analyzeGame(
     if (!needsVerify(g, after, i)) return { g, after };
     const deepBefore = await at(engine, i, verifyDepth);
     if (!deepBefore) return null;
-    const deepAfter = await at(engine, i + 1, Math.max(10, verifyDepth - 1));
+    const deepAfter = await reached(engine, i + 1, Math.max(10, verifyDepth - 1));
     if (!deepAfter) return null;
     const again = grade(deepBefore, deepAfter, i);
     return again ? { g: again, after: deepAfter } : { g, after };
@@ -389,7 +399,7 @@ export async function analyzeGame(
         const mineToGrade = i === mine.next;
         if (mineToGrade && i >= mine.to) break;
         if (mineToGrade) mine.next++;
-        const next: EngineLine[] | null = await at(engine, i + 1, opts.depth);
+        const next: EngineLine[] | null = await reached(engine, i + 1, opts.depth);
         if (!before || !next) return;
         const r = await settle(engine, i, before, next);
         if (!r || opts.isCancelled()) return;
@@ -397,7 +407,7 @@ export async function analyzeGame(
           found[i] = { g: r.g, after: r.after };
           report(i);
         }
-        before = r.after;
+        before = repeated[i + 1] && i + 1 < moves.length ? await at(engine, i + 1, opts.depth) : r.after;
         at0 = i + 1;
       }
     } while (takeOver(stretches, mine));
