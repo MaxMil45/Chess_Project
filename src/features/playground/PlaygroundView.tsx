@@ -84,7 +84,8 @@ function loadSavedBoard(): BoardState {
     return emptyState();
   }
 }
-const CLIENT_ID = crypto.randomUUID();
+// Not crypto.randomUUID: browsers only offer it on https and localhost, so it breaks on a phone opening the dev server by IP.
+const CLIENT_ID = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
 
 /** With engine lines off: how deep each position is searched in advance, and how long it must stay on the board first. */
 const PREPARE_DEPTH = 10;
