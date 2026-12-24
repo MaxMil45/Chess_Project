@@ -16,7 +16,32 @@ export default defineConfig(({ mode }) => {
     // Set VITE_BASE_PATH only when hosting below a URL prefix; Vercel's root is '/'.
     base: env.VITE_BASE_PATH || '/',
     define: { __STOCKFISH_VERSION__: JSON.stringify(stockfishVersion) },
-    plugins: [react(), tailwindcss()],
+    plugins: [
+      react(),
+      tailwindcss(),
+      {
+        name: 'offline-training',
+        apply: 'build',
+        // Give the worker this build's hashed data and view dependencies without preloading them on Home.
+        transformIndexHtml(_, { bundle }) {
+          if (!bundle) return;
+          const files = new Set<string>();
+          function include(file: string) {
+            if (files.has(file)) return;
+            files.add(file);
+            const item = bundle?.[file];
+            if (item?.type === 'chunk') item.imports.forEach(include);
+          }
+          // Same screens as TAB_VIEWS. Leave the engine and other lazy tools on demand.
+          const tabs = /^(TrainingHub|TacticsHub|OpeningsHub|GameReviewView|StatsView|PlaygroundView|SettingsView)$/;
+          for (const [file, item] of Object.entries(bundle)) {
+            if (/^assets\/(openingTree|puzzleBank)-.*\.json$/.test(file) ||
+                (item.type === 'chunk' && tabs.test(item.name))) include(file);
+          }
+          return [{ tag: 'meta', attrs: { name: 'offline-training', content: [...files].join(' ') } }];
+        },
+      },
+    ],
     clearScreen: false,
     server: {
       port: 5173,
