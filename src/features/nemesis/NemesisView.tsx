@@ -361,14 +361,20 @@ export const NemesisView: React.FC<NemesisViewProps> = ({
     );
   };
 
-  const schedule = (card: NemesisCard, grade: ReviewGrade | 'tomorrow') =>
-    grade === 'tomorrow' ? relearnTomorrow(card) : scheduleNextReview(card, grade);
+  const schedule = (card: NemesisCard, grade: ReviewGrade | 'tomorrow', now = Date.now()) =>
+    grade === 'tomorrow' ? relearnTomorrow(card, now) : scheduleNextReview(card, grade, now);
 
   const handleGrade = async (grade: ReviewGrade | 'tomorrow') => {
     if (!activeCard || grading) return;
     setGrading(true);
     try {
-      await db.nemesisCards.put({ ...activeCard, ...schedule(activeCard, grade) });
+      const now = Date.now();
+      await db.nemesisCards.put({
+        ...activeCard,
+        ...schedule(activeCard, grade, now),
+        firstTrainedAt: activeCard.firstTrainedAt ?? now,
+        lastTrainedAt: now,
+      });
       await logDailyActivity(1);
       setSession((prev) => ({ done: prev.done + 1, clean: prev.clean + (failedAttempt ? 0 : 1) }));
       const all = await loadCards();

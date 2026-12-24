@@ -282,6 +282,10 @@ export interface NemesisCard {
   sourceModule: NemesisSource;
   sourceTitle: string;
   createdAt: number;
+  /** When this mistake was first practised in My Mistakes (optional for older cards). */
+  firstTrainedAt?: number;
+  /** When this mistake was last practised in My Mistakes (optional for older cards). */
+  lastTrainedAt?: number;
   dueAt: number;
   intervalDays: number;
   easeFactor: number;
@@ -296,6 +300,8 @@ export interface DrillProgress {
   attempts: number;
   solves: number;
   bestAccuracy?: number;
+  /** When this drill was first attempted (optional for older records). */
+  firstPlayedAt?: number;
   lastPlayedAt: number;
   // Spaced repetition fields for opening lines
   dueAt?: number;

@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { liveQuery } from 'dexie';
 import { Download, Flame, Loader2, Square, Target, TrendingUp, Compass } from 'lucide-react';
-import type { ReviewedGame } from '../../types/chess';
-import { addReviewMistakes } from '../../db/database';
+import type { DrillProgress, MistakeTag, NemesisCard, PuzzleAttempt, ReviewedGame } from '../../types/chess';
+import { addReviewMistakes, db } from '../../db/database';
 import { useAppStore } from '../../store/useAppStore';
 import { soundFX } from '../../utils/sound';
 import { stockfishEngine } from '../../engine/stockfishController';
@@ -16,7 +17,13 @@ import {
   estimateRating,
   type PlanAction,
 } from './progress';
-import type { MistakeTag } from '../../types/chess';
+import {
+  evaluateTrainingImpact,
+  MIN_GAMES_PER_SIDE,
+  MIN_OPPORTUNITIES_PER_SIDE,
+  type ImpactStatus,
+  type TrainingSummary,
+} from './trainingImpact';
 
 interface Props {
   saved: ReviewedGame[];
@@ -43,6 +50,43 @@ function writeStoredUser(site: 'chesscom' | 'lichess', value: string): void {
   } catch {
     /* ignore storage errors */
   }
+}
+
+const STATUS_META: Record<ImpactStatus, { label: string; className: string }> = {
+  rarer: {
+    label: 'Rarer in later games',
+    className: 'bg-[#81b64c]/20 text-[#9ad163] border-[#81b64c]/40',
+  },
+  steady: {
+    label: 'About the same',
+    className: 'bg-zinc-700/40 text-zinc-200 border-white/10',
+  },
+  'more-common': {
+    label: 'More common in later games',
+    className: 'bg-amber-500/20 text-amber-200 border-amber-500/40',
+  },
+  insufficient: {
+    label: 'Not enough games yet',
+    className: 'bg-[#2a2925] text-zinc-400 border-white/[0.08]',
+  },
+};
+
+const pluralWord = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+function formatShortDate(ts: number): string {
+  return new Date(ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
+function formatTrainingSources(t: TrainingSummary): string {
+  const parts: string[] = [];
+  if (t.practisedCards > 0) parts.push(pluralWord(t.practisedCards, 'My Mistakes card'));
+  if (t.puzzleAttempts > 0) parts.push(pluralWord(t.puzzleAttempts, 'puzzle'));
+  if (t.drills > 0) parts.push(pluralWord(t.drills, 'drill'));
+  return parts.join(' · ');
+}
+
+function formatRate(n: number | null): string {
+  return n === null ? '—' : n.toFixed(1);
 }
 
 const Card: React.FC<{ title?: string; children: React.ReactNode; className?: string }> = ({
@@ -73,14 +117,44 @@ export const ProgressView: React.FC<Props> = ({
   const [batch, setBatch] = useState<{ done: number; total: number } | null>(null);
   const [message, setMessage] = useState('');
   const [notice, setNotice] = useState('');
+  const [trainingData, setTrainingData] = useState<{
+    nemesisCards: NemesisCard[];
+    puzzleAttempts: PuzzleAttempt[];
+    drillProgress: DrillProgress[];
+  }>({ nemesisCards: [], puzzleAttempts: [], drillProgress: [] });
   const tokenRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    const sub = liveQuery(async () => {
+      const [nemesisCards, puzzleAttempts, drillProgress] = await Promise.all([
+        db.nemesisCards.toArray(),
+        db.puzzleAttempts.toArray(),
+        db.drillProgress.toArray(),
+      ]);
+      return { nemesisCards, puzzleAttempts, drillProgress };
+    }).subscribe({
+      next: setTrainingData,
+      error: () => setTrainingData({ nemesisCards: [], puzzleAttempts: [], drillProgress: [] }),
+    });
+    return () => sub.unsubscribe();
+  }, []);
 
   const games = useMemo(() => saved.slice(0, windowSize), [saved, windowSize]);
   const rating = useMemo(() => estimateRating(games), [games]);
   const patterns = useMemo(() => aggregatePatterns(games), [games]);
   const midDiag = useMemo(() => computeMiddlegameDiagnostics(games), [games]);
   const plan = useMemo(() => buildPlan(games), [games]);
+  const impact = useMemo(
+    () =>
+      evaluateTrainingImpact({
+        games: saved,
+        nemesisCards: trainingData.nemesisCards,
+        puzzleAttempts: trainingData.puzzleAttempts,
+        drillProgress: trainingData.drillProgress,
+      }),
+    [saved, trainingData]
+  );
   const accuracies = useMemo(
     () =>
       [...games]
@@ -514,6 +588,141 @@ export const ProgressView: React.FC<Props> = ({
                   </button>
                 </div>
               </div>
+            </Card>
+
+            {/* Training-to-game check: before vs. after practising */}
+            <Card title="After training — are those mistakes rarer?">
+              {impact.areas.length === 0 ? (
+                <div className="space-y-2.5">
+                  <p className="text-xs text-zinc-400 leading-relaxed">
+                    Practise a saved mistake in My Mistakes, solve puzzles in Tactics, or finish a Middlegame or
+                    Endgame drill. Once you import games played afterwards, this checks whether that kind of mistake
+                    happens less often.
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {trainingData.nemesisCards.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('nemesis')}
+                        className="px-3 py-1.5 rounded-lg bg-[#81b64c]/20 hover:bg-[#81b64c]/30 border border-[#81b64c]/40 text-[#9ad163] text-xs font-bold cursor-pointer"
+                      >
+                        Practise My Mistakes ({trainingData.nemesisCards.length})
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('tactics')}
+                      className="px-3 py-1.5 rounded-lg bg-[#2c2a26] hover:bg-[#383631] text-zinc-100 text-xs font-bold cursor-pointer"
+                    >
+                      Solve Tactics
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  <p className="text-[11px] text-zinc-400">
+                    Looks across all {pluralWord(impact.totalAnalysedGames, 'analysed game')}, split at when you
+                    started practising each area.
+                  </p>
+                  {impact.areas.map((area) => {
+                    const meta = STATUS_META[area.status];
+                    const cleanDiff =
+                      area.diffPer100 === null || Math.abs(area.diffPer100) < 0.05 ? 0 : area.diffPer100;
+                    const sign = cleanDiff > 0 ? '+' : '';
+                    const cleanRelPct =
+                      area.relativeChange === null ? null : Math.round(area.relativeChange * 100) || 0;
+                    const relSign = cleanRelPct !== null && cleanRelPct > 0 ? '+' : '';
+                    return (
+                      <div
+                        key={area.id}
+                        className="rounded-xl bg-[#161512] border border-white/[0.06] p-3 space-y-2"
+                      >
+                        <div className="flex items-start justify-between gap-2 flex-wrap">
+                          <div>
+                            <div className="text-xs font-bold text-white">{area.label}</div>
+                            <div className="text-[11px] text-zinc-500">
+                              Practised since {formatShortDate(area.training.trainedAt)} ·{' '}
+                              {formatTrainingSources(area.training)}
+                            </div>
+                          </div>
+                          <span
+                            className={`px-2 py-0.5 rounded-full border text-[11px] font-bold shrink-0 ${meta.className}`}
+                          >
+                            {meta.label}
+                          </span>
+                        </div>
+
+                        {area.status === 'insufficient' ? (
+                          <p className="text-[11px] text-zinc-400 leading-snug">
+                            Before: {pluralWord(area.before.games, 'game')} ({area.before.opportunities}{' '}
+                            {area.opportunityLabel}) · After: {pluralWord(area.after.games, 'game')} (
+                            {area.after.opportunities} {area.opportunityLabel}). Needs at least{' '}
+                            {MIN_GAMES_PER_SIDE} comparable games and {MIN_OPPORTUNITIES_PER_SIDE}{' '}
+                            {area.opportunityLabel} on each side.
+                          </p>
+                        ) : (
+                          <div className="grid sm:grid-cols-3 gap-2 text-xs">
+                            <div className="rounded-lg bg-[#1e1d1a] border border-white/[0.05] px-2.5 py-2">
+                              <div className="text-[10px] uppercase font-bold text-zinc-500">Before</div>
+                              <div className="font-mono font-bold text-zinc-200 mt-0.5">
+                                {formatRate(area.before.per100Moves)} / 100 moves
+                              </div>
+                              <div className="text-[11px] text-zinc-500">
+                                {formatRate(area.before.perGame)}/game · {area.before.mistakes} in{' '}
+                                {pluralWord(area.before.games, 'game')} ({area.before.opportunities} moves)
+                              </div>
+                            </div>
+                            <div className="rounded-lg bg-[#1e1d1a] border border-white/[0.05] px-2.5 py-2">
+                              <div className="text-[10px] uppercase font-bold text-zinc-500">After</div>
+                              <div
+                                className={`font-mono font-bold mt-0.5 ${
+                                  area.status === 'rarer'
+                                    ? 'text-[#9ad163]'
+                                    : area.status === 'more-common'
+                                    ? 'text-amber-300'
+                                    : 'text-zinc-200'
+                                }`}
+                              >
+                                {formatRate(area.after.per100Moves)} / 100 moves
+                              </div>
+                              <div className="text-[11px] text-zinc-500">
+                                {formatRate(area.after.perGame)}/game · {area.after.mistakes} in{' '}
+                                {pluralWord(area.after.games, 'game')} ({area.after.opportunities} moves)
+                              </div>
+                            </div>
+                            <div className="rounded-lg bg-[#1e1d1a] border border-white/[0.05] px-2.5 py-2">
+                              <div className="text-[10px] uppercase font-bold text-zinc-500">Difference</div>
+                              {area.before.mistakes === 0 && area.after.mistakes === 0 ? (
+                                <div className="text-[11px] text-zinc-400 mt-1">None recorded before or after</div>
+                              ) : (
+                                <>
+                                  <div className="font-mono font-bold text-zinc-200 mt-0.5">
+                                    {sign}
+                                    {cleanDiff.toFixed(1)} / 100 moves
+                                  </div>
+                                  {cleanRelPct !== null && (
+                                    <div className="text-[11px] text-zinc-500">
+                                      {relSign}
+                                      {cleanRelPct}% vs. before
+                                    </div>
+                                  )}
+                                </>
+                              )}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                  <p className="text-[11px] text-zinc-500 leading-snug pt-1">
+                    Rates count mistakes per 100 comparable non-book moves (endgames count only games that reached an
+                    endgame; time trouble counts only games with clock data). Fewer mistakes later shows a change
+                    happened — not proof that training alone caused it.
+                    {impact.anyMixedTimeControls &&
+                      ' Compared games mix time controls, which can also shift error rates.'}
+                  </p>
+                </div>
+              )}
             </Card>
 
             {/* Training plan */}
