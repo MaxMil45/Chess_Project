@@ -154,4 +154,21 @@ describe('saving mistakes', () => {
     expect(await addReviewMistakes([mistake(), mistake(FEN_B)])).toBe(0);
     expect(await db.nemesisCards.toArray()).toEqual(before);
   });
+
+  it('keeps earliest training timestamps when an older backup is merged', async () => {
+    await addNemesisMistake(mistake());
+    await gradeMistake(FEN_A, 'good');
+    const firstCard = await onlyCard();
+    expect(firstCard.firstTrainedAt).toBeTypeOf('number');
+
+    const snap = await exportAllData();
+    await gradeMistake(FEN_A, 'easy');
+    const secondCard = await onlyCard();
+    expect(secondCard.firstTrainedAt).toBe(firstCard.firstTrainedAt);
+
+    await importAllData(snap);
+    const merged = await onlyCard();
+    expect(merged.firstTrainedAt).toBe(firstCard.firstTrainedAt);
+    expect(merged.reps).toBe(secondCard.reps);
+  });
 });

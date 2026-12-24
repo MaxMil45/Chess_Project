@@ -15,22 +15,35 @@ export const positionKey = (fen: string) => fen.split(' ').slice(0, 4).join(' ')
 const maxOf = (a?: number, b?: number): number | undefined =>
   a === undefined ? b : b === undefined ? a : Math.max(a, b);
 
+const minOf = (a?: number, b?: number): number | undefined =>
+  a === undefined ? b : b === undefined ? a : Math.min(a, b);
+
 const reviews = (c: NemesisCard) => (c.reps ?? 0) + (c.lapses ?? 0);
 
 /** The card that has been reviewed more often wins; ties keep the one on this device. */
 export function mergeCard(local: NemesisCard, incoming: NemesisCard): NemesisCard {
   const winner = reviews(incoming) > reviews(local) ? incoming : local;
-  return { ...winner, id: local.id, createdAt: Math.min(local.createdAt ?? Date.now(), incoming.createdAt ?? Date.now()) };
+  const firstTrainedAt = minOf(local.firstTrainedAt, incoming.firstTrainedAt);
+  const lastTrainedAt = maxOf(local.lastTrainedAt, incoming.lastTrainedAt);
+  return {
+    ...winner,
+    id: local.id,
+    createdAt: Math.min(local.createdAt ?? Date.now(), incoming.createdAt ?? Date.now()),
+    ...(firstTrainedAt !== undefined ? { firstTrainedAt } : {}),
+    ...(lastTrainedAt !== undefined ? { lastTrainedAt } : {}),
+  };
 }
 
 export function mergeDrill(local: DrillProgress, incoming: DrillProgress): DrillProgress {
   const newer = (incoming.lastPlayedAt ?? 0) > (local.lastPlayedAt ?? 0) ? incoming : local;
+  const firstPlayedAt = minOf(local.firstPlayedAt, incoming.firstPlayedAt);
   return {
     ...newer,
     completedTiers: [...new Set([...local.completedTiers, ...incoming.completedTiers])].sort() as MasteryTier[],
     attempts: Math.max(local.attempts ?? 0, incoming.attempts ?? 0),
     solves: Math.max(local.solves ?? 0, incoming.solves ?? 0),
     bestAccuracy: maxOf(local.bestAccuracy, incoming.bestAccuracy),
+    ...(firstPlayedAt !== undefined ? { firstPlayedAt } : {}),
   };
 }
 

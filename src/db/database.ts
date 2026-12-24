@@ -274,9 +274,17 @@ export async function addReviewMistakes(list: MistakeParams[]): Promise<number> 
 /** Schedules the saved mistake for this position, if there is one. */
 export async function gradeMistake(fen: string, grade: ReviewGrade): Promise<void> {
   const key = positionKey(fen);
+  const now = Date.now();
   await db.transaction('rw', db.nemesisCards, async () => {
     const card = (await db.nemesisCards.toArray()).find((c) => positionKey(c.fen) === key);
-    if (card) await db.nemesisCards.put({ ...card, ...scheduleNextReview(card, grade) });
+    if (card) {
+      await db.nemesisCards.put({
+        ...card,
+        ...scheduleNextReview(card, grade, now),
+        firstTrainedAt: card.firstTrainedAt ?? now,
+        lastTrainedAt: now,
+      });
+    }
   });
 }
 
@@ -294,6 +302,7 @@ export async function recordDrillAttempt(params: {
       completedTiers.add(params.tier);
     }
 
+    const now = Date.now();
     const row: DrillProgress = {
       drillId: params.drillId,
       module: params.module,
@@ -304,7 +313,8 @@ export async function recordDrillAttempt(params: {
         params.accuracy !== undefined
           ? Math.max(existing?.bestAccuracy ?? 0, params.accuracy)
           : existing?.bestAccuracy,
-      lastPlayedAt: Date.now(),
+      firstPlayedAt: existing?.firstPlayedAt ?? existing?.lastPlayedAt ?? now,
+      lastPlayedAt: now,
       dueAt: existing?.dueAt,
       intervalDays: existing?.intervalDays,
       easeFactor: existing?.easeFactor,
