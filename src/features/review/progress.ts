@@ -148,6 +148,10 @@ export function detectHabits(game: ReviewedGame): Habit[] {
 
 // ---------- puzzles from games ----------
 
+export function gamePuzzleMotif(move: Pick<AnalyzedMove, 'tacticalMotif' | 'tags'>) {
+  return move.tacticalMotif ?? (move.tags?.includes('missed-mate') ? 'Checkmate' : 'Best move');
+}
+
 export interface PuzzleSource {
   game: ReviewedGame;
   move: AnalyzedMove;

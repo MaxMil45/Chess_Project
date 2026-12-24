@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { coachMistake } from '../src/analysis/mistakeCoach';
-import { detectMoveMotif } from '../src/analysis/tacticalMotifs';
+import { gamePuzzleMotif } from '../src/features/review/progress';
+import { detectImmediateThreats, detectMoveMotif } from '../src/analysis/tacticalMotifs';
 
 describe('back-rank mate', () => {
   it.each([
@@ -44,4 +45,27 @@ describe('back-rank mate', () => {
     expect(why).toContain('forced checkmate in 1 with Qxf7#');
     expect(why).not.toMatch(/back-rank|trapped/);
   });
+});
+
+it('checks whether pinned pieces can actually carry out their threats', () => {
+  // The rook may slide along its pin, but cannot leave it to take either queen.
+  expect(detectMoveMotif('4r2k/8/8/8/8/q6q/4R3/4K3 w - - 0 1', 'e2e3')?.motif).not.toBe('Fork');
+  // Black's knight cannot leave the e-file to take the queen, even on Black's turn.
+  for (const turn of ['w', 'b']) {
+    const fen = `4k3/4n3/8/3Q4/8/8/8/4R1K1 ${turn} - - 0 1`;
+    expect(detectImmediateThreats(fen, 'b')).toEqual([]);
+  }
+  expect(detectImmediateThreats('4k3/4r3/8/4Q3/8/8/8/4R1K1 w - - 0 1', 'b'))
+    .toContainEqual(expect.objectContaining({ attackerSq: 'e7', targetSq: 'e5' }));
+});
+
+it('a queen would lose material taking the guarded rook behind the knight', () => {
+  expect(detectMoveMotif('4rk2/4n3/8/8/8/8/8/3Q2K1 w - - 0 1', 'd1e1')?.motif).not.toBe('Pin');
+  expect(detectMoveMotif('4r2k/4n3/8/8/8/8/8/3Q2K1 w - - 0 1', 'd1e1')?.motif).toBe('Pin');
+  expect(detectMoveMotif('4k3/4n3/8/8/8/8/8/3Q2K1 w - - 0 1', 'd1e1')?.motif).toBe('Pin');
+});
+
+it('does not invent a fork when a game puzzle has no detected motif', () => {
+  expect(gamePuzzleMotif({ tags: ['hung-piece'] })).toBe('Best move');
+  expect(gamePuzzleMotif({ tacticalMotif: 'Fork' })).toBe('Fork');
 });

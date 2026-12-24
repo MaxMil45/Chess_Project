@@ -55,7 +55,7 @@ export type TacticMotif =
 export interface TacticPuzzle {
   id: string;
   title: string;
-  motif: TacticMotif;
+  motif: TacticMotif | 'Best move';
   difficulty: 1 | 2 | 3;
   fen: string;
   playerColor: Color;
