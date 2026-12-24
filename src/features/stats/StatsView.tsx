@@ -334,7 +334,7 @@ export const StatsView: React.FC<StatsViewProps> = ({ onJumpToCourse }) => {
         {profile && (!defaultAccount || profile.username.toLowerCase() !== defaultAccount.username.toLowerCase() || defaultAccount.site !== 'chesscom') && (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#1e1d1a] border border-white/[0.06] px-3.5 py-2 text-xs text-zinc-400">
             <span>
-              Viewing <b className="text-zinc-200">@{profile.username}</b> — checking another player won’t change your default Home account.
+              Viewing <b className="text-zinc-200">@{profile.username}</b> — checking another player won’t change your default account.
             </span>
             <button
               type="button"

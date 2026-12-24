@@ -703,14 +703,14 @@ export function buildOpeningAdvisor(
       pushRec(
         'London System',
         'w',
-        'Matches your profile · White',
+        'Fits how you play',
         'Your stats point toward tightening early blunders and clock usage — the London gives you a dependable setup every White game.'
       );
     } else if (playerStyle === 'Aggressive') {
       pushRec(
         'Vienna Game',
         'w',
-        'Matches your profile · White',
+        'Fits how you play',
         'Your high checkmate finish rate fits the Vienna’s early f2-f4 attacking plans right out of the opening.'
       );
     } else {

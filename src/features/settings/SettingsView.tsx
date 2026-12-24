@@ -142,7 +142,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onDataChanged }) => 
                 <UserCheck className="w-4 h-4 text-[#81b64c]" /> Default Chess Account
               </h2>
               <p className="text-xs text-zinc-400 mt-0.5">
-                Used automatically on Home for progression updates and in Openings for personal recommendations. Checking other players in Review or Stats won’t change this.
+                Used automatically on Today for progression updates and in Openings for personal recommendations. Checking other players in Review or Stats won’t change this.
               </p>
             </div>
           </div>

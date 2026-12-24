@@ -3,9 +3,8 @@ import { useAppStore } from '../../store/useAppStore';
 import { SessionPlay } from '../../views';
 import { loadProgress } from '../arcade/moments';
 import { btn, primary } from '../arcade/ui';
-import { BackupReminder } from '../dashboard/BackupReminder';
+import { DashboardView, type DashboardViewProps } from '../dashboard/DashboardView';
 import { useReviewedGames } from '../review/useReviewedGames';
-import { AccountForm } from './AccountForm';
 import { stopSync, subscribeSync, syncGames, syncState } from './gameSync';
 import { PATTERNS } from './outcome';
 import { findOwn, loadSessions, planSession, trend, type SessionPlan, type Trend } from './plan';
@@ -15,12 +14,12 @@ const ENOUGH_GAMES = 5;
 
 const sameDay = (a: number, b: number) => new Date(a).toDateString() === new Date(b).toDateString();
 
-export const SessionHome: React.FC = () => {
-  const { defaultAccount, setActiveTab } = useAppStore();
+/** Today: the session from the player's own games on top of the usual overview. */
+export const SessionHome: React.FC<Omit<DashboardViewProps, 'session'>> = (props) => {
+  const { defaultAccount } = useAppStore();
   const saved = useReviewedGames();
   const sync = useSyncExternalStore(subscribeSync, syncState);
   const [playing, setPlaying] = useState<{ n: number; plan: SessionPlan } | null>(null);
-  const [editing, setEditing] = useState(false);
 
   const active = playing !== null;
   useEffect(() => {
@@ -52,100 +51,64 @@ export const SessionHome: React.FC = () => {
   const reading = sync.running && saved.length < ENOUGH_GAMES;
   const pattern = PATTERNS[plan.pattern];
 
-  return (
-    <div className="h-full overflow-y-auto bg-[#161512] p-4 sm:p-6 lg:p-10">
-      <div className="max-w-xl mx-auto space-y-5">
-        <BackupReminder hasData={saved.length > 0} />
+  // Without games there is nothing to build a session from: the first screen asks for the account.
+  if (!defaultAccount && saved.length === 0) return <DashboardView {...props} />;
 
-        {!defaultAccount && saved.length === 0 ? (
-          <section className="space-y-4">
-            <div>
-              <h1 className="text-2xl sm:text-3xl font-extrabold text-white text-balance">Train on the games you really played</h1>
-              <p className="mt-1.5 text-sm text-zinc-300">
-                Your games are searched for wins you missed and pieces you lost. Then you play those moments again. No login: only public games are read.
-              </p>
-            </div>
-            <AccountForm />
-            <div className="flex flex-col sm:flex-row gap-2">
-              <button className={`${btn} flex-1 py-3`} onClick={() => begin(plan)}>
-                Try it with puzzles first
-              </button>
-              <button className={`${btn} flex-1 py-3`} onClick={() => setActiveTab('basics')}>
-                I’m new to chess
-              </button>
-            </div>
-          </section>
-        ) : (
-          <>
-            <section className="space-y-4">
-              <div>
-                <h1 className="text-2xl sm:text-3xl font-extrabold text-white text-balance">
-                  {reading ? 'Reading your games…' : doneToday ? 'Done for today. Go and use it.' : own + dangers > 0 || finish ? 'Today: 10 minutes on your own games' : 'Today: a few puzzles'}
-                </h1>
-                {reading ? (
-                  <p className="mt-2 text-sm text-zinc-300">
-                    Looking for wins you missed and pieces you lost. This first time takes a minute or two. You can start as soon as {ENOUGH_GAMES} games are read; the rest follow later.
-                  </p>
-                ) : (
-                  <p className="mt-2 text-sm text-zinc-200">
-                    {plan.missed > 0 ? (
-                      <>
-                        <b className="text-white">{pattern.name}.</b> You missed this {plan.missed === 1 ? 'once' : `${plan.missed} times`} in your recent games.
-                      </>
-                    ) : (
-                      <>
-                        <b className="text-white">{pattern.name}.</b> Today’s pattern.
-                      </>
-                    )}
-                  </p>
-                )}
-              </div>
-              <button className={`${doneToday ? btn : primary} w-full py-4 text-base`} disabled={reading} onClick={() => begin(plan)}>
-                {reading ? `${sync.done} of ${sync.total || '…'} games read` : doneToday ? 'Another session' : 'Start'}
-              </button>
-              {!reading && plan.steps.some((s) => s.kind !== 'puzzle') && (
-                <ol className="text-sm text-zinc-300 space-y-1 list-decimal pl-5">
-                  {own > 0 && <li>{own === 1 ? 'A moment' : `${own} moments`} from your games: what would you play now?</li>}
-                  <li>{puzzles} puzzles{own > 0 ? ' with the same idea' : ''}</li>
-                  {dangers > 0 && <li>{dangers === 1 ? 'A piece' : `${dangers} pieces`} you lost: spot the danger first</li>}
-                  {finish && <li>A winning game that got away: finish it</li>}
-                </ol>
-              )}
-            </section>
-
-            {numbers && <Numbers trend={numbers} />}
-
-            <section className="space-y-2 text-xs text-zinc-400">
-              {editing || !defaultAccount ? (
-                <AccountForm onDone={defaultAccount ? () => setEditing(false) : undefined} />
-              ) : (
-                <div className="flex items-center justify-between gap-3">
-                  <span aria-live="polite">
-                    <b className="text-zinc-200">{defaultAccount.username}</b>
-                    {' · '}
-                    {sync.running
-                      ? sync.total
-                        ? `reading game ${Math.min(sync.done + 1, sync.total)} of ${sync.total}`
-                        : 'looking for new games'
-                      : `${saved.length} game${saved.length === 1 ? '' : 's'} read`}
-                  </span>
-                  <span className="flex gap-1.5 shrink-0">
-                    <button className={btn} disabled={sync.running} onClick={() => void syncGames(defaultAccount, true)}>
-                      Check for games
-                    </button>
-                    <button className={btn} onClick={() => setEditing(true)}>
-                      Change
-                    </button>
-                  </span>
-                </div>
-              )}
-              {sync.error && <p className="text-amber-200">{sync.error}</p>}
-            </section>
-          </>
+  const session = (
+    <section aria-labelledby="session-title" className="rounded-2xl p-4 sm:p-6 bg-[#81b64c]/[0.1] border border-[#81b64c]/50 grid md:grid-cols-2 gap-5 md:gap-8">
+      <div className="space-y-3">
+        <div>
+          <h2 id="session-title" className="text-lg sm:text-xl font-extrabold text-white text-balance">
+            {reading ? 'Reading your games…' : doneToday ? 'Session done. Go and use it.' : own + dangers > 0 || finish ? '10 minutes on your own games' : 'A few puzzles'}
+          </h2>
+          <p className="mt-1 text-sm text-zinc-200">
+            {reading ? (
+              `This first time takes a minute or two. You can start as soon as ${ENOUGH_GAMES} games are read.`
+            ) : (
+              <>
+                <b className="text-white">{pattern.name}.</b>{' '}
+                {plan.missed > 0 ? `You missed this ${plan.missed === 1 ? 'once' : `${plan.missed} times`} in your recent games.` : 'Today’s pattern.'}
+              </>
+            )}
+          </p>
+        </div>
+        <button className={`${doneToday ? btn : primary} w-full py-3.5 text-base`} disabled={reading} onClick={() => begin(plan)}>
+          {reading ? `${sync.done} of ${sync.total || '…'} games read` : doneToday ? 'Another session' : 'Start'}
+        </button>
+        {!reading && plan.steps.some((s) => s.kind !== 'puzzle') && (
+          <ol className="text-[13px] text-zinc-300 space-y-0.5 list-decimal pl-5">
+            {own > 0 && <li>{own === 1 ? 'A moment' : `${own} moments`} from your games: what would you play now?</li>}
+            <li>
+              {puzzles} puzzles{own > 0 ? ' with the same idea' : ''}
+            </li>
+            {dangers > 0 && <li>{dangers === 1 ? 'A piece' : `${dangers} pieces`} you lost: spot the danger first</li>}
+            {finish && <li>A winning game that got away: finish it</li>}
+          </ol>
         )}
       </div>
-    </div>
+      <div className="space-y-2">
+        {numbers && <Numbers trend={numbers} />}
+        {defaultAccount && (
+          <div className="flex items-center justify-between gap-3 text-xs text-zinc-400">
+            <span aria-live="polite">
+              {sync.running
+                ? sync.total
+                  ? `Reading game ${Math.min(sync.done + 1, sync.total)} of ${sync.total}`
+                  : 'Looking for new games'
+                : `${saved.length} game${saved.length === 1 ? '' : 's'} read`}
+            </span>
+            {!sync.running && (
+              <button className="font-bold text-zinc-200 hover:text-white underline underline-offset-2 cursor-pointer" onClick={() => void syncGames(defaultAccount, true)}>
+                Check for new games
+              </button>
+            )}
+          </div>
+        )}
+        {sync.error && <p className="text-xs text-amber-200">{sync.error}</p>}
+      </div>
+    </section>
   );
+  return <DashboardView {...props} session={session} />;
 };
 
 /** The only score that matters: what happens in real games. */

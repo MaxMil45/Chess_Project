@@ -1,5 +1,5 @@
-import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Compass, History, Images, MoreHorizontal, RefreshCw, Star, Swords } from 'lucide-react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
+import { ArrowLeft, RefreshCw, Star } from 'lucide-react';
 import type { Color, ReplyDeckRef } from '../../types/chess';
 import type { OpeningTree } from '../../data/openingTree';
 import { buildVariationDeck, sideName } from './learn';
@@ -61,12 +61,13 @@ export const OpeningPage: React.FC<Props> = (props) => {
 
 type View = 'practice' | 'pictures' | 'play' | 'games' | 'explore';
 
-const VIEW_TITLE: Record<Exclude<View, 'practice'>, string> = {
-  pictures: 'Picture guide',
-  play: 'Full game',
-  games: 'My games',
-  explore: 'All moves',
-};
+const VIEWS: { id: View; label: string }[] = [
+  { id: 'practice', label: 'Practice' },
+  { id: 'pictures', label: 'Pictures' },
+  { id: 'play', label: 'Full game' },
+  { id: 'games', label: 'My games' },
+  { id: 'explore', label: 'All moves' },
+];
 
 const Page: React.FC<Props> = ({ tree, target, onBack, onNemesisUpdated, onReviewGame }) => {
   const [color, setColor] = useState<Color>(target.color);
@@ -132,7 +133,7 @@ const Page: React.FC<Props> = ({ tree, target, onBack, onNemesisUpdated, onRevie
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [playLaunch, deck, color, view === 'play']
   );
-  const exploreRequest = useMemo(() => ({ ucis: deck.baseUcis, nonce: Date.now() }), [deck.baseUcis]);
+  const exploreRequest = useMemo(() => ({ ucis: deck.baseUcis, color, nonce: Date.now() }), [deck.baseUcis, color]);
 
   if (total === 0) {
     return (
@@ -145,46 +146,52 @@ const Page: React.FC<Props> = ({ tree, target, onBack, onNemesisUpdated, onRevie
     );
   }
 
-  const menu = [
-    { label: 'Play a full game', Icon: Swords, onClick: () => openGame(null) },
-    { label: 'My games with this opening', Icon: History, onClick: () => setView('games') },
-    { label: 'Explore all moves', Icon: Compass, onClick: () => setView('explore') },
-    {
-      label: `Practise as ${sideName(color === 'w' ? 'b' : 'w')}`,
-      Icon: RefreshCw,
-      onClick: () => {
-        setColor(color === 'w' ? 'b' : 'w');
-        practise({ kind: 'fresh' });
-      },
-    },
-    { label: isSaved ? 'Remove from my openings' : 'Add to my openings', Icon: Star, onClick: () => void toggleSave() },
-  ];
+  const otherSide = sideName(color === 'w' ? 'b' : 'w');
   const headBtn = 'px-3 py-2 rounded-lg bg-[#262522] hover:bg-[#33312d] text-xs font-bold text-zinc-100 flex items-center gap-1.5 cursor-pointer shrink-0';
 
   return (
     <div className="h-full flex flex-col min-h-0 bg-[#161512] text-[#e8e6e1]">
       <header className="shrink-0 border-b border-white/[0.07] bg-[#1b1a17]">
         <div className="max-w-6xl mx-auto px-3 sm:px-4 lg:px-6 py-2.5 flex flex-wrap items-center gap-x-3 gap-y-2">
-          <button
-            onClick={view === 'practice' ? onBack : () => setView('practice')}
-            className={headBtn}
-            aria-label={view === 'practice' ? 'Back to openings' : 'Back to practice'}
-          >
+          <button onClick={onBack} className={headBtn} aria-label="Back to openings">
             <ArrowLeft className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">{view === 'practice' ? 'Openings' : 'Practice'}</span>
+            <span className="hidden sm:inline">Openings</span>
           </button>
-          <div className="min-w-0 flex-1">
-            <h1 className="text-base sm:text-lg font-extrabold text-white truncate leading-tight">{deck.name}</h1>
-            <p className="text-xs text-zinc-400 truncate">
-              {view === 'practice' ? `You play ${sideName(color)}` : VIEW_TITLE[view]}
-            </p>
-          </div>
-          {view === 'practice' && (
-            <button onClick={() => setView('pictures')} className={headBtn}>
-              <Images className="w-3.5 h-3.5 text-[#9ad163]" /> <span>Picture<span className="hidden sm:inline"> guide</span><span className="sm:hidden">s</span></span>
-            </button>
-          )}
-          <MoreMenu items={menu} className={headBtn} />
+          <h1 className="min-w-0 flex-1 text-base sm:text-lg font-extrabold text-white truncate leading-tight">{deck.name}</h1>
+          <button
+            onClick={() => {
+              setColor(color === 'w' ? 'b' : 'w');
+              practise({ kind: 'fresh' });
+            }}
+            className={headBtn}
+            title={`Practise as ${otherSide}`}
+            aria-label={`You play ${sideName(color)}. Practise as ${otherSide} instead`}
+          >
+            <span className={`w-3 h-3 rounded-sm border border-white/40 ${color === 'w' ? 'bg-white' : 'bg-black'}`} aria-hidden="true" />
+            <span className="hidden sm:inline">{sideName(color)}</span>
+            <RefreshCw className="w-3 h-3 text-zinc-400" />
+          </button>
+          <button
+            onClick={() => void toggleSave()}
+            className={headBtn}
+            aria-pressed={isSaved}
+            title={isSaved ? 'Remove from my openings' : 'Add to my openings'}
+            aria-label={isSaved ? 'Remove from my openings' : 'Add to my openings'}
+          >
+            <Star className={`w-4 h-4 ${isSaved ? 'fill-amber-300 text-amber-300' : 'text-zinc-300'}`} />
+          </button>
+          <nav aria-label="Ways to learn this opening" className="w-full md:w-auto grid grid-cols-5 md:flex rounded-lg bg-[#161512] p-0.5">
+            {VIEWS.map((v) => (
+              <button
+                key={v.id}
+                aria-current={view === v.id ? 'page' : undefined}
+                onClick={() => (v.id === 'play' ? view !== 'play' && openGame(null) : setView(v.id))}
+                className={`px-1 md:px-3 py-2 rounded-md text-xs font-bold whitespace-nowrap cursor-pointer ${view === v.id ? 'bg-[#33312d] text-white' : 'text-zinc-400 hover:text-zinc-200'}`}
+              >
+                {v.label}
+              </button>
+            ))}
+          </nav>
         </div>
         {saveError && <p className="max-w-6xl mx-auto px-4 pb-2 text-xs text-rose-400">{saveError}</p>}
       </header>
@@ -231,7 +238,7 @@ const Page: React.FC<Props> = ({ tree, target, onBack, onNemesisUpdated, onRevie
                 progress={progress}
                 onProgress={setProgress}
                 onChoose={(fen, uci) => setChoices(saveChoice(color, fen, uci))}
-                onPlayGame={() => openGame(null)}
+                onPlayGame={(ucis) => openGame({ ucis, color, name: deck.name })}
               />
             )}
             {view === 'pictures' && (
@@ -246,48 +253,6 @@ const Page: React.FC<Props> = ({ tree, target, onBack, onNemesisUpdated, onRevie
               />
             )}
           </div>
-        </div>
-      )}
-    </div>
-  );
-};
-
-const MoreMenu: React.FC<{
-  items: { label: string; Icon: React.FC<{ className?: string }>; onClick: () => void }[];
-  className: string;
-}> = ({ items, className }) => {
-  const [open, setOpen] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const outside = (e: PointerEvent) => !box.current?.contains(e.target as Node) && setOpen(false);
-    const escape = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
-    document.addEventListener('pointerdown', outside);
-    document.addEventListener('keydown', escape);
-    return () => {
-      document.removeEventListener('pointerdown', outside);
-      document.removeEventListener('keydown', escape);
-    };
-  }, [open]);
-  return (
-    <div ref={box} className="relative">
-      <button onClick={() => setOpen((v) => !v)} aria-expanded={open} className={className}>
-        <MoreHorizontal className="w-3.5 h-3.5" /> More
-      </button>
-      {open && (
-        <div className="absolute right-0 top-full mt-1.5 z-40 w-60 rounded-xl bg-[#262522] border border-white/10 shadow-xl p-1">
-          {items.map(({ label, Icon, onClick }) => (
-            <button
-              key={label}
-              onClick={() => {
-                setOpen(false);
-                onClick();
-              }}
-              className="w-full text-left px-3 py-2.5 rounded-lg hover:bg-[#33312d] text-sm font-semibold text-zinc-100 flex items-center gap-2.5 cursor-pointer"
-            >
-              <Icon className="w-4 h-4 text-zinc-400" /> {label}
-            </button>
-          ))}
         </div>
       )}
     </div>

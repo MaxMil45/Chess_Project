@@ -24,6 +24,8 @@ import { removeSaved, saveOpening, savedId, useSavedOpenings } from '../openings
 export interface StudyRequest {
   ucis: string[];
   nonce: number;
+  /** Which side to show at the bottom. */
+  color?: Color;
 }
 
 interface Props {
@@ -66,6 +68,7 @@ export const OpeningExplorerView: React.FC<Props> = ({ request, onPlay }) => {
     lastNonce.current = request.nonce;
     setPath(request.ucis);
     setPly(request.ucis.length);
+    if (request.color) setOrientation(request.color === 'w' ? 'white' : 'black');
     setNotice('');
   }, [request]);
 
@@ -172,7 +175,7 @@ export const OpeningExplorerView: React.FC<Props> = ({ request, onPlay }) => {
               {currentName && (
                 <span className="font-mono px-1.5 py-0.5 rounded bg-[#262522] text-zinc-300">{currentName.e}</span>
               )}
-              <span>{shownPly === 0 ? 'Start position' : `${shownPly} plies`}</span>
+              <span>{shownPly === 0 ? 'Start position' : `Move ${Math.ceil(shownPly / 2)}`}</span>
             </div>
             <h2 className="text-lg font-extrabold text-white tracking-tight mt-1">
               {currentName ? currentName.n : shownPly === 0 ? 'Study the opening tree' : 'Off the named lines'}
@@ -201,7 +204,7 @@ export const OpeningExplorerView: React.FC<Props> = ({ request, onPlay }) => {
             </NavBtn>
           </div>
 
-          <div className="flex flex-wrap gap-x-1 gap-y-1 text-xs font-mono max-w-[540px]">
+          <div className="flex flex-wrap items-center gap-x-1 gap-y-1 text-xs font-mono max-w-[540px]">
             {replay.sans.map((san, i) => (
               <React.Fragment key={i}>
                 {i % 2 === 0 && <span className="text-zinc-500 ml-1.5">{i / 2 + 1}.</span>}
@@ -254,7 +257,7 @@ export const OpeningExplorerView: React.FC<Props> = ({ request, onPlay }) => {
                   >
                     <span className="font-mono font-bold text-zinc-100 w-12 shrink-0">{c.san}</span>
                     <span className="min-w-0 flex-1">
-                      <span className="block text-zinc-300 truncate">{c.name ? c.name.n : `${c.size} lines below`}</span>
+                      <span className="block text-zinc-300 truncate">{c.name ? c.name.n : `${c.size} line${c.size === 1 ? '' : 's'} below`}</span>
                       <span className="block text-[11px] text-zinc-500 font-mono">{fmtCp(c.eval)}</span>
                     </span>
                     {c.delta >= -10 ? (

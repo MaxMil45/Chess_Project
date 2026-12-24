@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Chess } from 'chess.js';
-import { ArrowRight, Bookmark, Check, ChevronDown, Lightbulb, RotateCcw, Shuffle, Swords, Undo2 } from 'lucide-react';
+import { Chess, type Square } from 'chess.js';
+import { ArrowRight, Bookmark, Check, ChevronDown, ChevronLeft, ChevronRight, Lightbulb, RotateCcw, Shuffle, Swords } from 'lucide-react';
 import type { Color, ReplyDeckRef } from '../../types/chess';
 import { useAppStore } from '../../store/useAppStore';
 import { ChessBoardStage, type BoardArrow } from '../../components/board/ChessBoardStage';
@@ -27,7 +27,7 @@ import {
   type Prep,
   type Reply,
 } from './trainerPrep';
-import { FreqTag, StatusDot, THEIR_ARROW, YOUR_ARROW } from './trainerUi';
+import { FreqTag, moveInWords, StatusDot, THEIR_ARROW, YOUR_ARROW } from './trainerUi';
 
 /** Where to begin. `nonce` changes on every request. */
 export type TrainerStart = { nonce: number } & (
@@ -47,7 +47,8 @@ interface Props {
   progress: Record<string, CardRecord>;
   onProgress: (p: Record<string, CardRecord>) => void;
   onChoose: (fen: string, uci: string) => void;
-  onPlayGame: () => void;
+  /** Goes on from these moves against the bot. */
+  onPlayGame: (ucis: string[]) => void;
 }
 
 /**
@@ -117,6 +118,10 @@ export const OpeningTrainer: React.FC<Props> = ({
   const [surprise, setSurprise] = useState(readSurprise);
   const [queue, setQueue] = useState<DueCard[]>([]);
   const [run, setRun] = useState({ right: 0, fresh: 0 });
+  /** Looking back: how many moves are on the board, tied to the position it started from. Any new move ends it. */
+  const [look, setLook] = useState<{ ply: number; from: Pos } | null>(null);
+  /** The move in the list under the pointer; its arrow is shown alone. */
+  const [pointed, setPointed] = useState<string | null>(null);
 
   // Callbacks outlive the render that made them (timers, engine calls), so they read the latest values here.
   const live = useRef({ prep, progress });
@@ -259,6 +264,27 @@ export const OpeningTrainer: React.FC<Props> = ({
     },
     [pos, enter]
   );
+  const ply = look?.from === pos ? look.ply : pos.moves.length;
+  const back = ply < pos.moves.length;
+  const seen = useMemo(() => (back ? posAt(pos.moves.slice(0, ply), { start: pos.start, moves: [], fen: pos.start }) : null), [back, ply, pos]);
+  const goTo = (n: number) => {
+    const to = Math.max(0, Math.min(pos.moves.length, n));
+    setLook(to === pos.moves.length ? null : { ply: to, from: pos });
+  };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      // On the board itself the arrow keys move between squares.
+      if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || el?.closest('input, textarea, select, [aria-roledescription="chess board"]')) return;
+      if (e.key === 'ArrowLeft') goTo(ply - 1);
+      else if (e.key === 'ArrowRight') goTo(ply + 1);
+      else return;
+      e.preventDefault();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+
   const surpriseMe = useCallback(() => {
     const r = pickSurprise(pos, replies, color, live.current.progress);
     if (r) theirMove(r.uci);
@@ -266,10 +292,10 @@ export const OpeningTrainer: React.FC<Props> = ({
 
   // In surprise mode the opponent answers by itself once you know the move; a new one waits until you have read it.
   useEffect(() => {
-    if (phase !== 'theirs' || !surprise || !said?.recalled || replies.length === 0) return;
+    if (back || phase !== 'theirs' || !surprise || !said?.recalled || replies.length === 0) return;
     const id = window.setTimeout(surpriseMe, 1200);
     return () => window.clearTimeout(id);
-  }, [phase, surprise, said, replies.length, surpriseMe]);
+  }, [back, phase, surprise, said, replies.length, surpriseMe]);
 
   const accept = (a: Answer, fromMemory: boolean) => {
     const after = play(pos, a.uci);
@@ -341,18 +367,18 @@ export const OpeningTrainer: React.FC<Props> = ({
     setAnswer({ ...answer, source: 'book' });
   };
 
-  const jumpTo = (ply: number) => {
+  const jumpTo = (to: number) => {
     setQueue([]);
     setSaid(null);
-    enter(posAt(pos.moves.slice(0, ply), { start: pos.start, moves: [], fen: pos.start }), null);
+    enter(posAt(pos.moves.slice(0, to), { start: pos.start, moves: [], fen: pos.start }), null);
   };
   /** Back to the last place where you chose the opponent's move. */
   const takeBack = () => {
     const theirs = color === 'w' ? 1 : 0;
-    let ply = pos.moves.length - 1;
-    while (ply > 0 && ply % 2 !== theirs) ply--;
-    if (ply <= 0) restart();
-    else jumpTo(ply);
+    let to = pos.moves.length - 1;
+    while (to > 0 && to % 2 !== theirs) to--;
+    if (to <= 0) restart();
+    else jumpTo(to);
   };
 
   const nextReview = () => {
@@ -375,15 +401,23 @@ export const OpeningTrainer: React.FC<Props> = ({
   const boardBox = useRef<HTMLDivElement>(null);
   useEffect(() => {
     boardBox.current?.scrollIntoView({ block: 'nearest' });
-  }, [pos, preview]);
+  }, [pos, preview, ply]);
 
   // ───────────────────────── what the board shows ─────────────────────────
 
+  const shownReplies = allReplies ? replies : replies.slice(0, SHOWN_REPLIES);
+  const choosing = phase === 'theirs' && !surprise && !preview;
   const lastUci = pos.moves.at(-1);
   const arrows: BoardArrow[] = [];
   if (!preview && answer && (phase === 'learn' || phase === 'recall')) {
     if (lastUci && faced) arrows.push({ from: lastUci.slice(0, 2), to: lastUci.slice(2, 4), color: THEIR_ARROW, label: '1' });
     if (phase === 'learn') arrows.push({ from: answer.uci.slice(0, 2), to: answer.uci.slice(2, 4), color: YOUR_ARROW, label: '2' });
+  }
+  if (choosing) {
+    const only = shownReplies.some((r) => r.uci === pointed) ? pointed : null;
+    shownReplies.forEach((r, i) => {
+      if (!only || r.uci === only) arrows.push({ from: r.uci.slice(0, 2), to: r.uci.slice(2, 4), color: THEIR_ARROW, label: String(i + 1) });
+    });
   }
   const hinted =
     phase === 'recall' && hints >= 2 && answer ? [{ square: answer.uci.slice(0, 2), color: '#f59e0b' }] : [];
@@ -392,6 +426,21 @@ export const OpeningTrainer: React.FC<Props> = ({
     const uci = `${from}${to}${promotion ?? ''}`;
     if (phase === 'theirs') theirMove(uci);
     else myMove(uci);
+  };
+
+  /** Tapping where an arrow points plays that move, unless a piece is already picked up for a move of its own. */
+  const picked = useRef<{ square: string; at: Pos } | null>(null);
+  const onSquare = (square: string) => {
+    const chess = new Chess(pos.fen);
+    const held = picked.current?.at === pos ? picked.current.square : null;
+    picked.current = null;
+    if (held && chess.moves({ verbose: true }).some((m) => m.from === held && m.to === square)) return;
+    if (chess.get(square as Square)?.color === chess.turn()) {
+      if (held !== square) picked.current = { square, at: pos };
+      return;
+    }
+    const there = shownReplies.filter((r) => r.uci.slice(2, 4) === square);
+    if (there.length === 1) theirMove(there[0].uci);
   };
 
   const learned = said && (
@@ -412,27 +461,30 @@ export const OpeningTrainer: React.FC<Props> = ({
     </div>
   );
 
-  const shownReplies = allReplies ? replies : replies.slice(0, SHOWN_REPLIES);
   const theirTurnTitle = `What will ${them} play?`;
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_400px] gap-3 lg:gap-6 items-start">
       <div ref={boardBox} className="w-full mx-auto space-y-2 scroll-mt-10 max-w-[min(100%,52dvh)] lg:max-w-[min(100%,calc(100dvh-190px))]">
         <ChessBoardStage
-          fen={preview?.fen ?? pos.fen}
+          fen={seen?.fen ?? preview?.fen ?? pos.fen}
           orientation={color === 'w' ? 'white' : 'black'}
           theme={boardTheme}
-          interactive={canMove}
+          interactive={canMove && !back}
           allowedColor={phase === 'theirs' ? (color === 'w' ? 'b' : 'w') : color}
-          lastMove={preview?.last ?? (lastUci ? squares(lastUci) : null)}
+          lastMove={seen ? (ply > 0 ? squares(pos.moves[ply - 1]) : null) : preview?.last ?? (lastUci ? squares(lastUci) : null)}
           onMove={onBoardMove}
-          customArrows={arrows}
-          highlightedSquares={hinted}
+          customArrows={back ? [] : arrows}
+          highlightedSquares={back ? [] : hinted}
+          onSquareClick={choosing && !back ? onSquare : undefined}
         />
         <div className="flex items-start gap-2">
-          <MoveTrail pos={pos} onJump={jumpTo} />
-          <button onClick={takeBack} disabled={pos.moves.length === 0} className={SMALL_BTN}>
-            <Undo2 className="w-3.5 h-3.5" /> Back
+          <MoveTrail pos={pos} ply={ply} onGo={goTo} />
+          <button onClick={() => goTo(ply - 1)} disabled={ply === 0} aria-label="Previous move" title="Previous move (left arrow key)" className={SMALL_BTN}>
+            <ChevronLeft className="w-4 h-4" />
+          </button>
+          <button onClick={() => goTo(ply + 1)} disabled={!back} aria-label="Next move" title="Next move (right arrow key)" className={SMALL_BTN}>
+            <ChevronRight className="w-4 h-4" />
           </button>
           <button onClick={restart} className={SMALL_BTN}>
             <RotateCcw className="w-3.5 h-3.5" /> Restart
@@ -442,6 +494,17 @@ export const OpeningTrainer: React.FC<Props> = ({
 
       <div className="min-w-0 space-y-3">
         <section aria-live="polite" className="rounded-2xl bg-[#1e1d1a] border border-white/[0.08] p-4 space-y-3">
+          {back && (
+            <div className="rounded-xl bg-amber-400/10 border border-amber-400/30 p-3 flex flex-wrap items-center gap-2">
+              <span className="flex-1 text-sm font-bold text-amber-200">Looking back</span>
+              <button onClick={() => (ply === 0 ? restart() : jumpTo(ply))} className={SECONDARY_BTN}>
+                Practise from here
+              </button>
+              <button onClick={() => goTo(pos.moves.length)} className={SECONDARY_BTN}>
+                Return
+              </button>
+            </div>
+          )}
           {queue.length > 0 && (
             <div className="flex items-center justify-between text-xs text-zinc-400">
               <span>Review: {queue.length} left</span>
@@ -483,11 +546,11 @@ export const OpeningTrainer: React.FC<Props> = ({
                 </button>
               ) : (
                 <>
-                  <p className="text-xs text-zinc-400">Pick a move to learn your answer, or play any {them} move on the board.</p>
+                  <p className="text-xs text-zinc-400">Tap where an arrow points, or pick from the list. Any other {them} move works too.</p>
                   <ul className="space-y-1.5">
-                    {shownReplies.map((r) => (
+                    {shownReplies.map((r, i) => (
                       <li key={r.uci}>
-                        <ReplyRow pos={pos} reply={r} color={color} progress={progress} onPick={() => theirMove(r.uci)} />
+                        <ReplyRow n={i + 1} onPoint={setPointed} pos={pos} reply={r} color={color} progress={progress} onPick={() => theirMove(r.uci)} />
                       </li>
                     ))}
                   </ul>
@@ -661,9 +724,11 @@ export const OpeningTrainer: React.FC<Props> = ({
                     Keep going
                   </button>
                 )}
-                <button onClick={onPlayGame} className={SECONDARY_BTN}>
-                  <Swords className="w-3.5 h-3.5 text-[#9ad163]" /> Play a full game
-                </button>
+                {pos.start === START_FEN && !new Chess(pos.fen).isGameOver() && (
+                  <button onClick={() => onPlayGame(pos.moves)} className={SECONDARY_BTN}>
+                    <Swords className="w-3.5 h-3.5 text-[#9ad163]" /> Play on against the bot
+                  </button>
+                )}
               </div>
             </>
           )}
@@ -689,22 +754,34 @@ const Title: React.FC<{ children: React.ReactNode }> = ({ children }) => (
 );
 
 const ReplyRow: React.FC<{
+  /** Number on the arrow. */
+  n: number;
+  onPoint: (uci: string | null) => void;
   pos: Pos;
   reply: Reply;
   color: Color;
   progress: Record<string, CardRecord>;
   onPick: () => void;
-}> = ({ pos, reply, color, progress, onPick }) => {
+}> = ({ n, onPoint, pos, reply, color, progress, onPick }) => {
   const after = play(pos, reply.uci);
   return (
     <button
       onClick={onPick}
+      onPointerEnter={(e) => e.pointerType === 'mouse' && onPoint(reply.uci)}
+      onPointerLeave={() => onPoint(null)}
+      onFocus={() => onPoint(reply.uci)}
+      onBlur={() => onPoint(null)}
       className="w-full text-left rounded-xl bg-[#262522] hover:bg-[#33312d] px-3 py-2 flex items-center gap-3 cursor-pointer"
     >
-      <span className="w-12 shrink-0 text-base font-extrabold text-white">{reply.san}</span>
-      <span className="min-w-0 flex-1 text-xs text-zinc-300 leading-snug line-clamp-2">
-        {reply.name && <strong className="text-zinc-100">{reply.name}. </strong>}
-        {reply.want}
+      <span className="w-6 h-6 shrink-0 rounded-full bg-[#0f172a] border-2 border-[#ef4444] text-xs font-extrabold text-white flex items-center justify-center" aria-hidden="true">
+        {n}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block text-sm font-extrabold text-white">
+          {moveInWords(reply.san)}
+          {reply.name && <span className="font-semibold text-zinc-400"> · {reply.name}</span>}
+        </span>
+        <span className="block text-xs text-zinc-300 leading-snug line-clamp-2">{reply.want}</span>
       </span>
       <span className="shrink-0 flex items-center gap-2">
         {reply.source === 'engine' ? null : <FreqTag freq={reply.freq} />}
@@ -714,7 +791,7 @@ const ReplyRow: React.FC<{
   );
 };
 
-const MoveTrail: React.FC<{ pos: Pos; onJump: (ply: number) => void }> = ({ pos, onJump }) => {
+const MoveTrail: React.FC<{ pos: Pos; ply: number; onGo: (ply: number) => void }> = ({ pos, ply, onGo }) => {
   const sans = useMemo(() => {
     const ch = new Chess(pos.start);
     return pos.moves.map((u) => tryMoveUci(ch, u)?.san ?? u);
@@ -727,10 +804,10 @@ const MoveTrail: React.FC<{ pos: Pos; onJump: (ply: number) => void }> = ({ pos,
       {sans.map((san, i) => (
         <button
           key={i}
-          onClick={() => onJump(i + 1)}
-          title="Go back to this position"
+          onClick={() => onGo(i + 1)}
+          title="Look at this position"
           className={`px-1 py-0.5 rounded text-sm font-semibold cursor-pointer hover:bg-white/10 ${
-            i === sans.length - 1 ? 'text-white' : 'text-zinc-400'
+            i === ply - 1 ? 'text-white bg-white/10' : 'text-zinc-400'
           }`}
         >
           {pos.start === START_FEN && i % 2 === 0 && <span className="text-zinc-500">{i / 2 + 1}.</span>}

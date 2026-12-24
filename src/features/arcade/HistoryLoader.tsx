@@ -21,9 +21,9 @@ export const HistoryLoader: React.FC<{ saved: ReviewedGame[]; prominent: boolean
   if (!defaultAccount) {
     return (
       <div className="space-y-2">
-        <p className="text-xs text-zinc-300">Add your Chess.com or Lichess name on Home, so your games can be searched for mistakes.</p>
+        <p className="text-xs text-zinc-300">Add your Chess.com or Lichess name on Today, so your games can be searched for mistakes.</p>
         <button className={`${primary} w-full`} onClick={() => setActiveTab('dashboard')}>
-          Go to Home
+          Go to Today
         </button>
       </div>
     );

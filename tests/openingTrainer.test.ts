@@ -4,6 +4,7 @@ import { loadOpeningTree, type OpeningTree } from '../src/data/openingTree';
 import { buildVariationDeck } from '../src/features/openings/learn';
 import { SCANDINAVIAN } from '../src/features/openings/scandinavian';
 import { buildPrep, dueCards, fromTheirSide, pickSurprise, posAt, START } from '../src/features/openings/trainerPrep';
+import { moveInWords } from '../src/features/openings/trainerUi';
 import { cardKey, cardStatus, fenKey, recordCardResult } from '../src/features/openings/replyTrainer';
 import { resetReplyStore } from '../src/features/openings/replyStore';
 
@@ -128,5 +129,13 @@ describe('progress', () => {
     expect(due.map((d) => d.key).sort()).toEqual([inNotes, old].sort());
     expect(due.find((d) => d.key === old)!.card).toBeNull();
     expect(dueCards(p, progress, 'w', [deck.ucis], Date.now() + 1)).toEqual([]);
+  });
+});
+
+describe('moves in words', () => {
+  it('needs no chess notation', () => {
+    expect(['Nc3', 'exd5', 'e5', 'O-O-O', 'Bxb5+', 'Nbd2', 'e8=Q#', 'R1xa3'].map(moveInWords)).toEqual([
+      'Knight to c3', 'Pawn takes d5', 'Pawn to e5', 'Castles long', 'Bishop takes b5, check', 'Knight to d2', 'Pawn to e8, becomes a queen, checkmate', 'Rook takes a3',
+    ]);
   });
 });

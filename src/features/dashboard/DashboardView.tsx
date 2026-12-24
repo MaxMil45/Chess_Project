@@ -36,6 +36,7 @@ import {
   type ProgressionUpdate,
 } from './accountProgress';
 import type { MistakeTag } from '../../types/chess';
+import { BackupReminder } from './BackupReminder';
 import { buildTodaySteps, localDayNumber, type StepKey } from './todayPlan';
 
 interface DashboardStats {
@@ -85,13 +86,15 @@ function writeSnapshot(stats: DashboardStats): void {
   }
 }
 
-interface DashboardViewProps {
+export interface DashboardViewProps {
   onJumpToSituation: (drillId: string) => void;
   onJumpToPawnRace: (puzzleId: string) => void;
   onJumpToProgress: () => void;
   onJumpToNemesis: (tag?: MistakeTag) => void;
   onJumpToCourse: (courseName: string) => void;
   onReviewGame: (game: ImportedGame) => void;
+  /** Today's session. When there is one it leads, and the usual next steps follow as a list. */
+  session?: React.ReactNode;
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
@@ -101,6 +104,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onJumpToNemesis,
   onJumpToCourse,
   onReviewGame,
+  session,
 }) => {
   const { setActiveTab, defaultAccount, setDefaultAccount } = useAppStore();
   const [editingAccount, setEditingAccount] = useState(false);
@@ -352,6 +356,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   return (
     <div className="h-full overflow-y-auto bg-[#161512] p-3.5 sm:p-6 lg:p-10">
       <div className="max-w-4xl mx-auto space-y-6 sm:space-y-8">
+        <BackupReminder hasData={stats.reviewedCount > 0 || stats.nemesisTotal > 0} />
         {firstVisit ? (
           <section aria-labelledby="start-title" className="space-y-3">
             <div>
@@ -390,7 +395,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <>
             <div className="flex items-end justify-between gap-3">
               <div>
-                <h1 className="text-2xl font-extrabold text-white tracking-tight">Overview</h1>
+                <h1 className="text-2xl font-extrabold text-white tracking-tight">Today</h1>
                 <p className="mt-1 text-[13px] text-zinc-300">
                   {stats.todayDrills > 0
                     ? `${stats.todayDrills} exercise${stats.todayDrills === 1 ? '' : 's'} done today.`
@@ -407,8 +412,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </div>
             </div>
 
+            {session}
+
             <section aria-label="What to do next" className={loaded ? '' : 'invisible'}>
-              {(() => {
+              {!session && (() => {
                 const Icon = ICON[heroStep.key];
                 return (
                   <button
@@ -426,9 +433,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   </button>
                 );
               })()}
-              <h2 className="text-sm font-bold text-zinc-300 mt-5 mb-1">After that</h2>
+              <h2 className={`text-sm font-bold text-zinc-300 mb-1 ${session ? '' : 'mt-5'}`}>{session ? 'Or practise something else' : 'After that'}</h2>
               <ul className="divide-y divide-white/[0.07]">
-                {otherSteps.map((st) => {
+                {(session ? steps.slice(0, 4) : otherSteps).map((st) => {
                   const Icon = ICON[st.key];
                   return (
                     <li key={st.key}>
@@ -461,7 +468,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   {defaultAccount ? 'Change your chess account' : 'Play on Chess.com or Lichess? (optional)'}
                 </h2>
                 <p className="text-xs text-zinc-400 mt-0.5">
-                  Add your username to see new games here and review losses in one tap. Only public games are read, and you never log in.
+                  Add your username to get a daily session made from your own games, and to review losses in one tap. Only public games are read, and you never log in.
                 </p>
               </div>
               {defaultAccount && (

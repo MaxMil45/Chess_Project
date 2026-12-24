@@ -136,7 +136,7 @@ export const TacticsHub: React.FC<Props> = ({ onNemesisUpdated, onEngineReady, i
         {tab('radar', 'Theme radar', Radar, 'Radar')}
         {tab('motifs', 'Motifs', Zap)}
         {tab('mistakes', 'My mistakes', Flame, 'Mistakes')}
-        <span className="ml-auto hidden md:flex items-center gap-1.5 text-[10px] text-zinc-500">
+        <span className="ml-auto hidden md:flex items-center gap-1.5 text-[11px] text-zinc-500">
           <Crosshair className="w-3 h-3" /> {bank ? `${bank.count.toLocaleString()} Lichess puzzles` : 'Loading puzzles…'}
         </span>
       </div>

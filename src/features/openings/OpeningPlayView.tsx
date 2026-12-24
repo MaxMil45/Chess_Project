@@ -305,9 +305,9 @@ export const OpeningPlayView: React.FC<Props> = ({ active, request, onNemesisUpd
           setFeedback({
             type: 'info',
             text:
-              choice.all.length > 1
+              choice.pool.length > 1
                 ? `Opponent chose ${res.mv.san}${nowName ? ` (${nowName})` : ''} — one of ${choice.pool.length} ${soundOnly ? 'sound ' : ''}book replies.`
-                : `Opponent played ${res.mv.san} (only book move).`,
+                : `Opponent played ${res.mv.san} (the only ${soundOnly && choice.all.length > 1 ? 'sound ' : ''}book move).`,
           });
           sync();
           if (finishIfOver(g)) return;
@@ -1182,7 +1182,7 @@ export const OpeningPlayView: React.FC<Props> = ({ active, request, onNemesisUpd
                         }`}
                       >
                         <span className="font-mono font-bold text-zinc-100 w-12 shrink-0">{r.san}</span>
-                        <span className="text-zinc-400 truncate flex-1">{r.name ?? `${r.size} lines`}</span>
+                        <span className="text-zinc-400 truncate flex-1">{r.name ?? `${r.size} line${r.size === 1 ? '' : 's'}`}</span>
                         <DeltaTag delta={r.delta} />
                       </div>
                     ))}
@@ -1215,7 +1215,7 @@ export const OpeningPlayView: React.FC<Props> = ({ active, request, onNemesisUpd
                           className="w-full flex items-center gap-2 px-2 py-1 rounded-md text-xs bg-[#23221e] border border-white/[0.05] hover:bg-[#2c2b26] disabled:cursor-default cursor-pointer text-left"
                         >
                           <span className="font-mono font-bold text-zinc-100 w-12 shrink-0">{r.san}</span>
-                          <span className="text-zinc-400 truncate flex-1">{r.name ? r.name.n : `${r.size} lines`}</span>
+                          <span className="text-zinc-400 truncate flex-1">{r.name ? r.name.n : `${r.size} line${r.size === 1 ? '' : 's'}`}</span>
                           <DeltaTag delta={r.delta} />
                         </button>
                       ))}

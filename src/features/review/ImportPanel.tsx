@@ -60,6 +60,20 @@ function writeStorage(key: string, value: string): void {
   }
 }
 
+/** Chess.com and Lichess result codes, worded to follow "Won by" / "Lost by" / "Drew by". */
+const HOW: Record<string, string> = {
+  checkmated: 'checkmate',
+  mate: 'checkmate',
+  resigned: 'resignation',
+  resign: 'resignation',
+  outoftime: 'timeout',
+  abandoned: 'abandonment',
+  agreed: 'agreement',
+  insufficient: 'insufficient material',
+  timevsinsufficient: 'timeout with too few pieces',
+  '50move': 'the 50-move rule',
+};
+
 export const ImportPanel: React.FC<Props> = ({
   busy,
   analysedIds,
@@ -312,7 +326,7 @@ export const ImportPanel: React.FC<Props> = ({
                     {done && <CheckCircle2 className="w-3.5 h-3.5 text-[#81b64c] shrink-0 ml-auto" />}
                   </div>
                   <div className="mt-0.5 text-[11px] text-zinc-500 truncate">
-                    {g.result === 'win' ? 'Won' : g.result === 'loss' ? 'Lost' : 'Drew'} by {g.how} •{' '}
+                    {g.result === 'win' ? 'Won' : g.result === 'loss' ? 'Lost' : 'Drew'} by {HOW[g.how] ?? g.how} •{' '}
                     {g.timeClass} • {when(g.endTime)}
                     {g.opening ? ` • ${g.opening}` : ''}
                   </div>

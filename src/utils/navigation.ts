@@ -2,8 +2,6 @@ import type { ActiveTab } from '../types/chess';
 
 const VALID_TABS = new Set<ActiveTab>([
   'dashboard',
-  'more',
-  'overview',
   'train',
   'basics',
   'middlegame',

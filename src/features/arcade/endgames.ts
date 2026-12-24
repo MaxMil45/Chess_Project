@@ -113,7 +113,7 @@ export const LESSONS: Lesson[] = [
     title: 'Hold a draw a pawn down',
     goal: 'hold',
     idea: 'Get your king in front of the pawn, and face their king with one square between you.',
-    how: 'Only one move holds. Step back so that when their king comes forward, you can stand straight opposite it.',
+    how: 'Put your king straight opposite theirs, with one square between. If you can’t yet, go where you can do it next move.',
     fens: ['4k3/8/8/4K3/4P3/8/8/8 b - - 0 1', '8/8/4k3/8/3KP3/8/8/8 b - - 0 1', '8/3k4/8/3KP3/8/8/8/8 b - - 0 1'],
   },
   {

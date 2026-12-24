@@ -61,7 +61,7 @@ export const MyGamesPane: React.FC<{
 
       <div className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="text-xs font-bold uppercase tracking-wider text-zinc-500">Where YOU left your repertoire</div>
+          <div className="text-xs font-bold uppercase tracking-wider text-zinc-500">Where you left your repertoire</div>
           {toSchedule.length > 0 && (
             <button
               onClick={() => {
@@ -84,7 +84,7 @@ export const MyGamesPane: React.FC<{
           report.leaks.slice(0, 8).map((l) => (
             <div key={`${l.ucis.join(' ')}>${l.playedUci}`} className="rounded-xl bg-[#1e1d1a] border border-white/[0.07] p-3.5 space-y-1.5">
               <div className="text-xs text-zinc-200 leading-relaxed">
-                At <strong className="text-white">{l.label}</strong> you played <strong className="text-amber-300">{l.playedSan}</strong>, but your
+                On move {parseInt(l.label, 10)} you played <strong className="text-amber-300">{l.playedSan}</strong>, but your
                 repertoire plays <strong className="text-[#9ad163]">{l.repertoireSan}</strong>.
               </div>
               <div className="text-xs text-zinc-400">
