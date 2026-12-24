@@ -56,18 +56,14 @@ export function detectMoveMotif(fenBefore: string, uci: string): DetectedMotif |
     if (!mv) return null;
     const effectivePiece = mv.promotion ?? mv.piece;
 
-    // 1. Back-rank checkmate or back-rank check trap
+    // 1. Checkmate, on the back rank when the king is really shut in there
     if (after.isCheckmate()) {
-      const enemyKingSq = findKing(after, enemy);
-      if (enemyKingSq) {
-        const [, ky] = sqToXY(enemyKingSq);
-        const backRank = enemy === 'w' ? 0 : 7;
-        if (ky === backRank && (effectivePiece === 'r' || effectivePiece === 'q')) {
-          return {
-            motif: 'Back-Rank Mate',
-            description: `${mv.san} delivers a back-rank checkmate while the enemy king is trapped behind its pawns`,
-          };
-        }
+      const wall = backRankWall(after, enemy);
+      if (wall) {
+        return {
+          motif: 'Back-Rank Mate',
+          description: `${mv.san} delivers a back-rank checkmate while the enemy king is trapped behind its own ${wall}`,
+        };
       }
       return {
         motif: 'Checkmate',
@@ -212,6 +208,23 @@ function findKing(chess: Chess, color: Color): string | null {
     }
   }
   return null;
+}
+
+/**
+ * What shuts a mated king in on its back rank, or null for any other mate. The check has to come along
+ * that rank, and every square in front of the king has to be taken by its own men.
+ */
+function backRankWall(chess: Chess, color: Color): 'pawns' | 'pieces' | null {
+  const king = findKing(chess, color);
+  if (!king) return null;
+  const [kx, ky] = sqToXY(king);
+  if (ky !== (color === 'w' ? 0 : 7)) return null;
+  const checkers = chess.attackers(king as never, color === 'w' ? 'b' : 'w');
+  if (!checkers.some((sq) => sqToXY(sq)[1] === ky)) return null;
+  const front = [-1, 0, 1].flatMap((dx) => xyToSq(kx + dx, ky + (color === 'w' ? 1 : -1)) ?? []);
+  const wall = front.map((sq) => chess.get(sq as never));
+  if (!wall.every((p) => p?.color === color)) return null;
+  return wall.every((p) => p?.type === 'p') ? 'pawns' : 'pieces';
 }
 
 /** Squares geometrically attacked by a single piece sitting on `fromSq` in `chess`. */
