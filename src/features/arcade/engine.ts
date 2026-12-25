@@ -133,7 +133,12 @@ export interface Judgement {
   clear: boolean;
 }
 
-/** A move that gives away this much win chance (0-100) is a clear mistake, whatever the reason. */
+/** Win chance (0-100) a safe move may give away at most. Shared by Quick Check and Today's session. */
+export const SAFE_DROP = 8;
+/** True when a move gives away less than SAFE_DROP of win chance. */
+export const isSafeDrop = (drop: number): boolean => drop < SAFE_DROP;
+
+/** A move that gives away this much win chance (0-100) and material or mate is a clear trap/blunder. */
 export const CLEAR_DROP = 15;
 
 /** `reply` is the opponent's best line after the move. `bestWin` is the mover's win chance before it. */

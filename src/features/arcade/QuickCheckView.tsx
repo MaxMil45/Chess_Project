@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { ArrowLeft, ScanEye } from 'lucide-react';
+import { ArrowLeft, Lightbulb, ScanEye } from 'lucide-react';
 import { ChessBoardStage } from '../../components/board/ChessBoardStage';
 import { useAppStore } from '../../store/useAppStore';
 import { useReviewedGames } from '../review/useReviewedGames';
@@ -98,8 +98,15 @@ const Play: React.FC<{ run: QuickCheckRun; onAgain: () => void; onLeave: () => v
   const board = useRef<HTMLDivElement>(null);
   /** Was the last button pressed with a key? Then focus must follow, because that button is gone. */
   const byKey = useRef(false);
+  /** Stops the second tap of a double-tap on Show me or Skip from pressing Next right away. */
+  const prevPhase = useRef(s.phase);
+  const nextGuardUntil = useRef(0);
   const { phase } = s;
   useEffect(() => {
+    if ((prevPhase.current === 'find' || prevPhase.current === 'judging') && phase === 'done') {
+      nextGuardUntil.current = Date.now() + 400;
+    }
+    prevPhase.current = phase;
     if (!byKey.current) return;
     // The question is focused, never one of its answers.
     if (phase === 'ask') title.current?.focus();
@@ -165,16 +172,34 @@ const Play: React.FC<{ run: QuickCheckRun; onAgain: () => void; onLeave: () => v
               </button>
             </div>
           ) : (
-            <button className={`${primary} w-full py-3.5 text-sm`} onClick={act(() => void run.next())} autoFocus>
+            <button
+              className={`${primary} w-full py-3.5 text-sm`}
+              onClick={act(() => {
+                if (Date.now() < nextGuardUntil.current) return;
+                void run.next();
+              })}
+              autoFocus
+            >
               {run.isLast ? 'See how you did' : 'Next'}
             </button>
           )}
           {c && <p className="text-xs text-zinc-400">{from(c)}</p>}
         </>
       ) : finding ? (
-        <button className={`${btn} w-full py-3.5 text-sm`} onClick={act(() => void run.next())}>
-          Skip
-        </button>
+        <div className="flex gap-2">
+          <button
+            className={`${btn} flex-1 py-3 text-sm`}
+            onClick={act(() => {
+              nextGuardUntil.current = Date.now() + 400;
+              run.showSafe();
+            })}
+          >
+            <Lightbulb className="w-4 h-4" /> Show me
+          </button>
+          <button className={`${btn} flex-1 py-3 text-sm`} onClick={act(() => void run.next())}>
+            Skip
+          </button>
+        </div>
       ) : (
         phase !== 'tap' &&
         phase !== 'win' && (
@@ -188,7 +213,7 @@ const Play: React.FC<{ run: QuickCheckRun; onAgain: () => void; onLeave: () => v
         )
       )}
       <div className="flex items-center gap-3">
-        <button className={`${btn} flex-1`} onClick={onLeave}>
+        <button className={`${btn} flex-1 min-h-[40px]`} onClick={onLeave}>
           Leave
         </button>
         <span aria-hidden="true" className="text-xs text-zinc-400 lg:hidden">
@@ -249,7 +274,7 @@ const Summary: React.FC<{ results: Result[]; onAgain: () => void; onLeave: () =>
           <button className={`${primary} flex-1 py-3 text-sm`} onClick={onAgain}>
             Next run
           </button>
-          <button className={`${btn} flex-1`} onClick={onLeave}>
+          <button className={`${btn} flex-1 min-h-[40px]`} onClick={onLeave}>
             Leave
           </button>
         </div>

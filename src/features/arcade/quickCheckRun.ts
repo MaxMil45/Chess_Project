@@ -374,6 +374,19 @@ export class QuickCheckRun {
     });
   }
 
+  /** Shows a safe move without counting or changing the saved result. */
+  showSafe(): void {
+    const ready = this.ready;
+    if ((this.state.phase !== 'find' && this.state.phase !== 'judging') || !ready) return;
+    const best = ready.best.uciMove;
+    this.backToFind({ tone: 'info', text: `${uciToSan(ready.check.fen, best)} was safe.` });
+    this.set({ phase: 'done' });
+    void this.work(async (stale) => {
+      await wait(this.pace * 1.3);
+      if (!stale()) this.move(best);
+    });
+  }
+
   get isLast(): boolean {
     return this.missed.length === 0 && this.state.number >= this.state.total;
   }

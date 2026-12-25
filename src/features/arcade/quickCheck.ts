@@ -4,7 +4,7 @@ import type { AnalyzedMove, Color, EngineLine, EvalScore, ReviewedGame } from '.
 import { tryMoveUci, uciToSan } from '../../utils/chessHelpers';
 import { outcomeOf, tellWin, type Outcome } from '../session/outcome';
 import { givesAway, rank } from '../session/plan';
-import { CLEAR_DROP, describeWin, judgeMove, lineGain, lineTargets, matesFor, other, PIECE_VALUE, turnOf, winFor, type Search } from './engine';
+import { CLEAR_DROP, describeWin, isSafeDrop, judgeMove, lineGain, lineTargets, matesFor, other, PIECE_VALUE, turnOf, winFor, type Search } from './engine';
 import { positionKey, realGames, type MomentProgress } from './moments';
 
 /** What a player notices about the move first. */
@@ -215,6 +215,22 @@ const LOOK_QUIET = { depth: 16, lines: 3 };
 /** A few positions take the engine far longer than the rest. Another question is quicker than waiting. */
 const LONGEST_MS = 15_000;
 
+function withTimeout<T>(work: Promise<T>, ms: number): Promise<T | null> {
+  return new Promise<T | null>((resolve, reject) => {
+    const timer = setTimeout(() => resolve(null), ms);
+    work.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        clearTimeout(timer);
+        reject(error);
+      }
+    );
+  });
+}
+
 export interface Ready {
   check: Check;
   /** Best play in the position before the move. */
@@ -309,7 +325,7 @@ export function hasSafeMove({ check: c, best }: Ready): boolean {
 export interface SafeVerdict {
   /**
    * 'unsafe': the same test that made the question's move unsafe (`judgeMove`).
-   * 'but': not unsafe, though it costs a little material, or at least CLEAR_DROP of win chance in another way.
+   * 'but': not unsafe, though it costs a little material, or at least SAFE_DROP of win chance in another way.
    */
   kind: 'safe' | 'but' | 'unsafe';
   text: string;
@@ -328,7 +344,11 @@ export async function judgeSafe(ready: Ready, uci: string, search: Search, isCan
   const stop = () => isCancelled() || Date.now() - began > LONGEST_MS;
   // As deep as the question itself was searched, so that both answers can be compared.
   const reply =
-    uci === c.uci ? ready.reply : uci === best.uciMove && best.pv.length > 1 ? afterBest(best) : (await search(fenAfter, LOOK_TRAP.depth, 1, stop))?.[0];
+    uci === c.uci
+      ? ready.reply
+      : uci === best.uciMove && best.pv.length > 1
+        ? afterBest(best)
+        : (await withTimeout(search(fenAfter, LOOK_TRAP.depth, 1, stop), LONGEST_MS))?.[0];
   if (!reply) return null;
   const mover = turnOf(c.fen);
   const { clear, drop, loss } = judgeMove(c.fen, uci, winFor(best, mover), reply);
@@ -336,8 +356,8 @@ export async function judgeSafe(ready: Ready, uci: string, search: Search, isCan
   const verdict = (kind: SafeVerdict['kind'], text: string): SafeVerdict => ({ kind, text, reply: reply.uciMove });
   if (clear) return verdict('unsafe', `${san} is not safe. ${told ? `They play ${told}` : describeWin(fenAfter, reply, other(mover))}`);
   const stronger = uciToSan(c.fen, best.uciMove);
-  if (!reply.uciMove) return verdict(drop >= CLEAR_DROP ? 'but' : 'safe', `${san} is safe, and the game is a draw.${drop >= CLEAR_DROP ? ` You could get more with ${stronger}.` : ''}`);
-  if (drop >= CLEAR_DROP) {
+  if (!reply.uciMove) return verdict(isSafeDrop(drop) ? 'safe' : 'but', `${san} is safe, and the game is a draw.${isSafeDrop(drop) ? '' : ` You could get more with ${stronger}.`}`);
+  if (drop >= CLEAR_DROP || (!isSafeDrop(drop) && loss <= 0)) {
     return verdict('but', `${san} is safe: ${loss > 0 ? 'at most a pawn goes' : 'no piece is lost'}. But it makes your game a lot harder in another way. ${stronger} is stronger.`);
   }
   if (loss > 0) {
