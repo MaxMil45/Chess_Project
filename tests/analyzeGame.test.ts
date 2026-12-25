@@ -30,14 +30,13 @@ const run = (pgn: string, engines: number, extra: Partial<Parameters<typeof anal
   analyzeGame(game(pgn), { depth: 12, isCancelled: () => false, onProgress: () => {}, withEngine: free, engines, ...extra });
 
 describe('analyzeGame', () => {
-  it('gives the same grades however many engines share the work', async () => {
-    for (const pgn of [PGN, LONG]) {
-      const one = await run(pgn, 1);
-      expect(one!.every((m) => m.classification)).toBe(true);
-      for (const n of [2, 3, 8, 20]) expect(await run(pgn, n)).toEqual(one);
-      expect(await run(pgn, 8, { lanes: 1 })).toEqual(one);
-    }
-  });
+  // The engine really runs here, which takes about 5 s on a busy GitHub machine.
+  it.each([['short', PGN], ['long', LONG]])('gives the same grades however many engines share the work (%s game)', async (_, pgn) => {
+    const one = await run(pgn, 1);
+    expect(one!.every((m) => m.classification)).toBe(true);
+    for (const n of [2, 3, 8, 20]) expect(await run(pgn, n)).toEqual(one);
+    expect(await run(pgn, 8, { lanes: 1 })).toEqual(one);
+  }, 20_000);
 
   it('reports every move exactly once while it works', async () => {
     const counts: number[] = [];
