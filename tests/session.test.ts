@@ -308,6 +308,19 @@ describe('solving a position', () => {
     await run.play('g1', 'h1');
     expect(run.state).toMatchObject({ phase: 'you', misses: 1 });
   });
+  it('accepts a safe move only under the shared SAFE_DROP limit', async () => {
+    const safeTask: SolveTask = { ...TASK, goal: 'safe', line: ['b3f7'], story: 'Bxf7+ was safe.' };
+    // +10cp (~50.9%) -> -70cp (~43.6%) is ~7.3 points lost (< 8): accepted.
+    const okSearch: Search = async (fen) => [fen === SAC ? line(10, ['b3f7']) : line(-70, ['a7a6', 'g1h1'])];
+    const ok = await start(okSearch, safeTask);
+    await ok.run.play('g1', 'h1');
+    expect(ok.run.state).toMatchObject({ phase: 'done', solved: true });
+    // +10cp (~50.9%) -> -100cp (~40.9%) is ~10 points lost (>= 8): rejected.
+    const badSearch: Search = async (fen) => [fen === SAC ? line(10, ['b3f7']) : line(-100, ['a7a6', 'g1h1'])];
+    const bad = await start(badSearch, safeTask);
+    await bad.run.play('g1', 'h1');
+    expect(bad.run.state).toMatchObject({ phase: 'you', misses: 1 });
+  });
   it('stops cleanly when the engine fails', async () => {
     const { run } = await start(never);
     await run.play('g1', 'h1');

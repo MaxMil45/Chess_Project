@@ -4,7 +4,7 @@ import type { Color, EngineLine } from '../../types/chess';
 import { explainConsequences } from '../../analysis/consequences';
 import { playMoveSound, tryMoveUci, uciToSan } from '../../utils/chessHelpers';
 import { soundFX } from '../../utils/sound';
-import { judgeMove, winFor, type Search } from '../arcade/engine';
+import { isSafeDrop, judgeMove, winFor, type Search } from '../arcade/engine';
 import type { Note } from '../arcade/match';
 import { outcomeOf, tellWin } from './outcome';
 
@@ -162,7 +162,7 @@ export class SolveRun {
     const drop = winFor(best, color) - winFor(reply, color);
     const own = outcomeOf(fen, [uci, ...reply.pv]);
     // A win has to win something. Shuffling around in a won position does not count.
-    const good = goal === 'safe' ? drop < 8 : drop < 10 && Boolean(own);
+    const good = goal === 'safe' ? isSafeDrop(drop) : drop < 10 && Boolean(own);
     if (good) {
       this.finish(goal === 'safe' ? `${san} is safe too.` : `${san} wins too. The other way: ${this.opts.task.story}`);
       return;

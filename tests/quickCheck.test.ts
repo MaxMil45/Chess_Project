@@ -1,9 +1,9 @@
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { Chess } from 'chess.js';
 import { clearAllLocalData, exportAllData, importAllData } from '../src/db/database';
-import type { Search } from '../src/features/arcade/engine';
+import { CLEAR_DROP, isSafeDrop, SAFE_DROP, type Search } from '../src/features/arcade/engine';
 import { loadProgress, recordAttempt } from '../src/features/arcade/moments';
-import { apart, confirm, findChecks, hasSafeMove, judgeSafe, pickRun, RUN_LENGTH, type Check } from '../src/features/arcade/quickCheck';
+import { apart, confirm, findChecks, hasSafeMove, judgeSafe, pickRun, RUN_LENGTH, type Check, type Ready } from '../src/features/arcade/quickCheck';
 import { QuickCheckRun } from '../src/features/arcade/quickCheckRun';
 import type { AnalyzedMove, Color, EngineLine, ReviewedGame } from '../src/types/chess';
 import { soundFX } from '../src/utils/sound';
@@ -330,6 +330,42 @@ describe('now find a safe one', () => {
     expect(r.state.phase).toBe('judging');
     await r.next();
     expect(r.state).toMatchObject({ phase: 'ask', check: { id: 'b#1' } });
+  });
+  it('uses the shared SAFE_DROP limit between 8 and 15 points of winning chance', async () => {
+    expect(SAFE_DROP).toBe(8);
+    expect(CLEAR_DROP).toBe(15);
+    expect(isSafeDrop(7.9)).toBe(true);
+    expect(isSafeDrop(8)).toBe(false);
+    // +10cp (~50.9%) -> -100cp (~40.9%) is ~10 points lost with no material lost: not 'safe'.
+    const slip = line(-100, ['g8f6', 'h5f3', 'f8e7', 'd2d3']);
+    const slipSearch: Search = async (fen, depth, n, stop) =>
+      fen === QUEEN_OUT ? [BEST] : fen === at('h2h3') ? [slip] : engine(fen, depth, n, stop);
+    const ready = (await confirm(TRAP, slipSearch, never))!;
+    expect(await judgeSafe(ready, 'h2h3', slipSearch, never)).toMatchObject({ kind: 'but', text: expect.stringContaining('Qf3 is stronger') });
+  });
+  it('supports Show me during find and judging without counting or double-triggering', async () => {
+    const { r, saved } = await spotted((fen, ...rest) => (fen === at('b1c3') ? new Promise(() => {}) : judge(fen, ...rest)));
+    r.findSafe();
+    void r.playSafe('b1', 'c3');
+    expect(r.state.phase).toBe('judging');
+    r.showSafe();
+    r.showSafe();
+    expect(r.state).toMatchObject({ phase: 'done', right: true, note: { tone: 'info', text: 'Qf3 was safe.' } });
+    await settle();
+    expect(r.state.lastMove).toEqual(['h5', 'f3']);
+    expect(saved).toEqual([['a#21', true]]);
+    expect(r.state.results).toHaveLength(1);
+  });
+  it('handles promotion and playing as Black in find-a-safe-one', async () => {
+    // Black can promote on a1 or blunder with the rook.
+    const promoFen = '4k3/8/8/8/8/8/p6r/5K2 b - - 0 1';
+    const promoBest = line(-900, ['a2a1q', 'f1e1', 'h2h3']);
+    const promoTrap = move(promoFen, 'h2h1', 21, { winProbDrop: 60, replyPv: ['f1e2', 'a2a1q'] });
+    const blackCheck: Check = { ...TRAP, id: 'blk#1', game: 'blk', color: 'b', fen: promoFen, fenAfter: promoTrap.fenAfter, uci: 'h2h1', san: 'Rh1+' };
+    const blackReady: Ready = { check: blackCheck, best: promoBest, reply: line(100, ['f1e2', 'h1h2']), line: ['f1e2'], story: 'Ke2.', targets: ['h1'] };
+    expect(hasSafeMove(blackReady)).toBe(true);
+    expect(await judgeSafe(blackReady, 'a2a1q', async () => { throw new Error('known best'); }, never)).toMatchObject({ kind: 'safe', text: expect.stringContaining('a1=Q') });
+    expect(await judgeSafe(blackReady, 'a2a1n', async () => [line(-800, ['f1e1'])], never)).toMatchObject({ kind: 'safe', text: expect.stringContaining('a1=N') });
   });
   it('gives no verdict when the engine fails, and goes on', async () => {
     const quiet = console.error;
