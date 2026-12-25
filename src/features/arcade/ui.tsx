@@ -14,10 +14,15 @@ export const primary =
   'px-3 py-2 rounded-lg bg-[#81b64c] hover:bg-[#95c961] text-[#161512] text-xs font-extrabold cursor-pointer transition disabled:opacity-40 disabled:cursor-default flex items-center justify-center gap-1.5';
 
 /** Board on the left (top on a phone), everything else beside it. */
-export const GameLayout: React.FC<{ board: React.ReactNode; children: React.ReactNode }> = ({ board, children }) => (
+/** `fit` shrinks the board on short phones so the buttons under it stay above the bottom bar. */
+export const GameLayout: React.FC<{ board: React.ReactNode; children: React.ReactNode; fit?: boolean }> = ({ board, children, fit }) => (
   <div className="h-full overflow-y-auto bg-[#161512] p-3 sm:p-4 lg:p-8">
     <div className="max-w-5xl mx-auto flex flex-col lg:flex-row gap-4 lg:gap-6">
-      <div className="w-full max-w-[min(56dvh,560px)] lg:max-w-[min(76dvh,620px)] mx-auto lg:mx-0">{board}</div>
+      <div
+        className={`w-full ${fit ? 'max-w-[min(56dvh,560px,max(15rem,calc(100dvh_-_21rem)))]' : 'max-w-[min(56dvh,560px)]'} lg:max-w-[min(76dvh,620px)] mx-auto lg:mx-0`}
+      >
+        {board}
+      </div>
       <div className="w-full lg:flex-1 min-w-0 max-w-[560px] mx-auto space-y-3">{children}</div>
     </div>
   </div>
