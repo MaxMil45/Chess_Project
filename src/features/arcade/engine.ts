@@ -133,6 +133,9 @@ export interface Judgement {
   clear: boolean;
 }
 
+/** A move that gives away this much win chance (0-100) is a clear mistake, whatever the reason. */
+export const CLEAR_DROP = 15;
+
 /** `reply` is the opponent's best line after the move. `bestWin` is the mover's win chance before it. */
 export function judgeMove(fenBefore: string, uci: string, bestWin: number, reply: EngineLine): Judgement {
   const mover = turnOf(fenBefore);
@@ -142,5 +145,5 @@ export function judgeMove(fenBefore: string, uci: string, bestWin: number, reply
   const taken = balance(chess, mover) - before;
   const loss = lineGain(chess.fen(), reply.pv, other(mover)) - taken;
   const drop = Math.max(0, bestWin - winFor(reply, mover));
-  return { drop, loss, clear: drop >= 15 && (loss >= 2 || matesFor(reply, other(mover))) };
+  return { drop, loss, clear: drop >= CLEAR_DROP && (loss >= 2 || matesFor(reply, other(mover))) };
 }

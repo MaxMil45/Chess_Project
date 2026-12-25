@@ -3,7 +3,7 @@ import { Chess } from 'chess.js';
 import { clearAllLocalData, exportAllData, importAllData } from '../src/db/database';
 import type { Search } from '../src/features/arcade/engine';
 import { loadProgress, recordAttempt } from '../src/features/arcade/moments';
-import { apart, confirm, findChecks, pickRun, RUN_LENGTH, type Check } from '../src/features/arcade/quickCheck';
+import { apart, confirm, findChecks, hasSafeMove, judgeSafe, pickRun, RUN_LENGTH, type Check } from '../src/features/arcade/quickCheck';
 import { QuickCheckRun } from '../src/features/arcade/quickCheckRun';
 import type { AnalyzedMove, Color, EngineLine, ReviewedGame } from '../src/types/chess';
 import { soundFX } from '../src/utils/sound';
@@ -245,6 +245,102 @@ describe('playing a run', () => {
     const { r } = await run([TRAP], () => Promise.reject(new Error('gone')));
     console.error = quiet;
     expect(r.state.phase).toBe('error');
+  });
+});
+
+describe('now find a safe one', () => {
+  const BEST = line(10, ['h5f3', 'g8f6', 'b1c3', 'f8e7']);
+  /** What they answer after each move: the queen on f7 is lost too, g4 loses a pawn, h3 drops 25 points and nothing else. */
+  const replies: Record<string, EngineLine> = {
+    h5f7: line(-800, ['e8f7', 'b1c3', 'g8f6', 'd2d4']),
+    b1c3: line(0, ['g8f6', 'h5f3', 'f8e7', 'd2d3']),
+    a2a4: line(-90, ['g8f6', 'h5e2', 'f6e4', 'd2d3', 'e4f6', 'b1c3']),
+    h2h3: line(-300, ['g8f6', 'h5f3', 'f8e7', 'd2d3']),
+  };
+  const at = (uci: string) => move(QUEEN_OUT, uci, 1, {}).fenAfter;
+  const judge: Search = async (fen, depth, n, stop) => {
+    if (fen === QUEEN_OUT) return [BEST];
+    const uci = Object.keys(replies).find((u) => at(u) === fen);
+    return uci ? [replies[uci]] : engine(fen, depth, n, stop);
+  };
+  const spotted = async (search = judge) => {
+    const x = await run([TRAP, { ...SWAP, id: 'b#1', game: 'b' }], search);
+    x.r.answer(true);
+    x.r.tap('e5');
+    return x;
+  };
+
+  it('judges any move with the drill’s own test, and is kind about what is not unsafe', async () => {
+    const ready = (await confirm(TRAP, judge, never))!;
+    expect(hasSafeMove(ready)).toBe(true);
+    expect(await judgeSafe(ready, 'h5f7', judge, never)).toMatchObject({ kind: 'unsafe', text: 'Qxf7+ is not safe. They play Kxf7. They win a queen.' });
+    expect(await judgeSafe(ready, 'b1c3', judge, never)).toMatchObject({ kind: 'safe', text: 'Yes, Nc3 is safe. Their best reply is Nf6, and you lose nothing.' });
+    expect(await judgeSafe(ready, 'a2a4', judge, never)).toMatchObject({ kind: 'but', text: expect.stringContaining('costs a little') });
+    expect(await judgeSafe(ready, 'h2h3', judge, never)).toMatchObject({ kind: 'but', text: expect.stringContaining('Qf3 is stronger') });
+    // The best move and the move in question are known already.
+    const silent: Search = () => Promise.reject(new Error('not needed'));
+    expect(await judgeSafe(ready, 'h5f3', silent, never)).toMatchObject({ kind: 'safe' });
+    expect(await judgeSafe(ready, 'h5e5', silent, never)).toMatchObject({ kind: 'unsafe' });
+    // No answer is no verdict.
+    expect(await judgeSafe(ready, 'b1c3', async () => null, never)).toBeNull();
+  });
+  it('is left out when there is nothing to find', async () => {
+    const ready = (await confirm(TRAP, judge, never))!;
+    expect(hasSafeMove({ ...ready, best: line(-500, ['h5f3', 'c6d4', 'b1c3', 'd4f3', 'g1f3', 'd7d6']) })).toBe(false);
+    expect(hasSafeMove({ ...ready, best: { ...BEST, score: { type: 'mate', value: -3 } } })).toBe(false);
+    expect(hasSafeMove({ ...ready, check: SWAP })).toBe(false);
+    // The king in the corner has one other move at most.
+    const few: Check = { ...TRAP, fen: '7k/8/8/8/8/1q6/8/K7 w - - 0 1', uci: 'a1b1' };
+    expect(hasSafeMove({ ...ready, check: few })).toBe(false);
+  });
+  it('comes after the result, accepts a safe move and changes nothing that is counted', async () => {
+    const { r, saved } = await spotted();
+    expect(r.state).toMatchObject({ phase: 'done', right: true, canFind: true });
+    r.findSafe();
+    expect(r.state).toMatchObject({ phase: 'find', fen: TRAP.fen });
+    await settle();
+    expect(r.state.fen).toBe(TRAP.fen);
+    await r.playSafe('h5', 'f7');
+    expect(r.state).toMatchObject({ phase: 'find', fen: TRAP.fen, help: ['h5'] });
+    await r.playSafe('b1', 'c3');
+    expect(r.state).toMatchObject({ phase: 'done', canFind: false, note: { tone: 'good' } });
+    expect(saved).toEqual([['a#21', true]]);
+    expect(r.state.results).toHaveLength(1);
+    await r.next();
+    expect(r.state).toMatchObject({ check: { id: 'b#1' }, number: 2 });
+  });
+  it('shows a safe move after two unsafe ones, still without counting', async () => {
+    const { r, saved } = await spotted();
+    r.findSafe();
+    await r.playSafe('h5', 'f7');
+    await r.playSafe('h5', 'e5');
+    expect(r.state).toMatchObject({ phase: 'done', right: true, lastMove: ['h5', 'f3'] });
+    expect(r.state.note.text).toContain('Qf3 was safe.');
+    expect(saved).toEqual([['a#21', true]]);
+    r.answer(false);
+    await r.next();
+    r.answer(false);
+    await r.next();
+    expect(r.state.phase).toBe('over');
+  });
+  it('can be skipped at any time, also while the engine is thinking', async () => {
+    const { r } = await spotted((fen, ...rest) => (fen === at('b1c3') ? new Promise(() => {}) : judge(fen, ...rest)));
+    r.findSafe();
+    void r.playSafe('b1', 'c3');
+    expect(r.state.phase).toBe('judging');
+    await r.next();
+    expect(r.state).toMatchObject({ phase: 'ask', check: { id: 'b#1' } });
+  });
+  it('gives no verdict when the engine fails, and goes on', async () => {
+    const quiet = console.error;
+    console.error = () => {};
+    const { r } = await spotted((fen, ...rest) => (fen === at('b1c3') ? Promise.reject(new Error('gone')) : judge(fen, ...rest)));
+    r.findSafe();
+    await r.playSafe('b1', 'c3');
+    console.error = quiet;
+    expect(r.state).toMatchObject({ phase: 'find', fen: TRAP.fen, note: { tone: 'info', text: expect.stringContaining('no verdict') } });
+    await r.next();
+    expect(r.state.phase).toBe('ask');
   });
 });
 
