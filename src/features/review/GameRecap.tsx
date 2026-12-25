@@ -1,13 +1,15 @@
 import React from 'react';
-import { ArrowRight, BookmarkCheck, Eye, RotateCcw } from 'lucide-react';
+import { ArrowRight, BookmarkCheck, Clock, Eye, RotateCcw } from 'lucide-react';
 import type { AnalyzedMove, Color } from '../../types/chess';
 import { nextTimeTip } from '../../analysis/mistakeCoach';
 import { turningMove, turningPoint } from './gameStats';
 import { practiceFor, type PracticeLink } from './nextPractice';
+import { clockSummary, type TimeControl } from './thinkTime';
 
 interface Props {
   moves: AnalyzedMove[];
   userColor: Color;
+  timeControl: TimeControl | null;
   accuracy: number | null;
   opponentAccuracy: number | null;
   mistakeCount: number;
@@ -21,6 +23,7 @@ interface Props {
 export const GameRecap: React.FC<Props> = ({
   moves,
   userColor,
+  timeControl,
   accuracy,
   opponentAccuracy,
   mistakeCount,
@@ -31,6 +34,7 @@ export const GameRecap: React.FC<Props> = ({
 }) => {
   const turning = turningMove(moves, userColor);
   const links = practiceFor(moves, userColor);
+  const clock = clockSummary(moves, userColor, timeControl);
 
   return (
     <section aria-label="Game recap" className="p-4 bg-[#22211d] border-b border-white/[0.07] space-y-3.5">
@@ -66,6 +70,13 @@ export const GameRecap: React.FC<Props> = ({
           <span>
             <b>Next time:</b> {nextTimeTip(turning.tags)}
           </span>
+        </p>
+      )}
+
+      {clock && (
+        <p className="text-sm text-zinc-300 leading-relaxed flex gap-2">
+          <Clock className="w-4 h-4 text-zinc-400 shrink-0 mt-0.5" aria-hidden="true" />
+          <span>{clock}</span>
         </p>
       )}
 

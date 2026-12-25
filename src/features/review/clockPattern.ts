@@ -1,5 +1,6 @@
 import type { ReviewedGame } from '../../types/chess';
 import { isError } from './gameStats';
+import { timeControlOf } from './thinkTime';
 
 /** Minimum sharpness-matched pairs (one quick move and one long think each) to judge a pattern. */
 export const MIN_CLOCK_PAIRS = 30;
@@ -84,11 +85,9 @@ function samples(games: ReviewedGame[]) {
   const groups = new Map<string, Sample>();
   for (const game of games) {
     // Only single-stage sudden death and Fischer clocks have an unambiguous elapsed time here.
-    const tc = game.pgn.match(/^\[TimeControl\s+"(\d+)(?:\+(\d+))?"\]/m);
-    if (!tc) continue;
-    const base = Number(tc[1]);
-    const increment = Number(tc[2] ?? 0);
-    if (base <= 0 || !Number.isFinite(base + increment)) continue;
+    const control = timeControlOf(game.pgn);
+    if (!control) continue;
+    const { base, increment } = control;
     const player = game.userColor === 'w' ? game.white : game.black;
     const key = JSON.stringify([game.source, player.trim().toLowerCase(), base, increment]);
     const lowTime = Math.max(15, base * 0.1);

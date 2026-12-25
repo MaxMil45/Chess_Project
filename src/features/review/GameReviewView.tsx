@@ -47,6 +47,7 @@ import { GameRecap } from './GameRecap';
 import { setPendingReplyLaunch } from '../openings/replyStore';
 import type { PracticeLink } from './nextPractice';
 import { isError, isSerious, summarize, turningMove } from './gameStats';
+import { clockNote, timeControlOf } from './thinkTime';
 import { useReviewedGames } from './useReviewedGames';
 import { metaFromImported, metaFromSaved, saveAnalysis } from './library';
 import {
@@ -612,6 +613,8 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
     return { w, b };
   }, [moves, viewPly]);
 
+  const timeControl = useMemo(() => timeControlOf(game?.pgn ?? ''), [game]);
+
   const boardTurn: Color = displayedFen.split(' ')[1] === 'b' ? 'b' : 'w';
 
   // Bumped on unmount and on every click, so a slow evaluation never pulls the player away later.
@@ -790,6 +793,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
     <GameRecap
       moves={moves}
       userColor={userColor}
+      timeControl={timeControl}
       accuracy={myAcc}
       opponentAccuracy={oppAcc}
       mistakeCount={puzzleMoves.length}
@@ -1261,6 +1265,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
           hasGame={!!game}
           isAtStart={viewPly === 0}
           openingName={opening?.name}
+          clockNote={activeMove && clockNote(moves, viewPly - 1, userColor, timeControl)}
         />
         )}
 

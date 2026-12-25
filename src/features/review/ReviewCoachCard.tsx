@@ -23,6 +23,7 @@ import {
   getClassificationMeta,
 } from '../../engine/moveClassifier';
 import { isError, TAG_LABEL } from './gameStats';
+import { formatClock } from './thinkTime';
 import { nextTimeTip } from '../../analysis/mistakeCoach';
 import { ConsequenceList } from '../../components/training/ConsequenceList';
 import { explainGoodMove } from '../../analysis/positionalCoach';
@@ -33,16 +34,6 @@ const PIECE_GLYPHS: Record<Color, Record<string, string>> = {
   w: { q: '♕', r: '♖', b: '♗', n: '♘', p: '♙' },
   b: { q: '♛', r: '♜', b: '♝', n: '♞', p: '♟' },
 };
-
-export function formatClock(sec?: number): string {
-  if (sec === undefined || !Number.isFinite(sec)) return '';
-  const s = Math.max(0, Math.floor(sec));
-  const hrs = Math.floor(s / 3600);
-  const mins = Math.floor((s % 3600) / 60);
-  const rem = s % 60;
-  if (hrs > 0) return `${hrs}:${String(mins).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
-  return `${mins}:${String(rem).padStart(2, '0')}`;
-}
 
 function computeMaterial(fen: string): {
   capturedByWhite: string[];
@@ -237,6 +228,8 @@ interface ReviewCoachCardProps {
   hasGame: boolean;
   isAtStart: boolean;
   openingName?: string | null;
+  /** How long the player took over this move, when that is worth a look. */
+  clockNote?: string | null;
 }
 
 export const ReviewCoachCard: React.FC<ReviewCoachCardProps> = ({
@@ -258,6 +251,7 @@ export const ReviewCoachCard: React.FC<ReviewCoachCardProps> = ({
   hasGame,
   isAtStart,
   openingName,
+  clockNote,
 }) => {
   const meta = getClassificationMeta(activeMove?.classification);
   const evalText = activeEval ? formatEvalScore(activeEval) : '';
@@ -353,6 +347,12 @@ export const ReviewCoachCard: React.FC<ReviewCoachCardProps> = ({
                     </p>
                   )}
                 </>
+              )}
+              {!bestPreview && clockNote && (
+                <p className="text-[13px] text-[#33312d] leading-snug flex gap-1.5">
+                  <Clock className="w-3.5 h-3.5 text-[#6b675e] shrink-0 mt-0.5" aria-hidden="true" />
+                  <span>{clockNote}</span>
+                </p>
               )}
               {!bestPreview && activeMove && activeMove.color === userColor && isError(activeMove) && (
                 <p className="text-[13px] text-[#33312d] leading-snug flex gap-1.5">
