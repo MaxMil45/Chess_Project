@@ -67,6 +67,7 @@ export class SolveRun {
   private chess: Chess;
   private listeners = new Set<() => void>();
   private disposed = false;
+  private reported = false;
   /** How much of the line has been played. */
   private at = 0;
   private before = new Map<string, EngineLine>();
@@ -229,8 +230,11 @@ export class SolveRun {
 
   /** Plays the rest of the answer on the board. */
   async show(): Promise<void> {
+    if (this.disposed || this.state.phase === 'done') return;
     const { line } = this.opts.task;
     this.set({ phase: 'busy', fen: this.chess.fen(), lastMove: this.lastMove(), danger: [], help: [], note: { tone: 'info', text: 'Watch this…' } });
+    // Record the miss before the animation so skipping or closing mid-line cannot drop it.
+    this.report(false);
     for (; this.at < line.length; this.at++) {
       await wait(this.pace * 1.6);
       if (this.disposed) return;
@@ -247,9 +251,15 @@ export class SolveRun {
     this.end(this.state.misses === 0, text);
   }
 
+  private report(solved: boolean): void {
+    if (this.reported || this.disposed) return;
+    this.reported = true;
+    this.opts.onDone?.(solved);
+  }
+
   private end(solved: boolean, text: string): void {
     if (this.disposed) return;
     this.set({ phase: 'done', fen: this.chess.fen(), lastMove: this.lastMove(), help: [], danger: [], solved, note: { tone: solved ? 'good' : 'info', text } });
-    this.opts.onDone?.(solved);
+    this.report(solved);
   }
 }
