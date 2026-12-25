@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, Crown, Heart, RefreshCcw } from 'lucide-react';
+import { ArrowLeft, Crown, Heart, RefreshCcw, ScanEye } from 'lucide-react';
 import { enginePool } from '../../engine/enginePool';
 import { useAppStore } from '../../store/useAppStore';
 import type { Color } from '../../types/chess';
@@ -11,6 +11,7 @@ import { HistoryLoader } from './HistoryLoader';
 import { MatchGame } from './MatchGame';
 import { findMoments, loadProgress } from './moments';
 import { bestScore, loadQuick, QUICK_MOVES, quickStart, type QuickSeconds, type QuickStart } from './quick';
+import { QuickCheck } from './QuickCheckView';
 import { SecondChance } from './SecondChanceView';
 import { btn, primary } from './ui';
 
@@ -33,6 +34,7 @@ export const ArcadeView: React.FC = () => {
     enginePool.warm(1).catch(() => {});
   }, []);
 
+  if (activeSection === 'check') return <QuickCheck onBack={back} />;
   if (activeSection === 'second') return <SecondChance onBack={back} />;
   if (activeSection === 'endgame') return <EndgameView onBack={back} />;
   if (activeSection === 'flip') return <FullGame onBack={back} />;
@@ -123,6 +125,13 @@ const Hub: React.FC<{ onPick: (id: GameId) => void }> = ({ onPick }) => {
           </span>
           <span className="text-sm text-zinc-200">Learn to finish the job, with positions picked from your own games.</span>
           <span className="text-xs text-zinc-500">{status('endgame')}</span>
+        </button>
+        <button onClick={() => onPick('check')} className={`${card} w-full`}>
+          <span className="flex items-center gap-2 text-base font-extrabold text-white">
+            <ScanEye className="w-5 h-5 text-[#81b64c]" /> Quick Check
+          </span>
+          <span className="text-sm text-zinc-200">Is this move safe? Did they slip? Ten quick looks at your own games.</span>
+          <span className="text-xs text-zinc-500">{status('check')}</span>
         </button>
         <button onClick={() => onPick('second')} className={`${card} w-full`}>
           <span className="flex items-center gap-2 text-base font-extrabold text-white">

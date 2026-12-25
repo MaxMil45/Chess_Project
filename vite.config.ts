@@ -33,7 +33,7 @@ export default defineConfig(({ mode }) => {
             if (item?.type === 'chunk') item.imports.forEach(include);
           }
           // Same screens as TAB_VIEWS. Leave the engine and other lazy tools on demand.
-          const tabs = /^(SessionPlay|TrainingHub|TacticsHub|OpeningsHub|GameReviewView|StatsView|PlaygroundView|SettingsView)$/;
+          const tabs = /^(SessionPlay|TrainingHub|TacticsHub|OpeningsHub|GameReviewView|StatsView|PlaygroundView|ArcadeView|SettingsView)$/;
           for (const [file, item] of Object.entries(bundle)) {
             if (/^assets\/(openingTree|puzzleBank)-.*\.json$/.test(file) ||
                 (item.type === 'chunk' && tabs.test(item.name))) include(file);

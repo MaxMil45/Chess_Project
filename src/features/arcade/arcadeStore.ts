@@ -1,5 +1,5 @@
 /** What the player thought of each Arcade game, kept on this device to help choose between them. */
-export type GameId = 'quick' | 'flip' | 'endgame' | 'second';
+export type GameId = 'quick' | 'flip' | 'endgame' | 'second' | 'check';
 export type Verdict = 'no' | 'maybe' | 'yes';
 export interface GameRecord {
   plays: number;
