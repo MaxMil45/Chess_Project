@@ -25,7 +25,8 @@ import {
 import { computeCurrentStreak, db, getTodayDateKey } from '../../db/database';
 import { replyDueSummary, setPendingReplyLaunch, type DueSummary } from '../openings/replyStore';
 import { CONTENT_COUNTS, PAWN_RACE_CATALOG, SITUATION_CATALOG } from '../../data/catalog';
-import { useAppStore, type AccountSite } from '../../store/useAppStore';
+import { useAppStore, type AccountSite, type DefaultAccount } from '../../store/useAppStore';
+import { checkAccount, firstGamesMessage, isFirstVisit, siteName, type FirstGamesResult } from './firstGames';
 import type { PlanItem } from '../review/progress';
 import type { ImportedGame } from '../review/chesscom';
 import {
@@ -111,6 +112,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [draftSite, setDraftSite] = useState<AccountSite>(() => defaultAccount?.site ?? 'chesscom');
   const [draftUser, setDraftUser] = useState(() => defaultAccount?.username ?? '');
   const [accountError, setAccountError] = useState('');
+  const [checking, setChecking] = useState(false);
+  const [firstResult, setFirstResult] = useState<{ result: FirstGamesResult; account: DefaultAccount } | null>(null);
   const [progression, setProgression] = useState<ProgressionUpdate | null>(() =>
     defaultAccount ? getCachedProgression(defaultAccount) : null
   );
@@ -268,6 +271,28 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     setEditingAccount(false);
   };
 
+  /** First visit: keep the name only once it is known to have games, or when the player asks to. */
+  const findMyGames = async (site: AccountSite = draftSite) => {
+    const candidate = { site, username: draftUser.trim() };
+    setDraftSite(site);
+    if (!isValidAccount(candidate)) {
+      setAccountError(`Enter a valid ${siteName(site)} username.`);
+      return;
+    }
+    setAccountError('');
+    setFirstResult(null);
+    setChecking(true);
+    try {
+      const result = await checkAccount(candidate);
+      if (result.kind === 'ok' || result.kind === 'few') setDefaultAccount(candidate);
+      else setFirstResult({ result, account: candidate });
+    } catch {
+      /* stopped */
+    } finally {
+      setChecking(false);
+    }
+  };
+
   const latestUnreviewedLoss = progression
     ? (progression.newGames.length > 0 ? progression.newGames : progression.recentGames).find(
         (g) => g.result === 'loss' && !analysedIds.has(g.id)
@@ -337,13 +362,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   const firstVisit =
     loaded &&
-    !defaultAccount &&
-    stats.nemesisTotal === 0 &&
-    stats.reviewedCount === 0 &&
-    stats.basicsSolved === 0 &&
-    replyDue.total === 0 &&
-    stats.heatmap.every((d) => d.count === 0) &&
-    stats.tiersMastered + stats.pawnRacesSolved + stats.openingLines + stats.tacticsSolved + stats.middlegameSolved === 0;
+    isFirstVisit({
+      hasAccount: !!defaultAccount,
+      mistakes: stats.nemesisTotal,
+      reviewed: stats.reviewedCount,
+      openingsDue: replyDue.total,
+      activeDays: stats.heatmap.filter((d) => d.count > 0).length,
+      solved: stats.basicsSolved + stats.tiersMastered + stats.pawnRacesSolved + stats.openingLines + stats.tacticsSolved + stats.middlegameSolved,
+    });
 
   const progressRows = [
     { label: 'Beginner guide', value: stats.basicsSolved, total: CONTENT_COUNTS.basics, color: 'bg-emerald-500' },
@@ -359,12 +385,98 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         <BackupReminder hasData={stats.reviewedCount > 0 || stats.nemesisTotal > 0} />
         {firstVisit ? (
           <section aria-labelledby="start-title" className="space-y-3">
-            <div>
-              <h1 id="start-title" className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight text-balance">
-                Where are you with chess?
-              </h1>
-              <p className="mt-1.5 text-sm text-zinc-300">Pick one and start right away. It is free, with no account.</p>
+            <div className="rounded-2xl p-4 sm:p-6 bg-[#81b64c]/[0.12] border border-[#81b64c]/50 space-y-3">
+              <div>
+                <h1 id="start-title" className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight text-balance">
+                  Train on the mistakes from your own games
+                </h1>
+                <p className="mt-1.5 text-sm text-zinc-200">
+                  Enter your Chess.com or Lichess username. Your recent games become a 10-minute session, made from the moves you missed. Only public games are read, and you never log in.
+                </p>
+              </div>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void findMyGames();
+                }}
+                className="flex flex-wrap items-center gap-2"
+              >
+                <div className="flex rounded-lg bg-[#161512] p-0.5 border border-white/[0.08]">
+                  {(['chesscom', 'lichess'] as const).map((s) => (
+                    <button
+                      key={s}
+                      type="button"
+                      aria-pressed={draftSite === s}
+                      onClick={() => setDraftSite(s)}
+                      className={`px-3 py-2 rounded-md text-sm font-bold cursor-pointer transition ${
+                        draftSite === s ? 'bg-[#81b64c] text-[#161512]' : 'text-zinc-400 hover:text-zinc-200'
+                      }`}
+                    >
+                      {siteName(s)}
+                    </button>
+                  ))}
+                </div>
+                <input
+                  value={draftUser}
+                  onChange={(e) => setDraftUser(e.target.value)}
+                  aria-label={`Your ${siteName(draftSite)} username`}
+                  placeholder={`Your ${siteName(draftSite)} username`}
+                  spellCheck={false}
+                  autoCapitalize="off"
+                  autoComplete="username"
+                  className="w-full sm:w-auto sm:flex-1 min-w-0 sm:min-w-[200px] rounded-xl bg-[#161512] border border-white/10 px-3 py-2.5 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-[#81b64c]"
+                />
+                <button
+                  type="submit"
+                  disabled={checking}
+                  className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-[#81b64c] hover:bg-[#95c961] disabled:opacity-60 text-[#161512] text-sm font-extrabold flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  {checking ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> : <ArrowRight className="w-4 h-4" aria-hidden="true" />}
+                  {checking ? 'Looking for your games…' : 'Find my games'}
+                </button>
+              </form>
+              <div aria-live="polite">
+                {accountError && <p className="text-sm text-rose-300">{accountError}</p>}
+                {firstResult && (
+                  <div className="rounded-xl bg-[#161512] border border-amber-300/25 px-3.5 py-3 space-y-2.5">
+                    <p className="text-sm text-amber-100 flex gap-2">
+                      <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" aria-hidden="true" />
+                      <span>{firstGamesMessage(firstResult.result, firstResult.account)}</span>
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      {firstResult.result.kind === 'not-found' && (
+                        <button
+                          type="button"
+                          onClick={() => void findMyGames(firstResult.account.site === 'lichess' ? 'chesscom' : 'lichess')}
+                          className="px-3 py-2 rounded-lg bg-[#2c2a26] hover:bg-[#383631] text-zinc-100 text-xs font-bold cursor-pointer"
+                        >
+                          Look on {firstResult.account.site === 'lichess' ? 'Chess.com' : 'Lichess'} instead
+                        </button>
+                      )}
+                      {(firstResult.result.kind === 'offline' || firstResult.result.kind === 'error') && (
+                        <button
+                          type="button"
+                          onClick={() => void findMyGames(firstResult.account.site)}
+                          className="px-3 py-2 rounded-lg bg-[#2c2a26] hover:bg-[#383631] text-zinc-100 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <RefreshCw className="w-3.5 h-3.5 text-[#81b64c]" aria-hidden="true" /> Try again
+                        </button>
+                      )}
+                      {firstResult.result.kind === 'none' && (
+                        <button
+                          type="button"
+                          onClick={() => setDefaultAccount(firstResult.account)}
+                          className="px-3 py-2 rounded-lg bg-[#2c2a26] hover:bg-[#383631] text-zinc-100 text-xs font-bold cursor-pointer"
+                        >
+                          Keep this name for when I have played
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
+            <h2 className="text-sm font-bold text-zinc-300 pt-2">No account, or want something else first?</h2>
             <div className="grid gap-2.5 md:grid-cols-3">
               {(
                 [
@@ -372,15 +484,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   { tab: 'tactics', icon: Zap, title: 'I know the rules', text: 'Solve puzzles that adjust to your level as you go.' },
                   { tab: 'review', icon: FileSearch, title: 'I just lost a game', text: 'Load it from Chess.com, Lichess or a PGN and see where it turned.' },
                 ] as const
-              ).map(({ tab, icon: Icon, title, text }, i) => (
+              ).map(({ tab, icon: Icon, title, text }) => (
                 <button
                   key={tab}
                   onClick={() => setActiveTab(tab)}
-                  className={`text-left rounded-2xl p-4 sm:p-5 flex md:flex-col gap-4 cursor-pointer transition border ${
-                    i === 0
-                      ? 'bg-[#81b64c]/[0.12] hover:bg-[#81b64c]/[0.18] border-[#81b64c]/50'
-                      : 'bg-[#1e1d1a] hover:bg-[#262522] border-white/[0.08]'
-                  }`}
+                  className="text-left rounded-2xl p-4 sm:p-5 flex md:flex-col gap-4 cursor-pointer transition border bg-[#1e1d1a] hover:bg-[#262522] border-white/[0.08]"
                 >
                   <Icon className="w-7 h-7 text-[#9ad163] shrink-0" aria-hidden="true" />
                   <span>
@@ -459,7 +567,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         )}
 
         {/* Personal Account Progression Hub */}
-        {!defaultAccount || editingAccount ? (
+        {firstVisit ? null : !defaultAccount || editingAccount ? (
           <div className="rounded-2xl bg-[#1e1d1a] border border-white/[0.07] p-4 sm:p-5 space-y-3">
             <div className="flex items-start justify-between gap-3 flex-wrap">
               <div>

@@ -118,7 +118,7 @@ export async function fetchLichessGames(
   }
 
   if (!res) throw new ChessComError('Could not reach Lichess. Check your internet connection and try again.');
-  if (res.status === 404) throw new ChessComError('No Lichess player with that username.');
+  if (res.status === 404) throw new ChessComError('No Lichess player with that username.', 404);
   if (res.status === 429) throw new ChessComError('Lichess is rate limiting requests. Wait a minute and retry.');
   if (!res.ok) throw new ChessComError(`Lichess returned an error (${res.status}).`);
 
