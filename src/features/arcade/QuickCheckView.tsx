@@ -145,7 +145,7 @@ const Play: React.FC<{ run: QuickCheckRun; onAgain: () => void; onLeave: () => v
       }
     >
       {/* On a phone the note below says it all, so this is only read aloud there. */}
-      <div className="sr-only lg:not-sr-only lg:flex items-baseline justify-between gap-3">
+      <div className="max-lg:sr-only flex items-baseline justify-between gap-3">
         <h1 ref={title} tabIndex={-1} className="text-base font-extrabold text-white outline-none">
           {!c ? 'Quick Check' : c.kind === 'safe' ? 'Is this safe?' : 'Did they slip?'}
         </h1>
