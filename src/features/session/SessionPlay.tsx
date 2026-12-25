@@ -257,6 +257,7 @@ const Screen: React.FC<{ head: React.ReactNode; part: string; about: string; col
   const { boardTheme } = useAppStore();
   return (
     <GameLayout
+      fit
       board={
         <div className="space-y-2">
           <div className="lg:hidden">{head}</div>

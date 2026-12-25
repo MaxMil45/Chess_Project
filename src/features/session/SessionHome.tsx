@@ -12,14 +12,13 @@ import { stopSync, subscribeSync, syncGames, syncState } from './gameSync';
 import { PATTERNS } from './outcome';
 import { findOwn, loadSessions, pickReturns, planSession, stepFen, trend, type SessionPlan, type Trend } from './plan';
 
-/** With fewer games than this the first session would be mostly generic puzzles. */
-const ENOUGH_GAMES = 5;
+import { ENOUGH_GAMES } from '../dashboard/firstGames';
 
 const sameDay = (a: number, b: number) => new Date(a).toDateString() === new Date(b).toDateString();
 
 /** Today: the session from the player's own games on top of the usual overview. */
 export const SessionHome: React.FC<Omit<DashboardViewProps, 'session'> & { onNemesisUpdated: () => void }> = ({ onNemesisUpdated, ...props }) => {
-  const { defaultAccount } = useAppStore();
+  const { defaultAccount, setActiveTab } = useAppStore();
   const saved = useReviewedGames();
   const sync = useSyncExternalStore(subscribeSync, syncState);
   const [playing, setPlaying] = useState<{ n: number; plan: SessionPlan } | null>(null);
@@ -113,6 +112,19 @@ export const SessionHome: React.FC<Omit<DashboardViewProps, 'session'> & { onNem
         <button className={`${doneToday ? btn : primary} w-full py-3.5 text-base`} disabled={reading} onClick={() => begin(plan)}>
           {reading ? `${sync.done} of ${sync.total || '…'} games read` : doneToday ? 'Another session' : 'Start'}
         </button>
+        {reading && (
+          <p className="text-[13px] text-zinc-300">
+            Reading carries on while you do something else.{' '}
+            <button className="font-bold text-zinc-100 hover:text-white underline underline-offset-2 cursor-pointer" onClick={() => setActiveTab('tactics')}>
+              Solve puzzles while you wait
+            </button>
+          </p>
+        )}
+        {defaultAccount && !sync.running && !sync.error && saved.length > 0 && saved.length < ENOUGH_GAMES && (
+          <p className="text-[13px] text-zinc-300">
+            Only {saved.length} of your games so far, so today is mostly puzzles. Each game you play adds moments of your own.
+          </p>
+        )}
         {!reading && plan.steps.some((s) => s.kind !== 'puzzle') && (
           <ol className="text-[13px] text-zinc-300 space-y-0.5 list-decimal pl-5">
             {back > 0 && <li>{back === 1 ? 'A mistake' : `${back} mistakes`} from before: do you see it now?</li>}
