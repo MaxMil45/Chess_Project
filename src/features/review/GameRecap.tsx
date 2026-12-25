@@ -5,6 +5,7 @@ import { nextTimeTip } from '../../analysis/mistakeCoach';
 import { turningMove, turningPoint } from './gameStats';
 import { practiceFor, type PracticeLink } from './nextPractice';
 import { clockSummary, type TimeControl } from './thinkTime';
+import type { TurnGuessResult } from './turnGuess';
 
 interface Props {
   moves: AnalyzedMove[];
@@ -14,6 +15,7 @@ interface Props {
   opponentAccuracy: number | null;
   mistakeCount: number;
   savedCount: number;
+  turnGuess?: TurnGuessResult | null;
   onRetry: () => void;
   onStepThrough: () => void;
   onPractice: (link: PracticeLink) => void;
@@ -28,6 +30,7 @@ export const GameRecap: React.FC<Props> = ({
   opponentAccuracy,
   mistakeCount,
   savedCount,
+  turnGuess = null,
   onRetry,
   onStepThrough,
   onPractice,
@@ -55,6 +58,20 @@ export const GameRecap: React.FC<Props> = ({
             </span>
           )}
         </div>
+        {turning && turnGuess && (
+          <p
+            role="status"
+            className={`text-xs font-bold mt-1 ${
+              turnGuess.kind === 'exact'
+                ? 'text-[#9ad163]'
+                : turnGuess.kind === 'close'
+                ? 'text-amber-300'
+                : 'text-zinc-300'
+            }`}
+          >
+            {turnGuess.text}
+          </p>
+        )}
         <p className="text-sm text-zinc-200 leading-relaxed mt-1.5">
           {turningPoint(moves, userColor) ??
             (mistakeCount > 0

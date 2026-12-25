@@ -9,6 +9,8 @@ interface MoveListPanelProps {
   onSelectPly: (ply: number) => void;
   className?: string;
   emptyText?: string;
+  /** Hides move marks, colors, and tooltips while the player guesses the turning point. */
+  hideAnalysis?: boolean;
 }
 
 const BADGE_IN_LIST = new Set([
@@ -28,6 +30,7 @@ export const MoveListPanel: React.FC<MoveListPanelProps> = ({
   onSelectPly,
   className = '',
   emptyText = 'Moves will appear here...',
+  hideAnalysis = false,
 }) => {
   const activeRef = useRef<HTMLButtonElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -68,8 +71,10 @@ export const MoveListPanel: React.FC<MoveListPanelProps> = ({
                 if (!mv) return <div key={`empty-${idx}`} />;
                 const isSelected = activePly === mv.ply;
                 const meta = getClassificationMeta(mv.classification);
-                const showIcon = mv.classification && BADGE_IN_LIST.has(mv.classification) && meta.symbol;
+                const showIcon =
+                  !hideAnalysis && mv.classification && BADGE_IN_LIST.has(mv.classification) && meta.symbol;
                 const isErr =
+                  !hideAnalysis &&
                   mv.classification &&
                   ['inaccuracy', 'mistake', 'blunder', 'miss'].includes(mv.classification);
                 return (
@@ -78,7 +83,9 @@ export const MoveListPanel: React.FC<MoveListPanelProps> = ({
                     ref={isSelected ? activeRef : null}
                     onClick={() => onSelectPly(mv.ply)}
                     title={
-                      mv.bestMoveSan && isErr
+                      hideAnalysis
+                        ? undefined
+                        : mv.bestMoveSan && isErr
                         ? `${meta.label} (-${Math.round(mv.winProbDrop ?? 0)}% win) • Best: ${mv.bestMoveSan}`
                         : meta.label || undefined
                     }
@@ -101,6 +108,7 @@ export const MoveListPanel: React.FC<MoveListPanelProps> = ({
                     <span
                       className="font-semibold truncate"
                       style={
+                        !hideAnalysis &&
                         !isSelected &&
                         mv.classification &&
                         ['brilliant', 'great', 'miss', 'blunder', 'mistake'].includes(mv.classification)
