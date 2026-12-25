@@ -6,7 +6,7 @@ import { outcomeOf, patternOf, PATTERNS, pieceList, prize, tellWin } from '../sr
 import { findOwn, measure, pickReturns, planSession, stayed, stepFen, tallyReturns, trend, type Found, type Step } from '../src/features/session/plan';
 import { puzzleTask } from '../src/features/session/puzzleTask';
 import { recallTask } from '../src/features/session/recall';
-import { SolveRun, type SolveTask } from '../src/features/session/solveRun';
+import { reasonAgainst, SolveRun, type SolveTask } from '../src/features/session/solveRun';
 import { passTurn, threatOf } from '../src/features/session/threat';
 import { THEME_INFO } from '../src/data/puzzleBank';
 import type { AnalyzedMove, EngineLine, NemesisCard, ReviewedGame } from '../src/types/chess';
@@ -231,6 +231,23 @@ describe('mistakes that come back', () => {
     expect(tallyReturns(steps, [true])).toEqual({});
     const row = { mode: 'session' as const, at: 1, score: 1, of: 1, pattern: 'fork' as const };
     expect(stayed([row, { ...row, rested: { right: 1, of: 2 } }])).toEqual({ right: 1, of: 2 });
+  });
+});
+
+describe('why a move was wrong', () => {
+  const LOOSE = '3r2k1/5ppp/8/8/3B4/5N2/5PPP/6K1 w - - 0 1';
+  it('gives the reason only when the reply proves it', () => {
+    expect(reasonAgainst(LOOSE, 'f3h4', ['d8d4', 'g2g3'])).toBe('Nh4: The knight was guarding your bishop on d4.');
+    expect(reasonAgainst(LOOSE, 'f3h4', ['h7h6', 'h4f3'])).toBeNull();
+  });
+  it('shows it with the punishment, and never the better move', async () => {
+    const task: SolveTask = { color: 'w', fen: LOOSE, lead: [], line: ['d4e3'], goal: 'safe', story: 'Be3 was the safe move.' };
+    const search: Search = async (fen) => [fen === LOOSE ? line(150, ['d4e3']) : line(-400, ['d8d4', 'g2g3'])];
+    const { run } = await start(search, task);
+    await run.play('f3', 'h4');
+    expect(run.state.note.text).toContain('guarding your bishop on d4');
+    expect(run.state.note.text).toContain('They play Rxd4');
+    expect(run.state.note.text).not.toContain('Be3');
   });
 });
 

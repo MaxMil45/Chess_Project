@@ -1,6 +1,7 @@
 /** One position to solve: find the win (or the safe move), play it out, and see why when it goes wrong. */
 import { Chess } from 'chess.js';
 import type { Color, EngineLine } from '../../types/chess';
+import { explainConsequences } from '../../analysis/consequences';
 import { playMoveSound, tryMoveUci, uciToSan } from '../../utils/chessHelpers';
 import { soundFX } from '../../utils/sound';
 import { judgeMove, winFor, type Search } from '../arcade/engine';
@@ -46,6 +47,20 @@ const DEPTH = 13;
 const TRIES = 3;
 const wait = (ms: number) => (ms > 0 ? new Promise<void>((r) => setTimeout(r, ms)) : Promise.resolve());
 const ends = (uci: string): [string, string] => [uci.slice(0, 2), uci.slice(2, 4)];
+
+/** Longer explanations need more than their first sentence to make sense. */
+const SHORT = 130;
+
+/**
+ * What the move leaves behind, in one sentence: more pushes the buttons off a phone screen. Only when the engine's reply really goes there:
+ * a weakness that nobody uses is not why the move was wrong. Says nothing about the better move.
+ */
+export function reasonAgainst(fen: string, uci: string, replyPv: string[]): string | null {
+  const theirs = [replyPv[0], replyPv[2]].filter(Boolean);
+  const { risks } = explainConsequences({ fen, playedUci: uci, replyPv });
+  const risk = risks.find((r) => r.text.length <= SHORT && theirs.some((m) => r.arrows.some(([from, to]) => m === `${from}${to}`)));
+  return risk ? `${uciToSan(fen, uci)}: ${risk.text.split('. ')[0].replace(/\.?$/, '.')}` : null;
+}
 
 export class SolveRun {
   state: SolveState;
@@ -160,10 +175,13 @@ export class SolveRun {
     const { goal } = this.opts.task;
     const misses = this.state.misses + 1;
     const punished = judgeMove(fen, uci, bestWin, reply).clear;
+    const reason = goal === 'safe' || punished ? reasonAgainst(fen, uci, reply.pv) : null;
     const why = punished
-      ? `${san} loses something. They play ${tellWin(this.chess.fen(), reply.pv, 'they') || uciToSan(this.chess.fen(), reply.uciMove)}`
+      ? reason
+        ? `${reason} They play ${tellWin(this.chess.fen(), reply.pv, 'they') || `${uciToSan(this.chess.fen(), reply.uciMove)}.`}`
+        : `${san} loses something. They play ${tellWin(this.chess.fen(), reply.pv, 'they') || uciToSan(this.chess.fen(), reply.uciMove)}`
       : goal === 'safe'
-        ? `${san} gives up too much.`
+        ? reason ?? `${san} gives up too much.`
         : `${san} is playable, but there is more here.`;
     this.set({ misses, note: { tone: 'bad', text: why } });
     await wait(this.pace * 1.5);
