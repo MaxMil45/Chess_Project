@@ -1,11 +1,11 @@
 /** One run of Quick Check: ask, answer, see it on the board. Questions are checked again before they are shown. */
 import { Chess, type Move } from 'chess.js';
-import { playMoveSound, tryMoveUci } from '../../utils/chessHelpers';
+import { playMoveSound, tryMoveUci, uciToSan } from '../../utils/chessHelpers';
 import { soundFX } from '../../utils/sound';
 import { outcomeOf, tellWin } from '../session/outcome';
 import { winFor, type Search } from './engine';
 import type { Note } from './match';
-import { confirm, type Check, type PickedRun, type Ready } from './quickCheck';
+import { confirm, hasSafeMove, judgeSafe, type Check, type PickedRun, type Ready, type SafeVerdict } from './quickCheck';
 import { trailOf, type Trail } from './trail';
 
 export interface Result {
@@ -14,8 +14,11 @@ export interface Result {
 }
 
 export interface QuickState {
-  /** 'tap': find the piece at risk. 'win': play the winning move. */
-  phase: 'loading' | 'intro' | 'ask' | 'busy' | 'tap' | 'win' | 'done' | 'over' | 'error';
+  /**
+   * 'tap': find the piece at risk. 'win': play the winning move.
+   * 'find': play a safe move instead, after the result has been counted. 'judging': that move is being checked.
+   */
+  phase: 'loading' | 'intro' | 'ask' | 'busy' | 'tap' | 'win' | 'done' | 'find' | 'judging' | 'over' | 'error';
   check: Check | null;
   /** Asked for the second time, after everything else. */
   again: boolean;
@@ -29,6 +32,8 @@ export interface QuickState {
   danger: string[];
   help: string[];
   right: boolean | null;
+  /** The player may now look for a safe move in the same position. */
+  canFind: boolean;
   /** First answers only. */
   results: Result[];
 }
@@ -78,6 +83,7 @@ export class QuickCheckRun {
       danger: [],
       help: [],
       right: null,
+      canFind: false,
       results: [],
     };
     this.next_ = this.prepare();
@@ -141,8 +147,8 @@ export class QuickCheckRun {
   }
 
   next(): Promise<void> {
-    if (this.state.phase !== 'loading' && this.state.phase !== 'done') return Promise.resolve();
-    this.set({ phase: 'loading', arrow: null, danger: [], help: [], right: null, note: { tone: 'info', text: 'Getting the next position…' } });
+    if (!['loading', 'done', 'find', 'judging'].includes(this.state.phase)) return Promise.resolve();
+    this.set({ phase: 'loading', arrow: null, danger: [], help: [], right: null, canFind: false, note: { tone: 'info', text: 'Getting the next position…' } });
     return this.work(async (stale) => {
       let ready = this.state.again ? null : await this.next_;
       if (stale()) return;
@@ -292,7 +298,7 @@ export class QuickCheckRun {
       if (!right) this.missed.push(ready);
       this.set({ results: [...this.state.results, { ready, right }] });
     }
-    this.set({ phase: 'done', right, help: [], note: { tone: right ? 'good' : 'bad', text } });
+    this.set({ phase: 'done', right, canFind: right && hasSafeMove(ready), help: [], note: { tone: right ? 'good' : 'bad', text } });
     return this.work(async (stale) => {
       const moves = line ?? [...(this.chess.history().length === 0 ? [c.uci] : []), ...ready.line];
       for (const uci of moves) {
@@ -302,6 +308,69 @@ export class QuickCheckRun {
         this.set({ arrow: null, danger: [] });
         if (!this.move(uci)) return;
       }
+    });
+  }
+
+  // ───────── now find a safe one ─────────
+
+  /** An extra after the result. Nothing in it is counted or saved, and `next` skips it at any time. */
+  findSafe(): void {
+    if (this.state.phase !== 'done' || !this.state.canFind) return;
+    this.token++; // stops the moves still being shown
+    this.misses = 0;
+    this.backToFind({ tone: 'info', text: 'Now find a safe one. Play any move that loses nothing.' });
+  }
+
+  private backToFind(note: Note, help: string[] = []): void {
+    const c = this.ready!.check;
+    const last = c.lead.at(-1)?.uci;
+    this.chess = new Chess(c.fen);
+    this.set({ phase: 'find', canFind: false, fen: c.fen, lastMove: last ? ends(last) : null, arrow: null, danger: [], help, note });
+  }
+
+  playSafe(from: string, to: string, promotion?: string): Promise<void> {
+    const ready = this.ready;
+    if (this.state.phase !== 'find' || !ready) return Promise.resolve();
+    const uci = `${from}${to}${promotion?.toLowerCase() ?? ''}`;
+    const mv = this.move(uci);
+    if (!mv) return Promise.resolve();
+    this.set({ phase: 'judging', help: [], note: { tone: 'info', text: 'Checking…' } });
+    return this.work(async (stale) => {
+      let verdict: SafeVerdict | null = null;
+      try {
+        verdict = await judgeSafe(ready, uci, this.opts.search, stale);
+      } catch (error) {
+        if (!stale()) console.error('Quick Check could not judge a move:', error);
+      }
+      if (stale()) return;
+      if (!verdict) {
+        this.backToFind({ tone: 'info', text: `The engine could not finish checking ${mv.san}, so there is no verdict. Try again, or skip this.` });
+        return;
+      }
+      const { kind, text, reply } = verdict;
+      if (kind !== 'unsafe') {
+        soundFX.playSuccess();
+        this.set({ phase: 'done', note: { tone: kind === 'safe' ? 'good' : 'info', text } });
+        await wait(this.pace * 1.3);
+        if (!stale() && reply) this.move(reply);
+        return;
+      }
+      soundFX.playError();
+      this.set({ note: { tone: 'bad', text } });
+      await wait(this.pace);
+      if (stale()) return;
+      if (reply) this.move(reply);
+      await wait(this.pace * 3);
+      if (stale()) return;
+      const { uciMove: best } = ready.best;
+      if (++this.misses < MISSES) {
+        this.backToFind({ tone: 'bad', text: `${text} Try again: the piece on the green square has a safe move.` }, [best.slice(0, 2)]);
+        return;
+      }
+      this.backToFind({ tone: 'info', text: `${text} ${uciToSan(ready.check.fen, best)} was safe.` });
+      this.set({ phase: 'done' });
+      await wait(this.pace * 1.3);
+      if (!stale()) this.move(best);
     });
   }
 

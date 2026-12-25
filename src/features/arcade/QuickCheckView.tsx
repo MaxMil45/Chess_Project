@@ -103,7 +103,7 @@ const Play: React.FC<{ run: QuickCheckRun; onAgain: () => void; onLeave: () => v
     if (!byKey.current) return;
     // The question is focused, never one of its answers.
     if (phase === 'ask') title.current?.focus();
-    if (phase === 'tap' || phase === 'win') board.current?.querySelector<HTMLElement>('[aria-roledescription="chess board"]')?.focus();
+    if (phase === 'tap' || phase === 'win' || phase === 'find') board.current?.querySelector<HTMLElement>('[aria-roledescription="chess board"]')?.focus();
   }, [phase]);
   const over = phase === 'over';
   useEffect(() => {
@@ -116,6 +116,7 @@ const Play: React.FC<{ run: QuickCheckRun; onAgain: () => void; onLeave: () => v
     byKey.current = e.detail === 0;
     fn();
   };
+  const finding = phase === 'find' || phase === 'judging';
   const count = s.again ? 'Once more' : s.number > 0 ? `${s.number} of ${s.total}` : '';
   const answers = c?.kind === 'slip' ? ['Nothing there', 'I can win something'] : ['Safe', 'Not safe'];
   return (
@@ -132,13 +133,13 @@ const Play: React.FC<{ run: QuickCheckRun; onAgain: () => void; onLeave: () => v
             canLookBack={phase === 'ask' || phase === 'done'}
             stage={{
               fen: s.fen,
-              interactive: phase === 'win',
+              interactive: phase === 'win' || phase === 'find',
               allowedColor: c?.color ?? 'both',
               lastMove: s.lastMove,
               customArrows: s.arrow ? [{ from: s.arrow[0], to: s.arrow[1], color: SKY }] : [],
               highlightedSquares: squares(s.danger, s.help),
               onSquareClick: phase === 'tap' ? (sq) => run.tap(sq) : undefined,
-              onMove: (a, b, promotion) => void run.play(a, b, promotion),
+              onMove: (a, b, promotion) => void (phase === 'find' ? run.playSafe(a, b, promotion) : run.play(a, b, promotion)),
             }}
           />
         </div>
@@ -147,18 +148,33 @@ const Play: React.FC<{ run: QuickCheckRun; onAgain: () => void; onLeave: () => v
       {/* On a phone the note below says it all, so this is only read aloud there. */}
       <div className="max-lg:sr-only flex items-baseline justify-between gap-3">
         <h1 ref={title} tabIndex={-1} className="text-base font-extrabold text-white outline-none">
-          {!c ? 'Quick Check' : c.kind === 'safe' ? 'Is this safe?' : 'Did they slip?'}
+          {!c ? 'Quick Check' : finding ? 'Find a safe move' : c.kind === 'safe' ? 'Is this safe?' : 'Did they slip?'}
         </h1>
         <span className="text-xs text-zinc-400 shrink-0">{count}</span>
       </div>
       <NoteBox note={s.note} />
       {phase === 'done' ? (
         <>
-          <button className={`${primary} w-full py-3.5 text-sm`} onClick={act(() => void run.next())} autoFocus>
-            {run.isLast ? 'See how you did' : 'Next'}
-          </button>
+          {s.canFind ? (
+            <div className="grid grid-cols-[2fr_1fr] gap-2">
+              <button className={`${primary} py-3.5 text-sm`} onClick={act(() => run.findSafe())} autoFocus>
+                Now find a safe one
+              </button>
+              <button className={`${btn} py-3.5 text-sm`} onClick={act(() => void run.next())}>
+                Skip
+              </button>
+            </div>
+          ) : (
+            <button className={`${primary} w-full py-3.5 text-sm`} onClick={act(() => void run.next())} autoFocus>
+              {run.isLast ? 'See how you did' : 'Next'}
+            </button>
+          )}
           {c && <p className="text-xs text-zinc-400">{from(c)}</p>}
         </>
+      ) : finding ? (
+        <button className={`${btn} w-full py-3.5 text-sm`} onClick={act(() => void run.next())}>
+          Skip
+        </button>
       ) : (
         phase !== 'tap' &&
         phase !== 'win' && (

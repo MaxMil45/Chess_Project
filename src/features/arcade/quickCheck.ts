@@ -4,7 +4,7 @@ import type { AnalyzedMove, Color, EngineLine, EvalScore, ReviewedGame } from '.
 import { tryMoveUci, uciToSan } from '../../utils/chessHelpers';
 import { outcomeOf, tellWin, type Outcome } from '../session/outcome';
 import { givesAway, rank } from '../session/plan';
-import { judgeMove, lineGain, lineTargets, matesFor, other, PIECE_VALUE, turnOf, winFor, type Search } from './engine';
+import { CLEAR_DROP, describeWin, judgeMove, lineGain, lineTargets, matesFor, other, PIECE_VALUE, turnOf, winFor, type Search } from './engine';
 import { positionKey, realGames, type MomentProgress } from './moments';
 
 /** What a player notices about the move first. */
@@ -217,6 +217,8 @@ const LONGEST_MS = 15_000;
 
 export interface Ready {
   check: Check;
+  /** Best play in the position before the move. */
+  best: EngineLine;
   /** Best play for the side that may win something. */
   reply: EngineLine;
   /** Moves to show on the board after the question's move. */
@@ -257,7 +259,7 @@ export async function confirm(c: Check, search: Search, isCancelled: () => boole
     if (!worthIt(o)) return null;
     const targets = lineTargets(c.fenAfter, { ...reply, pv: pv.slice(0, o.plies) }, other(mover));
     if (c.kind === 'safe' && targets.length === 0) return null;
-    return { check: c, reply, line: pv.slice(0, o.plies), story: tellWin(c.fenAfter, pv, who), targets };
+    return { check: c, best: before[0], reply, line: pv.slice(0, o.plies), story: tellWin(c.fenAfter, pv, who), targets };
   }
 
   // Every good answer has to win nothing, not only the best one.
@@ -280,10 +282,66 @@ export async function confirm(c: Check, search: Search, isCancelled: () => boole
         : c.kind === 'safe'
           ? `If ${san}, you have ${back}, and ${nothing}.`
           : `If you play ${san}, they have ${back}, and ${nothing}.`;
-      return { check: c, reply, line: [first, next.pv[0]], story, targets: [] };
+      return { check: c, best: before[0], reply, line: [first, next.pv[0]], story, targets: [] };
     }
   }
   const san = uciToSan(c.fenAfter, reply.uciMove);
   const story = c.kind === 'safe' ? `Their best reply is ${san}, and ${nothing}.` : `${san} is your best move, and it wins nothing yet.`;
-  return { check: c, reply, line: [reply.uciMove], story, targets: [] };
+  return { check: c, best: before[0], reply, line: [reply.uciMove], story, targets: [] };
+}
+
+// ───────── now find a safe one ─────────
+
+/** What the other side does after the best move, from the same search. */
+const afterBest = (best: EngineLine): EngineLine => ({ ...best, pv: best.pv.slice(1), uciMove: best.pv[1] ?? '' });
+
+/** Is there something to find? The best move must lose nothing, and there must be more than one other move. */
+export function hasSafeMove({ check: c, best }: Ready): boolean {
+  if (c.kind !== 'safe' || !c.trap) return false;
+  const others = new Set(new Chess(c.fen).moves({ verbose: true }).map((m) => m.from + m.to));
+  others.delete(c.uci.slice(0, 4));
+  if (others.size < 2) return false;
+  const mover = turnOf(c.fen);
+  const reply = afterBest(best);
+  return judgeMove(c.fen, best.uciMove, winFor(best, mover), reply).loss <= 0 && !matesFor(reply, other(mover));
+}
+
+export interface SafeVerdict {
+  /**
+   * 'unsafe': the same test that made the question's move unsafe (`judgeMove`).
+   * 'but': not unsafe, though it costs a little material, or at least CLEAR_DROP of win chance in another way.
+   */
+  kind: 'safe' | 'but' | 'unsafe';
+  text: string;
+  /** Their best answer. Empty when the game is over. */
+  reply: string;
+}
+
+/** Judges any move in the question's position. Null when the engine did not finish: then there is no verdict. */
+export async function judgeSafe(ready: Ready, uci: string, search: Search, isCancelled: () => boolean): Promise<SafeVerdict | null> {
+  const { check: c, best } = ready;
+  const chess = new Chess(c.fen);
+  const { san } = tryMoveUci(chess, uci)!;
+  if (chess.isCheckmate()) return { kind: 'safe', text: `${san} is checkmate. Nothing is safer than that!`, reply: '' };
+  const fenAfter = chess.fen();
+  const began = Date.now();
+  const stop = () => isCancelled() || Date.now() - began > LONGEST_MS;
+  // As deep as the question itself was searched, so that both answers can be compared.
+  const reply =
+    uci === c.uci ? ready.reply : uci === best.uciMove && best.pv.length > 1 ? afterBest(best) : (await search(fenAfter, LOOK_TRAP.depth, 1, stop))?.[0];
+  if (!reply) return null;
+  const mover = turnOf(c.fen);
+  const { clear, drop, loss } = judgeMove(c.fen, uci, winFor(best, mover), reply);
+  const told = tellWin(fenAfter, reply.pv, 'they');
+  const verdict = (kind: SafeVerdict['kind'], text: string): SafeVerdict => ({ kind, text, reply: reply.uciMove });
+  if (clear) return verdict('unsafe', `${san} is not safe. ${told ? `They play ${told}` : describeWin(fenAfter, reply, other(mover))}`);
+  const stronger = uciToSan(c.fen, best.uciMove);
+  if (!reply.uciMove) return verdict(drop >= CLEAR_DROP ? 'but' : 'safe', `${san} is safe, and the game is a draw.${drop >= CLEAR_DROP ? ` You could get more with ${stronger}.` : ''}`);
+  if (drop >= CLEAR_DROP) {
+    return verdict('but', `${san} is safe: ${loss > 0 ? 'at most a pawn goes' : 'no piece is lost'}. But it makes your game a lot harder in another way. ${stronger} is stronger.`);
+  }
+  if (loss > 0) {
+    return verdict('but', `${san} is no big mistake, but it costs a little. ${told ? `They play ${told}` : `After ${uciToSan(fenAfter, reply.uciMove)} you are about a pawn down on the deal.`} ${stronger} loses nothing.`);
+  }
+  return verdict('safe', `Yes, ${san} is safe. Their best reply is ${uciToSan(fenAfter, reply.uciMove)}, and you lose nothing.`);
 }
