@@ -57,7 +57,7 @@ function moment(g: ReviewedGame, i: number, id: string): OwnMoment {
 }
 
 /** What the opponent wins after this move, less what the move itself took. */
-function givesAway(m: AnalyzedMove): boolean {
+export function givesAway(m: AnalyzedMove): boolean {
   if ((m.winProbDrop ?? 0) < 15 || !m.replyPv?.length) return false;
   const o = outcomeOf(m.fenAfter, m.replyPv);
   if (!o) return false;
@@ -124,7 +124,7 @@ export const PUZZLES = 3;
 const PUZZLES_ALONE = 6;
 
 /** Below zero: not today. Failed before comes first, then the second solve that settles it, then new ones. */
-function rank(m: OwnMoment, progress: MomentProgress, now: number, random: () => number): number {
+export function rank(m: Pick<OwnMoment, 'id'>, progress: MomentProgress, now: number, random: () => number): number {
   const row = progress[m.id];
   if (isFixed(row)) return -1;
   if (row && row.solves === 0) return 100;

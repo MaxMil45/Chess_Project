@@ -98,18 +98,18 @@ export type MomentProgress = Record<string, MomentRow>;
 
 const KEY = 'kf-second-chance';
 
-export function loadProgress(): MomentProgress {
+export function loadProgress(key = KEY): MomentProgress {
   try {
-    const v = JSON.parse(localStorage.getItem(KEY) ?? '{}') as unknown;
+    const v = JSON.parse(localStorage.getItem(key) ?? '{}') as unknown;
     return typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as MomentProgress) : {};
   } catch {
     return {};
   }
 }
 
-export function saveProgress(p: MomentProgress): void {
+export function saveProgress(p: MomentProgress, key = KEY): void {
   try {
-    localStorage.setItem(KEY, JSON.stringify(p));
+    localStorage.setItem(key, JSON.stringify(p));
   } catch {
     /* storage blocked: the run still works */
   }

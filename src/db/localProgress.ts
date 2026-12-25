@@ -53,6 +53,7 @@ const JSON_KEYS: Record<string, Merge> = {
   'kf-opening-variation-mastery-v1': mergeMastery,
   'kf-opening-visits': mergeCounts,
   'kf-second-chance': mergeMastery,
+  'kf-quick-check': mergeMastery,
   'kf-endgames': mergeMastery,
   'kf-flip-quick': mergeRushRuns,
   'kf-sessions': mergeRushRuns,
