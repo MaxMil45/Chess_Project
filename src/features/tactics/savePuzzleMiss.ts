@@ -26,7 +26,8 @@ export async function savePuzzleMiss(puzzle: BankPuzzle, miss: PuzzleMiss, repor
     bestMoveSan: uciToSan(miss.fen, miss.bestUci) || miss.bestUci,
     yourBadMoveSan: miss.playedUci ? uciToSan(miss.fen, miss.playedUci) : 'missed',
     yourBadMoveUci: miss.playedUci,
-    bestPv: miss.pv.slice(0, 5),
+    // Keep the full puzzle line so mate-in-4 and longer tactics are not cut off on recall.
+    bestPv: [...miss.pv],
     replyPv: report?.replyPv,
     winProbDrop: 20,
     why: report?.coaching?.why ?? THEME_INFO[puzzle.primary]?.tip,

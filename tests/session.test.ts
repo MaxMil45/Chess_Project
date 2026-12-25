@@ -8,6 +8,8 @@ import { puzzleTask } from '../src/features/session/puzzleTask';
 import { recallTask } from '../src/features/session/recall';
 import { reasonAgainst, SolveRun, type SolveTask } from '../src/features/session/solveRun';
 import { passTurn, threatOf } from '../src/features/session/threat';
+import { clearAllLocalData, db } from '../src/db/database';
+import { savePuzzleMiss } from '../src/features/tactics/savePuzzleMiss';
 import { THEME_INFO } from '../src/data/puzzleBank';
 import type { AnalyzedMove, EngineLine, NemesisCard, ReviewedGame } from '../src/types/chess';
 import { soundFX } from '../src/utils/sound';
@@ -225,6 +227,37 @@ describe('mistakes that come back', () => {
     expect(pickReturns(none, [card({ sourceModule: 'tactics' })], {}, 1)).toMatchObject([{ kind: 'recall', back: true }]);
   });
 
+  it('keeps the full line when a longer puzzle is missed and recalled', async () => {
+    await clearAllLocalData();
+    const puzzle = {
+      id: 'DFSa5',
+      fen: '3rr2k/pp4pp/2p1qp2/2b5/6Q1/1PB2R2/1P4PP/4R2K w - - 0 24',
+      moves: ['e1e6', 'd8d1', 'c3e1', 'd1e1', 'e6e1', 'e8e1', 'f3f1', 'e1f1'],
+      rating: 937,
+      themes: ['mateIn3'],
+      primary: 'mateIn3',
+    };
+    const task = puzzleTask(puzzle);
+    await savePuzzleMiss(puzzle, { fen: task.fen, bestUci: task.line[0], pv: task.line }, null);
+    const [saved] = await db.nemesisCards.toArray();
+    expect(recallTask(saved)).toMatchObject({
+      goal: 'win',
+      line: task.line,
+      prize: 'force checkmate',
+    });
+  });
+
+  it('never repeats the same position right away under another step kind', () => {
+    // Same position appears as both a missed win (a#23) and a thrown win (a#finish).
+    const solved = { 'a#23': { solves: 1, solvedAt: 0, lastPracticedAt: 0 } };
+    const afterSolve = planSession(base, solved, null, DAY, () => 0.5);
+    expect(afterSolve.steps.flatMap((s) => stepFen(s) ?? [])).not.toContain(SAC);
+    // Learned as a missed win: should not come back as a new finish step either.
+    const learned = { 'a#23': { solves: 4, solvedAt: 0, lastPracticedAt: 0 } };
+    const afterLearned = planSession(base, learned, null, 100 * DAY, () => 0.5);
+    expect(afterLearned.steps.flatMap((s) => stepFen(s) ?? [])).not.toContain(SAC);
+  });
+
   it('counts what came back, and what stayed after two weeks', () => {
     const steps: Step[] = [{ kind: 'puzzle' }, { kind: 'recall', card: card(), back: true, restedMs: 20 * DAY }, { kind: 'recall', card: card(), back: true, restedMs: DAY }];
     expect(tallyReturns(steps, [true, true, false])).toEqual({ returns: { right: 1, of: 2 }, rested: { right: 1, of: 1 } });
@@ -325,6 +358,15 @@ describe('solving a position', () => {
     const { run } = await start(never);
     await run.play('g1', 'h1');
     expect(run.state.phase).toBe('error');
+  });
+  it('records the miss when Show me starts even if skipped mid-animation', async () => {
+    const done: boolean[] = [];
+    const run = new SolveRun({ task: TASK, search: never, paceMs: 50, onDone: (s) => done.push(s) });
+    await run.start();
+    const showing = run.show();
+    run.dispose();
+    await showing;
+    expect(done).toEqual([false]);
   });
   it('reads a bank puzzle', () => {
     const t = puzzleTask({ id: 'x', fen: 'r1bqkbnr/pppp1ppp/2n5/4p3/2B1P3/5Q2/PPPP1PPP/RNB1K1NR b KQkq - 3 3', moves: ['a7a6', 'f3f7'], rating: 500, themes: ['mateIn1'], primary: 'mateIn1' });

@@ -245,7 +245,11 @@ export function planSession(
   const used = new Set(back.map((s) => positionKey(stepFen(s)!)));
   // Practised in My Mistakes and resting there: it is not new, and not due either.
   const resting = new Set(cards.filter((c) => c.dueAt > now && practisedCard(c)).map((c) => positionKey(c.fen)));
-  const isNew = (m: OwnMoment) => !progress[m.id] && !resting.has(positionKey(m.fen));
+  // A position already tracked in progress under another step kind (e.g. a missed win that is also a thrown win) is not new.
+  const tracked = new Set(
+    [...found.wins, ...found.dangers, ...found.thrown].filter((m) => progress[m.id]).map((m) => positionKey(m.fen))
+  );
+  const isNew = (m: OwnMoment) => !progress[m.id] && !tracked.has(positionKey(m.fen)) && !resting.has(positionKey(m.fen));
 
   const count = new Map<PatternId, number>();
   for (const w of found.wins) if (!w.old) count.set(w.pattern, (count.get(w.pattern) ?? 0) + 1);
