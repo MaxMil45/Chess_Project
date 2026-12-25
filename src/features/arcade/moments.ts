@@ -115,6 +115,16 @@ export function saveProgress(p: MomentProgress, key = KEY): void {
   }
 }
 
+/** The rest before the next check, by number of solves. After the last one the moment is learned. */
+const RESTS_MS = [0, FIX_GAP_MS, 14 * DAY, 45 * DAY];
+
+export const isLearned = (r?: MomentRow): boolean => (r?.solves ?? 0) >= RESTS_MS.length;
+
+/** When a practised moment should come back. A miss is due at once; a learned one never is. */
+export const dueAt = (r: MomentRow): number =>
+  isLearned(r) ? Infinity : r.solves === 0 ? r.lastPracticedAt : (r.solvedAt ?? 0) + RESTS_MS[r.solves];
+
+/** Solved twice: the Arcade games leave it alone. Today's session still checks it later. */
 export const isFixed = (r?: MomentRow): boolean => (r?.solves ?? 0) >= 2;
 
 export function recordAttempt(
@@ -130,7 +140,7 @@ export function recordAttempt(
   if (!solved) {
     row.solves = 0;
     delete row.solvedAt;
-  } else if (row.solves === 0 || now - (row.solvedAt ?? 0) >= FIX_GAP_MS) {
+  } else if (row.solves === 0 || now >= dueAt(row)) {
     row.solves += 1;
     row.solvedAt = now;
   }

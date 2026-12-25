@@ -221,7 +221,7 @@ export class SolveRun {
       playMoveSound(mv, this.chess.inCheck());
       this.set({ fen: this.chess.fen(), lastMove: [mv.from, mv.to] });
     }
-    this.end(false, `${this.opts.task.story} This one comes back next time.`);
+    this.end(false, `${this.opts.task.story} You will see this one again.`);
   }
 
   private finish(text: string): void {

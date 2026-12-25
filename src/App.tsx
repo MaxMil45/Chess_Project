@@ -139,6 +139,7 @@ export const App: React.FC = () => {
                 onJumpToNemesis={handleJumpToNemesis}
                 onJumpToCourse={handleJumpToCourse}
                 onReviewGame={handleReviewGame}
+                onNemesisUpdated={refreshNemesisCount}
               />
             )}
             {activeTab === 'train' && (

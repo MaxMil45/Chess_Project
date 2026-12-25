@@ -2,22 +2,25 @@ import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExtern
 import { Check, Lightbulb, X } from 'lucide-react';
 import { ChessBoardStage } from '../../components/board/ChessBoardStage';
 import { loadPuzzleBank, type BankPuzzle } from '../../data/puzzleBank';
-import { logDailyActivity } from '../../db/database';
+import { gradeDueMistake, logDailyActivity } from '../../db/database';
 import { enginePool } from '../../engine/enginePool';
 import { useAppStore } from '../../store/useAppStore';
-import type { PuzzleAttempt } from '../../types/chess';
+import { formatDueRelative } from '../../analysis/spacedRepetition';
+import type { NemesisCard, PuzzleAttempt } from '../../types/chess';
 import { uciToSan } from '../../utils/chessHelpers';
 import { soundFX } from '../../utils/sound';
 import { poolSearch } from '../arcade/engine';
 import { EndgameRun } from '../arcade/endgameRun';
 import type { EndgameTask } from '../arcade/endgames';
 import type { Note } from '../arcade/match';
-import { loadProgress, recordAttempt, saveProgress } from '../arcade/moments';
+import { FIX_GAP_MS, isLearned, loadProgress, positionKey, recordAttempt, saveProgress, dueAt } from '../arcade/moments';
 import { btn, GameLayout, NoteBox, primary, squares } from '../arcade/ui';
+import { savePuzzleMiss } from '../tactics/savePuzzleMiss';
 import { currentRating, lastSeenAt, loadPuzzleAttempts, recordPuzzleAttempt } from '../tactics/puzzleStats';
 import { PATTERNS, prize } from './outcome';
-import { saveSession, type Danger, type OwnMoment, type SessionPlan, type Step, type ThrownWin, type Trend } from './plan';
+import { loadSessions, saveSession, stayed, stepFen, tallyReturns, type Danger, type OwnMoment, type SessionPlan, type Step, type ThrownWin, type Trend } from './plan';
 import { puzzleTask } from './puzzleTask';
+import { recallTask } from './recall';
 import { Numbers } from './SessionHome';
 import { SolveRun, type SolveTask } from './solveRun';
 import { threatOf, threatQuestion, type Threat } from './threat';
@@ -25,9 +28,15 @@ import { threatOf, threatQuestion, type Threat } from './threat';
 interface Props {
   plan: SessionPlan;
   trend: Trend | null;
+  /** Positions the next session would bring back, with everything saved so far. */
+  upNext: () => Set<string>;
   onAgain: () => void;
   onLeave: () => void;
 }
+
+const DAY = FIX_GAP_MS / 3;
+/** True whatever else is waiting: only three come back per session. */
+const MISSED = 'Back in a coming session';
 
 /** Undefined: skipped. */
 type Result = boolean | undefined;
@@ -38,15 +47,22 @@ const PART: Record<Step['kind'], string> = {
   puzzle: 'Same idea, new position',
   danger: 'Spot the danger',
   finish: 'Finish it',
+  recall: 'Back again',
 };
+const partOf = (s: Step) => (s.back && s.kind !== 'recall' ? `Back again: ${{ find: 'what can you win?', safe: 'what would you play?', danger: 'spot the danger', finish: 'finish it', puzzle: '' }[s.kind]}` : PART[s.kind]);
+
+const lastTime = (c: NemesisCard) =>
+  c.yourBadMoveSan === 'missed' ? 'You missed this one before.' : `${c.sourceModule === 'review' ? 'In the game' : 'Last time'} you played ${c.yourBadMoveSan}.`;
 
 const where = (m: OwnMoment) =>
   `vs ${m.opponent} · ${new Date(m.playedAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })} · move ${m.moveNo}`;
 
-export const SessionPlay: React.FC<Props> = ({ plan, trend, onAgain, onLeave }) => {
+export const SessionPlay: React.FC<Props> = ({ plan, trend, upNext, onAgain, onLeave }) => {
   const [index, setIndex] = useState(0);
   const [results, setResults] = useState<Result[]>([]);
   const [puzzles, setPuzzles] = useState<BankPuzzle[] | null>(null);
+  /** When each step comes back, in words. Filled in once it is saved. */
+  const [dates, setDates] = useState<Record<number, string>>({});
   const [bankError, setBankError] = useState(false);
   const attempts = useRef<PuzzleAttempt[]>([]);
   const pattern = PATTERNS[plan.pattern];
@@ -61,12 +77,21 @@ export const SessionPlay: React.FC<Props> = ({ plan, trend, onAgain, onLeave }) 
       attempts.current = tried;
       const chosen: BankPuzzle[] = [];
       const lastSeen = lastSeenAt(tried);
+      const exclude = new Set<string>();
+      const asked = new Set(plan.steps.flatMap((s) => stepFen(s) ?? []).map(positionKey));
       for (let i = 0; i < wanted; i++) {
-        const exclude = new Set(chosen.map((p) => p.id));
         // The last one is a little harder, to see whether the idea holds.
         const target = currentRating(tried) + (i === wanted - 1 ? 60 : -100);
-        const p = bank.pick({ target, themes: PATTERNS[plan.pattern].themes, exclude, lastSeen });
-        if (p) chosen.push(p);
+        const pick = () => bank.pick({ target, themes: PATTERNS[plan.pattern].themes, exclude, lastSeen });
+        let p = pick();
+        // A missed puzzle that is back today is already one of the questions.
+        for (let tries = 0; p && tries < 5 && asked.has(positionKey(puzzleTask(p).fen)); tries++) {
+          exclude.add(p.id);
+          p = pick();
+        }
+        if (!p) continue;
+        exclude.add(p.id);
+        chosen.push(p);
       }
       setPuzzles(chosen);
     })().catch((error) => {
@@ -87,9 +112,9 @@ export const SessionPlay: React.FC<Props> = ({ plan, trend, onAgain, onLeave }) 
     saved.current = true;
     const done = results.filter((r) => r !== undefined);
     if (done.length === 0) return;
-    saveSession({ mode: 'session', at: Date.now(), score: done.filter(Boolean).length, of: done.length, pattern: plan.pattern });
+    saveSession({ mode: 'session', at: Date.now(), score: done.filter(Boolean).length, of: done.length, pattern: plan.pattern, ...tallyReturns(plan.steps, results) });
     void logDailyActivity(done.length).catch((error) => console.error('Could not save today’s activity:', error));
-  }, [over, results, plan.pattern]);
+  }, [over, results, plan]);
 
   const record = useCallback(
     (i: number, solved: Result) =>
@@ -101,13 +126,19 @@ export const SessionPlay: React.FC<Props> = ({ plan, trend, onAgain, onLeave }) 
     [plan.steps]
   );
 
-  if (over) return <Summary plan={plan} results={results} trend={trend} onAgain={onAgain} onLeave={onLeave} />;
+  if (over) return <Summary plan={plan} results={results} dates={dates} upNext={upNext} trend={trend} onAgain={onAgain} onLeave={onLeave} />;
 
   const step = plan.steps[index];
   const next = () => setIndex(index + 1);
+  const setDate = (text: string) => setDates((d) => ({ ...d, [index]: text }));
   const own = (m: OwnMoment) => (solved: boolean) => {
-    saveProgress(recordAttempt(loadProgress(), { id: m.id, kind: 'mistake' }, solved, false, Date.now()));
+    const progress = recordAttempt(loadProgress(), { id: m.id, kind: 'mistake' }, solved, false, Date.now());
+    saveProgress(progress);
     record(index, solved);
+    const row = progress[m.id];
+    if (solved) setDate(isLearned(row) ? 'Learned' : `Back after ${Math.max(1, Math.ceil((dueAt(row) - Date.now()) / DAY))} days`);
+    // The same position may be waiting in My Mistakes too.
+    void gradeDueMistake(m.fen, solved).catch((error) => console.error('Could not update My Mistakes:', error));
   };
   const frame = {
     head: <Head steps={plan.steps} index={index} results={results} onLeave={onLeave} />,
@@ -115,8 +146,8 @@ export const SessionPlay: React.FC<Props> = ({ plan, trend, onAgain, onLeave }) 
     onNext: next,
   };
 
-  if (step.kind === 'danger') return <DangerCard key={index} danger={step.moment} onDone={own(step.moment)} {...frame} />;
-  if (step.kind === 'finish') return <FinishCard key={index} moment={step.moment} onDone={own(step.moment)} {...frame} />;
+  if (step.kind === 'danger') return <DangerCard key={index} danger={step.moment} part={partOf(step)} onDone={own(step.moment)} {...frame} />;
+  if (step.kind === 'finish') return <FinishCard key={index} moment={step.moment} part={partOf(step)} onDone={own(step.moment)} {...frame} />;
   if (step.kind === 'puzzle') {
     const puzzle = puzzles?.[plan.steps.slice(0, index).filter((s) => s.kind === 'puzzle').length];
     if (!puzzle) {
@@ -136,10 +167,11 @@ export const SessionPlay: React.FC<Props> = ({ plan, trend, onAgain, onLeave }) 
       );
     }
     const started = Date.now();
+    const task = puzzleTask(puzzle);
     return (
       <SolveCard
         key={index}
-        task={puzzleTask(puzzle)}
+        task={task}
         part={plan.steps.some((s) => s.kind === 'find') ? PART.puzzle : 'Puzzle'}
         about={pattern.name}
         onDone={(solved) => {
@@ -147,6 +179,32 @@ export const SessionPlay: React.FC<Props> = ({ plan, trend, onAgain, onLeave }) 
           recordPuzzleAttempt(puzzle, solved, Date.now() - started, 'train', attempts.current)
             .then((row) => attempts.current.push(row))
             .catch((error) => console.error('Could not save the puzzle result:', error));
+          if (solved) return;
+          savePuzzleMiss(puzzle, { fen: task.fen, bestUci: task.line[0], pv: task.line }, null)
+            .then(() => setDate(MISSED))
+            .catch((error) => console.error('Could not save the missed puzzle:', error));
+        }}
+        {...frame}
+      />
+    );
+  }
+  if (step.kind === 'recall') {
+    const { card } = step;
+    const task = recallTask(card);
+    // The plan only holds cards with a question.
+    if (!task) return null;
+    return (
+      <SolveCard
+        key={index}
+        task={task}
+        part={PART.recall}
+        about={card.sourceModule === 'tactics' ? `Puzzle: ${card.sourceTitle}` : card.sourceTitle}
+        after={lastTime(card)}
+        onDone={(solved) => {
+          record(index, solved);
+          gradeDueMistake(card.fen, solved)
+            .then((at) => at !== null && setDate(solved ? `Back ${formatDueRelative(at)}` : 'Back from tomorrow'))
+            .catch((error) => console.error('Could not update My Mistakes:', error));
         }}
         {...frame}
       />
@@ -157,7 +215,7 @@ export const SessionPlay: React.FC<Props> = ({ plan, trend, onAgain, onLeave }) 
     step.kind === 'find'
       ? { color: m.color, fen: m.fen, lead: m.lead, line: step.moment.line, goal: 'win', story: step.moment.story, prize: prize(step.moment.outcome) }
       : { color: m.color, fen: m.fen, lead: m.lead, line: [step.moment.best], goal: 'safe', story: `${uciToSan(m.fen, step.moment.best)} was the safe move.` };
-  return <SolveCard key={index} task={task} about={where(m)} after={`In the game you played ${m.played.san}.`} onDone={own(m)} {...frame} />;
+  return <SolveCard key={index} task={task} part={partOf(step)} about={where(m)} after={`In the game you played ${m.played.san}.`} onDone={own(m)} {...frame} />;
 };
 
 // ───────── shared pieces ─────────
@@ -285,7 +343,7 @@ const SolveBoard: React.FC<SolveProps & { run: SolveRun }> = ({ run, task, about
 
 // ───────── spot the danger ─────────
 
-const DangerCard: React.FC<Frame & { danger: Danger; onDone: (solved: boolean) => void }> = ({ danger, onDone, ...frame }) => {
+const DangerCard: React.FC<Frame & { danger: Danger; part: string; onDone: (solved: boolean) => void }> = ({ danger, part, onDone, ...frame }) => {
   const [threat, setThreat] = useState<Threat | null>(null);
   const [failed, setFailed] = useState(false);
   const [misses, setMisses] = useState(0);
@@ -317,7 +375,7 @@ const DangerCard: React.FC<Frame & { danger: Danger; onDone: (solved: boolean) =
     return (
       <SolveCard
         task={safe}
-        part={PART.danger}
+        part={part}
         about={where(danger)}
         ask="Now find a move that keeps everything safe."
         after={`In the game you played ${danger.played.san}.`}
@@ -353,7 +411,7 @@ const DangerCard: React.FC<Frame & { danger: Danger; onDone: (solved: boolean) =
   return (
     <Screen
       head={frame.head}
-      part={PART.danger}
+      part={part}
       about={`${where(danger)} · you are ${danger.color === 'w' ? 'White' : 'Black'}`}
       color={danger.color}
       note={note}
@@ -385,7 +443,7 @@ const DangerCard: React.FC<Frame & { danger: Danger; onDone: (solved: boolean) =
 
 const GOOD_MOVES = 10;
 
-const FinishCard: React.FC<Frame & { moment: ThrownWin; onDone: (solved: boolean) => void }> = (props) => {
+const FinishCard: React.FC<Frame & { moment: ThrownWin; part: string; onDone: (solved: boolean) => void }> = (props) => {
   const { moment, onDone } = props;
   const [run, setRun] = useState<EndgameRun | null>(null);
   useEffect(() => {
@@ -409,13 +467,13 @@ const FinishCard: React.FC<Frame & { moment: ThrownWin; onDone: (solved: boolean
   return run ? <FinishBoard run={run} {...props} /> : null;
 };
 
-const FinishBoard: React.FC<Frame & { moment: ThrownWin; run: EndgameRun }> = ({ run, moment, head, last, onNext }) => {
+const FinishBoard: React.FC<Frame & { moment: ThrownWin; part: string; run: EndgameRun }> = ({ run, moment, part, head, last, onNext }) => {
   const s = useSyncExternalStore(run.subscribe, run.getState);
   const you = s.phase === 'you';
   return (
     <Screen
       head={head}
-      part={PART.finish}
+      part={part}
       about={`${where(moment)} · you are ${moment.color === 'w' ? 'White' : 'Black'} and winning, but this one got away`}
       color={moment.color}
       note={s.note}
@@ -452,11 +510,20 @@ const FinishBoard: React.FC<Frame & { moment: ThrownWin; run: EndgameRun }> = ({
 
 // ───────── the end ─────────
 
-const Summary: React.FC<Props & { results: Result[] }> = ({ plan, results, trend, onAgain, onLeave }) => {
+const Summary: React.FC<Props & { results: Result[]; dates: Record<number, string> }> = ({ plan, results, dates, upNext, trend, onAgain, onLeave }) => {
+  const coming = useMemo(upNext, [upNext, dates]); // eslint-disable-line react-hooks/exhaustive-deps
   const pattern = PATTERNS[plan.pattern];
   const done = results.filter((r) => r !== undefined);
   const right = done.filter(Boolean).length;
-  const again = plan.steps.filter((s, i) => s.kind !== 'puzzle' && results[i] === false).length;
+  const missed = results.some((r) => r === false);
+  const { returns } = tallyReturns(plan.steps, results);
+  // This session is saved while the summary opens, so it is added here by hand.
+  const [long] = useState(() => stayed([...loadSessions(), { mode: 'session', at: 0, score: 0, of: 0, pattern: plan.pattern, ...tallyReturns(plan.steps, results) }]));
+  const comes = (s: Step, i: number): string | undefined => {
+    if (results[i] !== false || s.kind === 'recall') return dates[i];
+    if (s.kind === 'puzzle') return dates[i] && MISSED;
+    return coming.has(positionKey(s.moment.fen)) ? 'Back next session' : MISSED;
+  };
   return (
     <div className="h-full overflow-y-auto bg-[#161512] p-4 sm:p-6 lg:p-10">
       <div className="max-w-xl mx-auto space-y-5">
@@ -464,11 +531,13 @@ const Summary: React.FC<Props & { results: Result[] }> = ({ plan, results, trend
           <h1 className="text-2xl sm:text-3xl font-extrabold text-white">
             {done.length === 0 ? 'Nothing played this time' : `${right} of ${done.length} without help`}
           </h1>
-          {again > 0 && (
+          {returns && (
             <p className="mt-1 text-sm text-zinc-300">
-              {again === 1 ? 'One moment' : `${again} moments`} from your games will come back next session.
+              Mistakes that came back: <b className="text-white">{returns.right} of {returns.of}</b> right.
+              {long.of > 0 && ` After two weeks or more: ${long.right} of ${long.of} so far.`}
             </p>
           )}
+          {missed && <p className="mt-1 text-sm text-zinc-300">What you missed comes back, at most three at a time.</p>}
         </div>
         <section className="rounded-2xl bg-[#81b64c]/[0.12] border border-[#81b64c]/50 p-4 sm:p-5 space-y-2">
           <h2 className="text-sm font-bold text-[#c4e6a0]">Take two questions into your next game</h2>
@@ -478,7 +547,10 @@ const Summary: React.FC<Props & { results: Result[] }> = ({ plan, results, trend
         <ul className="divide-y divide-white/[0.07]">
           {plan.steps.map((s, i) => (
             <li key={i} className="py-2 flex items-center justify-between gap-3 text-sm">
-              <span className="text-zinc-300">{s.kind === 'puzzle' ? 'Puzzle' : `${PART[s.kind]} · ${where(s.moment)}`}</span>
+              <span className="text-zinc-300 min-w-0">
+                {s.kind === 'puzzle' ? 'Puzzle' : s.kind === 'recall' ? `${PART.recall} · ${s.card.sourceTitle}` : `${s.back ? PART.recall : PART[s.kind]} · ${where(s.moment)}`}
+                {comes(s, i) && <span className="block text-xs text-zinc-400">{comes(s, i)}</span>}
+              </span>
               <span className={`shrink-0 font-bold flex items-center gap-1 ${results[i] ? 'text-[#9ad163]' : 'text-zinc-400'}`}>
                 {results[i] && <Check className="w-4 h-4" aria-hidden="true" />}
                 {results[i] === undefined ? 'Skipped' : results[i] ? 'Right' : 'With help'}
