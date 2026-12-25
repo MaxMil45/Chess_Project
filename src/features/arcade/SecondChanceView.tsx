@@ -156,7 +156,7 @@ const Play: React.FC<{ run: SecondChanceRun; total: number; onAgain: () => void;
           </h1>
           <div className="flex gap-2">
             <Stat label="Accuracy this run" value={s.accuracy === null ? '–' : `${Math.round(s.accuracy)}%`} />
-            <Stat label="Fixed for good" value={fixedCount(loadProgress())} />
+            <Stat label="Solved twice" value={fixedCount(loadProgress())} />
             <Stat label="New ones solved first time" value={skill.of ? `${skill.solved} of ${skill.of}` : '–'} />
           </div>
           <ul className="space-y-1.5">

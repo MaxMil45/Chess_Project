@@ -1,13 +1,16 @@
-import React, { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { liveQuery } from 'dexie';
+import React, { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { useAppStore } from '../../store/useAppStore';
 import { SessionPlay } from '../../views';
-import { loadProgress } from '../arcade/moments';
+import { db } from '../../db/database';
+import type { NemesisCard } from '../../types/chess';
+import { loadProgress, positionKey } from '../arcade/moments';
 import { btn, primary } from '../arcade/ui';
 import { DashboardView, type DashboardViewProps } from '../dashboard/DashboardView';
 import { useReviewedGames } from '../review/useReviewedGames';
 import { stopSync, subscribeSync, syncGames, syncState } from './gameSync';
 import { PATTERNS } from './outcome';
-import { findOwn, loadSessions, planSession, trend, type SessionPlan, type Trend } from './plan';
+import { findOwn, loadSessions, pickReturns, planSession, stepFen, trend, type SessionPlan, type Trend } from './plan';
 
 /** With fewer games than this the first session would be mostly generic puzzles. */
 const ENOUGH_GAMES = 5;
@@ -15,11 +18,27 @@ const ENOUGH_GAMES = 5;
 const sameDay = (a: number, b: number) => new Date(a).toDateString() === new Date(b).toDateString();
 
 /** Today: the session from the player's own games on top of the usual overview. */
-export const SessionHome: React.FC<Omit<DashboardViewProps, 'session'>> = (props) => {
+export const SessionHome: React.FC<Omit<DashboardViewProps, 'session'> & { onNemesisUpdated: () => void }> = ({ onNemesisUpdated, ...props }) => {
   const { defaultAccount } = useAppStore();
   const saved = useReviewedGames();
   const sync = useSyncExternalStore(subscribeSync, syncState);
   const [playing, setPlaying] = useState<{ n: number; plan: SessionPlan } | null>(null);
+
+  const [cards, setCards] = useState<NemesisCard[]>([]);
+  useEffect(() => {
+    const sub = liveQuery(() => db.nemesisCards.toArray()).subscribe({
+      next: setCards,
+      error: (error) => console.error('Could not read My Mistakes:', error),
+    });
+    return () => sub.unsubscribe();
+  }, []);
+  // Left open overnight, the page has to notice what is due today.
+  const [day, setDay] = useState(() => new Date().toDateString());
+  useEffect(() => {
+    const look = () => setDay(new Date().toDateString());
+    document.addEventListener('visibilitychange', look);
+    return () => document.removeEventListener('visibilitychange', look);
+  }, []);
 
   const active = playing !== null;
   useEffect(() => {
@@ -32,22 +51,35 @@ export const SessionHome: React.FC<Omit<DashboardViewProps, 'session'>> = (props
   // While games stream in, a new reading every five is often enough.
   const step = sync.running ? Math.floor(saved.length / 5) : saved.length;
   const numbers = useMemo(() => trend(saved), [step]); // eslint-disable-line react-hooks/exhaustive-deps
-  const makePlan = () => planSession(findOwn(saved), loadProgress(), loadSessions().at(-1)?.pattern ?? null, Date.now(), Math.random);
-  const plan = useMemo(makePlan, [step, active]); // eslint-disable-line react-hooks/exhaustive-deps
+  const makePlan = () => {
+    const progress = loadProgress();
+    return planSession(findOwn(saved, progress), progress, loadSessions().at(-1)?.pattern ?? null, Date.now(), Math.random, cards);
+  };
+  const upNext = useCallback(() => {
+    const progress = loadProgress();
+    return new Set(pickReturns(findOwn(saved, progress), cards, progress, Date.now()).map((s) => positionKey(stepFen(s)!)));
+  }, [saved, cards]);
+  const plan = useMemo(makePlan, [step, active, cards, day]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const begin = (p: SessionPlan) => setPlaying({ n: (playing?.n ?? 0) + 1, plan: p });
 
+  const leave = () => {
+    setPlaying(null);
+    onNemesisUpdated();
+  };
+
   if (playing) {
-    return <SessionPlay key={playing.n} plan={playing.plan} trend={numbers} onAgain={() => begin(makePlan())} onLeave={() => setPlaying(null)} />;
+    return <SessionPlay key={playing.n} plan={playing.plan} trend={numbers} upNext={upNext} onAgain={() => begin(makePlan())} onLeave={leave} />;
   }
 
   const sessions = loadSessions();
   const latest = sessions.at(-1);
   const doneToday = latest !== undefined && sameDay(latest.at, Date.now());
-  const own = plan.steps.filter((s) => s.kind === 'find' || s.kind === 'safe').length;
-  const dangers = plan.steps.filter((s) => s.kind === 'danger').length;
+  const back = plan.steps.filter((s) => s.back).length;
+  const own = plan.steps.filter((s) => !s.back && (s.kind === 'find' || s.kind === 'safe')).length;
+  const dangers = plan.steps.filter((s) => !s.back && s.kind === 'danger').length;
   const puzzles = plan.steps.filter((s) => s.kind === 'puzzle').length;
-  const finish = plan.steps.some((s) => s.kind === 'finish');
+  const finish = plan.steps.some((s) => !s.back && s.kind === 'finish');
   const reading = sync.running && saved.length < ENOUGH_GAMES;
   const pattern = PATTERNS[plan.pattern];
 
@@ -59,7 +91,7 @@ export const SessionHome: React.FC<Omit<DashboardViewProps, 'session'>> = (props
       <div className="space-y-3">
         <div>
           <h2 id="session-title" className="text-lg sm:text-xl font-extrabold text-white text-balance">
-            {reading ? 'Reading your games…' : doneToday ? 'Session done. Go and use it.' : own + dangers > 0 || finish ? '10 minutes on your own games' : 'A few puzzles'}
+            {reading ? 'Reading your games…' : doneToday ? 'Session done. Go and use it.' : own + dangers > 0 || finish ? '10 minutes on your own games' : back > 0 ? 'Old mistakes, second try' : 'A few puzzles'}
           </h2>
           <p className="mt-1 text-sm text-zinc-200">
             {reading ? (
@@ -71,12 +103,19 @@ export const SessionHome: React.FC<Omit<DashboardViewProps, 'session'>> = (props
               </>
             )}
           </p>
+          {!reading && back > 0 && (
+            <p className="mt-1 text-sm text-zinc-200">
+              {back === 1 ? '1 mistake is back' : `${back} mistakes are back`}
+              {plan.latest ? `, 1 new one is from ${plan.latest.newest ? 'your latest game' : 'a recent game'}` : ''}.
+            </p>
+          )}
         </div>
         <button className={`${doneToday ? btn : primary} w-full py-3.5 text-base`} disabled={reading} onClick={() => begin(plan)}>
           {reading ? `${sync.done} of ${sync.total || '…'} games read` : doneToday ? 'Another session' : 'Start'}
         </button>
         {!reading && plan.steps.some((s) => s.kind !== 'puzzle') && (
           <ol className="text-[13px] text-zinc-300 space-y-0.5 list-decimal pl-5">
+            {back > 0 && <li>{back === 1 ? 'A mistake' : `${back} mistakes`} from before: do you see it now?</li>}
             {own > 0 && <li>{own === 1 ? 'A moment' : `${own} moments`} from your games: what would you play now?</li>}
             <li>
               {puzzles} puzzles{own > 0 ? ' with the same idea' : ''}

@@ -1,14 +1,15 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { Chess } from 'chess.js';
 import { lineTargets, type Search } from '../src/features/arcade/engine';
-import { FIX_GAP_MS, recordAttempt } from '../src/features/arcade/moments';
+import { dueAt, FIX_GAP_MS, isFixed, recordAttempt, type MomentProgress } from '../src/features/arcade/moments';
 import { outcomeOf, patternOf, PATTERNS, pieceList, prize, tellWin } from '../src/features/session/outcome';
-import { findOwn, measure, planSession, trend, type Found } from '../src/features/session/plan';
+import { findOwn, measure, pickReturns, planSession, stayed, stepFen, tallyReturns, trend, type Found, type Step } from '../src/features/session/plan';
 import { puzzleTask } from '../src/features/session/puzzleTask';
-import { SolveRun, type SolveTask } from '../src/features/session/solveRun';
+import { recallTask } from '../src/features/session/recall';
+import { reasonAgainst, SolveRun, type SolveTask } from '../src/features/session/solveRun';
 import { passTurn, threatOf } from '../src/features/session/threat';
 import { THEME_INFO } from '../src/data/puzzleBank';
-import type { AnalyzedMove, EngineLine, ReviewedGame } from '../src/types/chess';
+import type { AnalyzedMove, EngineLine, NemesisCard, ReviewedGame } from '../src/types/chess';
 import { soundFX } from '../src/utils/sound';
 
 beforeAll(() => {
@@ -75,7 +76,8 @@ describe('today’s session', () => {
 
   const found = (n: number): Found => {
     const f = findOwn([game('a', 2, 'loss', [missed, hung])]);
-    const copies = <T extends { id: string }>(m: T) => Array.from({ length: n }, (_, i) => ({ ...m, id: `${m.id}-${i}` }));
+    // Different positions: one position is never asked twice in a session.
+    const copies = <T extends { id: string; fen: string }>(m: T) => Array.from({ length: n }, (_, i) => ({ ...m, id: `${m.id}-${i}`, fen: `${m.id}-${i} w - -` }));
     return { wins: copies(f.wins[0]), dangers: copies(f.dangers[0]), thrown: copies(f.thrown[0]) };
   };
   it('mixes a quiet moment in with the wins', () => {
@@ -100,15 +102,152 @@ describe('today’s session', () => {
   });
   it('takes its questions from different games', () => {
     const f = found(3);
-    f.wins.push({ ...f.wins[0], id: 'other#5' });
+    f.wins.push({ ...f.wins[0], id: 'other#5', fen: 'other w - -' });
     const wins = planSession(f, {}, null, 0, () => 0.5).steps.flatMap((s) => (s.kind === 'find' ? [s.moment.id] : []));
     expect(wins).toContain('other#5');
   });
   it('changes the pattern when there is another one', () => {
     const f = found(3);
-    f.wins.push({ ...f.wins[0], id: 'x', pattern: 'fork' });
+    f.wins.push({ ...f.wins[0], id: 'x', fen: 'x w - -', pattern: 'fork' });
     expect(planSession(f, {}, null, 0, () => 0.5).pattern).toBe('sacrifice');
     expect(planSession(f, {}, 'sacrifice', 0, () => 0.5).pattern).toBe('fork');
+  });
+});
+
+const DAY = FIX_GAP_MS / 3;
+const card = (over: Partial<NemesisCard> = {}): NemesisCard => ({
+  id: 'c', fen: SAC, playerColor: 'w', bestMoveUci: 'b3f7', bestMoveSan: 'Bxf7+', yourBadMoveSan: 'dxc5', bestPv: SAC_LINE, winProbDrop: 27,
+  sourceModule: 'review', sourceTitle: 'vs them • move 12', createdAt: 0, dueAt: 0, intervalDays: 0, easeFactor: 2.5, reps: 0, lapses: 0, ...over,
+});
+const idOf = (s: Step) => (s.kind === 'puzzle' ? 'puzzle' : s.kind === 'recall' ? s.card.id : s.moment.id);
+
+describe('mistakes that come back', () => {
+  const base = findOwn([game('a', 2, 'loss', [missed, hung])]);
+  const win = (id: string, over = {}) => ({ ...base.wins[0], id, fen: `${id} w - -`, ...over });
+  const failed = (at: number) => ({ solves: 0, lastPracticedAt: at });
+  const none: Found = { wins: [], dangers: [], thrown: [] };
+
+  it('brings a missed win back even when today is about another pattern', () => {
+    const wins = [win('failed#1'), ...['b', 'c', 'd'].map((g) => win(`${g}#1`, { pattern: 'fork' }))];
+    const plan = planSession({ ...none, wins }, { 'failed#1': failed(5) }, 'sacrifice', 10, () => 0.5);
+    expect(plan.pattern).toBe('fork');
+    expect(plan.steps[0]).toMatchObject({ kind: 'find', back: true, moment: { id: 'failed#1' } });
+  });
+
+  it('rests 3, 14 and 45 days, then counts as learned; a miss starts over', () => {
+    let p: MomentProgress = {};
+    let now = 0;
+    const solve = (ok: boolean) => (p = recordAttempt(p, { id: 'm', kind: 'mistake' }, ok, false, now));
+    solve(true);
+    for (const rest of [3, 14, 45]) {
+      expect(dueAt(p.m)).toBe(now + rest * DAY);
+      // Meeting it earlier elsewhere does not skip a check.
+      now += rest * DAY - 1;
+      solve(true);
+      expect(dueAt(p.m)).toBe(now + 1);
+      now += 1;
+      solve(true);
+    }
+    expect(dueAt(p.m)).toBe(Infinity);
+    solve(false);
+    expect(p.m.solves).toBe(0);
+    expect(dueAt(p.m)).toBe(now);
+  });
+
+  it('checks moments solved twice before this existed, and leaves their row alone', () => {
+    const row = { solves: 2, solvedAt: 0, lastPracticedAt: 0 };
+    const p = { 'old#1': row };
+    expect(isFixed(row)).toBe(true);
+    const at = (now: number) => pickReturns({ ...none, wins: [win('old#1')] }, [], p, now).map(idOf);
+    expect(at(13 * DAY)).toEqual([]);
+    expect(at(14 * DAY)).toEqual(['old#1']);
+    expect(p).toEqual({ 'old#1': { solves: 2, solvedAt: 0, lastPracticedAt: 0 } });
+  });
+
+  it('works through a backlog three at a time, missed ones first, then the longest waiting', () => {
+    const wins = Array.from({ length: 30 }, (_, i) => win(`g${i}#1`));
+    const p: MomentProgress = Object.fromEntries(wins.map((w, i) => [w.id, { solves: 2, solvedAt: i, lastPracticedAt: i }]));
+    p['g20#1'] = failed(50);
+    const deck = Array.from({ length: 5 }, (_, i) => card({ id: `c${i}`, fen: SAC.replace(' w kq', i % 2 ? ' w k' : ' w q'), lapses: 1 }));
+    const now = 100 * DAY;
+    expect(pickReturns({ ...none, wins }, [], p, now).map(idOf)).toEqual(['g20#1', 'g0#1', 'g1#1']);
+    const plan = planSession({ ...none, wins }, p, null, now, () => 0.5, deck);
+    expect(plan.steps.filter((s) => s.back)).toHaveLength(3);
+    expect(plan.steps.filter((s) => s.kind === 'recall').length).toBeLessThanOrEqual(2);
+    expect(plan.steps.length).toBeLessThanOrEqual(9);
+  });
+
+  it('finds a due moment in a game older than the ones read for new moments', () => {
+    const other = move(new Chess().fen(), 'e2e4', 11, {});
+    const games = [game('old', 0, 'win', [missed]), ...Array.from({ length: 70 }, (_, i) => game(`n${i}`, i + 1, 'win', [other]))];
+    expect(findOwn(games).wins).toEqual([]);
+    const f = findOwn(games, { 'old#23': failed(0) });
+    expect(f.wins).toMatchObject([{ id: 'old#23', old: true }]);
+    expect(planSession(f, { 'old#23': failed(0) }, null, 1, () => 0.5)).toMatchObject({ missed: 0, steps: [{ back: true }, {}, {}, {}] });
+  });
+
+  it('keeps the history when the same mistake is in a newer game', () => {
+    const games = [game('new', 10, 'win', [missed]), game('old', 1, 'win', [missed])];
+    expect(findOwn(games, { 'old#23': failed(5) }).wins[0].id).toBe('old#23');
+    expect(findOwn(games, { 'old#23': { solves: 1, solvedAt: 20, lastPracticedAt: 20 } }).wins[0].id).toBe('old#23');
+    // Solved, then made again in a real game: that is a new mistake.
+    expect(findOwn(games, { 'old#23': { solves: 1, solvedAt: 5, lastPracticedAt: 5 } }).wins[0].id).toBe('new#23');
+  });
+
+  it('keeps one place for the most recent game', () => {
+    const wins = [...Array.from({ length: 20 }, (_, i) => win(`o${i}#1`, { playedAt: i })), win('last#9', { playedAt: 99, pattern: 'fork' })];
+    const p = Object.fromEntries(['o1#1', 'o2#1', 'o3#1'].map((id) => [id, failed(1)]));
+    const plan = planSession({ ...none, wins, latestGame: 'last' }, p, 'fork', 10, () => 0.1);
+    expect(plan.steps.map(idOf)).toContain('last#9');
+    expect(plan.latest).toEqual({ id: 'last', newest: true });
+    expect(planSession({ ...none, wins, latestGame: 'newer' }, p, 'fork', 10, () => 0.1).latest?.newest).toBe(false);
+  });
+
+  it('never asks one position twice, whatever list it is on', () => {
+    // The win, the thrown game and the saved card are all the same position.
+    const plan = planSession(base, {}, null, 10 * DAY, () => 0.5, [card({ lapses: 1 })]);
+    const fens = plan.steps.flatMap((s) => stepFen(s) ?? []);
+    expect(new Set(fens).size).toBe(fens.length);
+    expect(plan.steps[0]).toMatchObject({ kind: 'find', back: true });
+    // Resting in My Mistakes: neither due nor new.
+    const rest = planSession({ ...base, thrown: [] }, {}, null, 0, () => 0.5, [card({ reps: 1, lastTrainedAt: 0, dueAt: DAY })]);
+    expect(rest.steps.map(idOf)).not.toContain('a#23');
+  });
+
+  it('asks a saved puzzle or review mistake only when there is a fair question', () => {
+    expect(recallTask(card())).toMatchObject({ goal: 'win', line: SAC_LINE.slice(0, 5) });
+    const puzzle = card({ sourceModule: 'tactics', bestPv: undefined, bestMoveUci: 'f1e1' });
+    expect(recallTask(puzzle)).toMatchObject({ goal: 'win', line: ['f1e1'], story: 'Re1.' });
+    const lost = card({ fen: QUEEN_OUT, bestMoveUci: 'b1c3', bestPv: ['b1c3', 'g8f6'], yourBadMoveUci: 'h5e5', replyPv: ['c6e5', 'b1c3'] });
+    expect(recallTask(lost)).toMatchObject({ goal: 'safe', line: ['b1c3'] });
+    expect(recallTask({ ...lost, replyPv: ['g8f6', 'e5e2'] })).toBeNull();
+    expect(recallTask({ ...lost, sourceModule: 'openings' })).toBeNull();
+    expect(pickReturns(none, [card({ sourceModule: 'tactics' })], {}, 1)).toMatchObject([{ kind: 'recall', back: true }]);
+  });
+
+  it('counts what came back, and what stayed after two weeks', () => {
+    const steps: Step[] = [{ kind: 'puzzle' }, { kind: 'recall', card: card(), back: true, restedMs: 20 * DAY }, { kind: 'recall', card: card(), back: true, restedMs: DAY }];
+    expect(tallyReturns(steps, [true, true, false])).toEqual({ returns: { right: 1, of: 2 }, rested: { right: 1, of: 1 } });
+    expect(tallyReturns(steps, [true])).toEqual({});
+    const row = { mode: 'session' as const, at: 1, score: 1, of: 1, pattern: 'fork' as const };
+    expect(stayed([row, { ...row, rested: { right: 1, of: 2 } }])).toEqual({ right: 1, of: 2 });
+  });
+});
+
+describe('why a move was wrong', () => {
+  const LOOSE = '3r2k1/5ppp/8/8/3B4/5N2/5PPP/6K1 w - - 0 1';
+  it('gives the reason only when the reply proves it', () => {
+    expect(reasonAgainst(LOOSE, 'f3h4', ['d8d4', 'g2g3'])).toBe('Nh4: The knight was guarding your bishop on d4.');
+    expect(reasonAgainst(LOOSE, 'f3h4', ['h7h6', 'h4f3'])).toBeNull();
+  });
+  it('shows it with the punishment, and never the better move', async () => {
+    const task: SolveTask = { color: 'w', fen: LOOSE, lead: [], line: ['d4e3'], goal: 'safe', story: 'Be3 was the safe move.' };
+    const search: Search = async (fen) => [fen === LOOSE ? line(150, ['d4e3']) : line(-400, ['d8d4', 'g2g3'])];
+    const { run } = await start(search, task);
+    await run.play('f3', 'h4');
+    expect(run.state.note.text).toContain('guarding your bishop on d4');
+    expect(run.state.note.text).toContain('They play Rxd4');
+    expect(run.state.note.text).not.toContain('Be3');
   });
 });
 

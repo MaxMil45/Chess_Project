@@ -5,6 +5,7 @@ import {
   clearAllLocalData,
   db,
   exportAllData,
+  gradeDueMistake,
   gradeMistake,
   importAllData,
   logDailyActivity,
@@ -170,5 +171,35 @@ describe('saving mistakes', () => {
     const merged = await onlyCard();
     expect(merged.firstTrainedAt).toBe(firstCard.firstTrainedAt);
     expect(merged.reps).toBe(secondCard.reps);
+  });
+});
+
+describe('a try from today’s session', () => {
+  it('moves a card that is due and leaves one that is not', async () => {
+    await addNemesisMistake(mistake());
+    const now = Date.now();
+    const at = await gradeDueMistake(FEN_A, true, now);
+    expect(at).toBe(now + 86_400_000);
+    const solved = await onlyCard();
+    expect(solved).toMatchObject({ reps: 1, dueAt: at, lastTrainedAt: now });
+    expect(await gradeDueMistake(FEN_A, false, now + 1000)).toBeNull();
+    expect(await onlyCard()).toEqual(solved);
+    expect(await gradeDueMistake(FEN_B, true, now)).toBeNull();
+    expect(await gradeDueMistake(FEN_A, false, at!)).toBe(at! + 86_400_000);
+    expect(await onlyCard()).toMatchObject({ reps: 0, lapses: 1 });
+  });
+
+  it('keeps old session rows and the new counts through a backup', async () => {
+    const old = { mode: 'session', at: 1, score: 3, of: 5, pattern: 'fork' };
+    const row = { ...old, at: 2, returns: { right: 1, of: 2 }, rested: { right: 1, of: 1 } };
+    const progress = { 'g#1': { solves: 3, solvedAt: 5, lastPracticedAt: 5 } };
+    localStorage.setItem('kf-sessions', JSON.stringify([old, row]));
+    localStorage.setItem('kf-second-chance', JSON.stringify(progress));
+    await addNemesisMistake(mistake());
+    const file = await exportAllData();
+    await clearAllLocalData();
+    await importAllData(file);
+    expect(JSON.parse(localStorage.getItem('kf-sessions')!)).toEqual([old, row]);
+    expect(JSON.parse(localStorage.getItem('kf-second-chance')!)).toEqual(progress);
   });
 });

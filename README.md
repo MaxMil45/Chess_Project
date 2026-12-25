@@ -47,7 +47,7 @@ puzzles, My Mistakes, Situations, the middlegame lessons and opening practice.
 | **Game Review** | Import games from Chess.com or Lichess, or paste a PGN. Stockfish grades every move, spots tactical motifs, explains what each mistake leads to, and lets you retry it. |
 | **Stats** | All-time Chess.com records, rating history, opening breakdowns, and a strengths and weaknesses profile. |
 | **Vision Gym** | Fast pattern drills: pawn races, hanging-piece spotting and coordinate blitz. |
-| **My Mistakes** | Your serious mistakes, saved automatically and brought back with spaced repetition. |
+| **My Mistakes** | Serious mistakes from the games you review and puzzles you miss, saved automatically and brought back with spaced repetition. |
 
 See the full **[feature guide](docs/FEATURES.md)** for details.
 

@@ -1,6 +1,6 @@
 import Dexie, { type EntityTable } from 'dexie';
 import type { Chess } from 'chess.js';
-import { scheduleNextReview, type ReviewGrade } from '../analysis/spacedRepetition';
+import { relearnTomorrow, scheduleNextReview, type ReviewGrade } from '../analysis/spacedRepetition';
 import { clearEvalCache } from './evalCache';
 import { exportLocalProgress, importLocalProgress } from './localProgress';
 import { mergeByKey, mergeCard, mergeDay, mergeDrill, mergeGame, mergeReplyCard, newAttempts, positionKey } from './mergeBackup';
@@ -285,6 +285,21 @@ export async function gradeMistake(fen: string, grade: ReviewGrade): Promise<voi
         lastTrainedAt: now,
       });
     }
+  });
+}
+
+/**
+ * Records a try from today's session on the saved mistake for this position. A card that is not due keeps
+ * its date: solving it early proves nothing. Returns the new date, or null when nothing was changed.
+ */
+export async function gradeDueMistake(fen: string, solved: boolean, now = Date.now()): Promise<number | null> {
+  const key = positionKey(fen);
+  return db.transaction('rw', db.nemesisCards, async () => {
+    const card = (await db.nemesisCards.where('dueAt').belowOrEqual(now).toArray()).find((c) => positionKey(c.fen) === key);
+    if (!card) return null;
+    const next = solved ? scheduleNextReview(card, 'good', now) : relearnTomorrow(card, now);
+    await db.nemesisCards.put({ ...card, ...next, firstTrainedAt: card.firstTrainedAt ?? now, lastTrainedAt: now });
+    return next.dueAt;
   });
 }
 
