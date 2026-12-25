@@ -22,5 +22,6 @@ Before opening a pull request:
   `vercel.json` and `src-tauri/tauri.conf.json`; keep them in sync.
 - Database schema (`src/db/database.ts`): never edit an existing `this.version(n)` block. Add a new version.
 - Keep the app serverless: no backend, and no outside requests except the Chess.com and Lichess APIs.
+- Desktop Rust builds live in `src-tauri/target/`; run `cargo clean` (or `cargo clean --profile dev` to keep release bundles) in `src-tauri/` to clear them.
 
 By contributing, you agree that your contributions are licensed under the GPL-3.0-or-later.
