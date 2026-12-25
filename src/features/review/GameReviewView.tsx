@@ -47,6 +47,7 @@ import { GameRecap } from './GameRecap';
 import { TurnGuessCard } from './TurnGuessCard';
 import {
   evaluateTurnGuess,
+  hasSeenTurnGuess,
   markTurnGuessSeen,
   shouldAskTurnGuess,
   type TurnGuessResult,
@@ -260,6 +261,9 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
   };
 
   const userColor: Color = game?.userColor ?? 'w';
+  // Marks arrive live during a scan, so they stay hidden until the question about this game is answered or skipped.
+  const askAfterScan = useMemo(() => scanning && !!game && !hasSeenTurnGuess(game.id), [scanning, game]);
+  const veiled = guessing || askAfterScan;
 
   // Auto-play timer for the bottom Play/Pause transport button
   useEffect(() => {
@@ -326,20 +330,20 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
         setSandboxFen(null);
         setAutoPlaying((a) => !a);
       }
-      if (e.key.toLowerCase() === 'b' && !guessing) {
+      if (e.key.toLowerCase() === 'b' && !veiled) {
         stopPlayback();
         setAutoPlaying(false);
         setSandboxFen(null);
         setShowingBest((s) => !s);
       }
-      if (e.key.toLowerCase() === 'e' && !guessing) {
+      if (e.key.toLowerCase() === 'e' && !veiled) {
         setShowExplain((s) => !s);
       }
       if (e.key.toLowerCase() === 'f') setOrientation((o) => (o === 'white' ? 'black' : 'white'));
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [moves.length, pane, retrying, drawerOpen, guessing]);
+  }, [moves.length, pane, retrying, drawerOpen, veiled]);
 
   useEffect(() => warmText(REVIEW_TEXT), []);
 
@@ -537,7 +541,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
 
   // Compute candidate Best Move preview for the current ply (used by the ★ Best button).
   const availableBestPreview: BestPreviewState | null = useMemo(() => {
-    if (guessing || moves.length === 0) return null;
+    if (veiled || moves.length === 0) return null;
     if (viewPly > 0) {
       const m = moves[viewPly - 1];
       if (!m) return null;
@@ -611,7 +615,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
       /* ignore */
     }
     return null;
-  }, [guessing, moves, viewPly]);
+  }, [veiled, moves, viewPly]);
 
   const activeBestPreview = showingBest && !sandboxFen && !playback ? availableBestPreview : null;
 
@@ -621,7 +625,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
     activeBestPreview?.fenAfter ??
     (viewPly === 0 ? moves[0]?.fenBefore ?? new Chess().fen() : moves[viewPly - 1]?.fenAfter ?? new Chess().fen());
   const activeMove = !sandboxFen && !playback && viewPly > 0 ? moves[viewPly - 1] : null;
-  const activeEval: EvalScore | null = guessing
+  const activeEval: EvalScore | null = veiled
     ? null
     : sandboxFen
     ? sandboxLines[0]?.score ?? null
@@ -725,7 +729,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
 
   // Side-by-side mistake comparison arrows, Best Move preview arrow, or live sandbox arrow
   const reviewArrows: BoardArrow[] = useMemo(() => {
-    if (guessing) return [];
+    if (veiled) return [];
     if (sandboxFen) {
       const best = sandboxLines[0]?.uciMove;
       if (!best) return [];
@@ -747,7 +751,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
       { from: activeMove.uci.slice(0, 2), to: activeMove.uci.slice(2, 4), color: '#ef4444', label: '?' },
       { from: activeMove.bestMoveUci.slice(0, 2), to: activeMove.bestMoveUci.slice(2, 4), color: '#81b64c', label: '★' },
     ];
-  }, [guessing, activeMove, activeBestPreview, sandboxFen, sandboxLines]);
+  }, [veiled, activeMove, activeBestPreview, sandboxFen, sandboxLines]);
 
   const summary = useMemo(() => summarize(moves, userColor), [moves, userColor]);
   const analysed = moves.some((m) => m.classification);
@@ -818,6 +822,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
       return;
     }
     const result = evaluateTurnGuess(viewPly, turning.ply);
+    setAutoPlaying(false);
     markTurnGuessSeen(game.id);
     setTurnGuess(result);
     setGuessing(false);
@@ -828,6 +833,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
 
   const handleSkipTurnGuess = () => {
     if (!game) return;
+    setAutoPlaying(false);
     markTurnGuessSeen(game.id);
     setTurnGuess(null);
     setGuessing(false);
@@ -836,7 +842,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
     pageRef.current?.scrollTo({ top: 0 });
   };
 
-  const moveBadge = guessing
+  const moveBadge = veiled
     ? null
     : activeBestPreview
     ? { square: activeBestPreview.lastMove[1], symbol: '★', color: '#81b64c' }
@@ -1036,7 +1042,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
         </div>
 
         {/* Accuracy */}
-        {analysed && !guessing && (
+        {analysed && !veiled && (
           <div className="grid grid-cols-2 gap-2">
             <div className="p-2.5 rounded-xl bg-[#252420] border border-white/[0.06] text-center">
               <div className="text-[11px] uppercase font-bold text-zinc-400">You</div>
@@ -1055,7 +1061,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
             </div>
           </div>
         )}
-        {analysed && !guessing && (
+        {analysed && !veiled && (
           <div className="rounded-xl bg-[#22211d] border border-white/[0.05] p-2.5 grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
             <div className="flex justify-between"><span className="text-teal-300 font-semibold">!! Brilliant</span><span className="font-mono font-bold">{summary.counts.brilliant}</span></div>
             <div className="flex justify-between"><span className="text-sky-400 font-semibold">! Great</span><span className="font-mono font-bold">{summary.counts.great}</span></div>
@@ -1151,7 +1157,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
           )}
 
           {/* Top Player Bar */}
-          <div className={guessing ? '' : 'pl-6 sm:pl-7'}>
+          <div className={veiled ? '' : 'pl-6 sm:pl-7'}>
             <PlayerBar
               side={orientation === 'white' ? 'b' : 'w'}
               name={orientation === 'white' ? game?.black ?? 'Black' : game?.white ?? 'White'}
@@ -1164,7 +1170,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
 
           <div className="flex gap-1.5 sm:gap-2.5 items-stretch">
             <div className="self-stretch flex">
-              <EvalBar score={activeEval} orientation={orientation} hidden={guessing} />
+              <EvalBar score={activeEval} orientation={orientation} hidden={veiled} />
             </div>
             <div className="flex-1 min-w-0">
               {/* The retry screen has its own board; two boards would fight over the explained mistake. */}
@@ -1197,7 +1203,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
           </div>
 
           {/* Bottom Player Bar */}
-          <div className={guessing ? '' : 'pl-6 sm:pl-7'}>
+          <div className={veiled ? '' : 'pl-6 sm:pl-7'}>
             <PlayerBar
               side={orientation === 'white' ? 'w' : 'b'}
               name={orientation === 'white' ? game?.white ?? 'White' : game?.black ?? 'Black'}
@@ -1210,7 +1216,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
 
           {/* Mobile quick transport bar right under the board for one-thumb scrubbing */}
           {moves.length > 0 && (
-            <div className={`lg:hidden pt-0.5 ${guessing ? '' : 'pl-6 sm:pl-7'}`}>
+            <div className={`lg:hidden pt-0.5 ${veiled ? '' : 'pl-6 sm:pl-7'}`}>
               <TransportBar
                 canPrev={viewPly > 0}
                 canNext={viewPly < moves.length}
@@ -1230,7 +1236,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
           )}
 
           {/* Subtle Board Overlay & Utility Strip */}
-          <div className={`flex flex-wrap items-center justify-between gap-1.5 pt-0.5 ${guessing ? '' : 'pl-6 sm:pl-7'}`}>
+          <div className={`flex flex-wrap items-center justify-between gap-1.5 pt-0.5 ${veiled ? '' : 'pl-6 sm:pl-7'}`}>
             <div className="flex items-center gap-1.5">
               <button
                 onClick={() => setOrientation((o) => (o === 'white' ? 'black' : 'white'))}
@@ -1280,7 +1286,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
               <button
                 key={t}
                 onClick={() => setRightTab(t)}
-                disabled={t === 'report' && (!analysed || guessing)}
+                disabled={t === 'report' && (!analysed || veiled)}
                 className={`px-2.5 py-1 rounded-md text-[11px] font-bold cursor-pointer transition disabled:opacity-35 ${
                   rightTab === t ? 'bg-[#2c2a26] text-white ring-1 ring-white/15' : 'text-zinc-400 hover:text-zinc-200'
                 }`}
@@ -1318,7 +1324,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
           <div className="hidden lg:block">{guessing ? turnQuestionCard : recapCard}</div>
         ) : !guessing ? (
         <ReviewCoachCard
-          activeMove={activeMove}
+          activeMove={veiled ? null : activeMove}
           activeEval={activeEval}
           bestPreview={activeBestPreview}
           canShowBest={!!availableBestPreview && !scanning}
@@ -1340,14 +1346,14 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
           }}
           scanning={scanning}
           hasGame={!!game}
-          isAtStart={viewPly === 0}
+          isAtStart={veiled || viewPly === 0}
           openingName={opening?.name}
-          clockNote={activeMove && clockNote(moves, viewPly - 1, userColor, timeControl)}
+          clockNote={veiled ? null : activeMove && clockNote(moves, viewPly - 1, userColor, timeControl)}
         />
         ) : null}
 
         {/* Scrollable Move List OR Full Coach Summary */}
-        {rightTab === 'report' && analysed && !guessing ? (
+        {rightTab === 'report' && analysed && !veiled ? (
           <CoachPanel
             moves={moves}
             userColor={userColor}
@@ -1376,7 +1382,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
             onSelectPly={jumpTo}
             className="max-h-56 lg:max-h-none"
             emptyText="Pick a game to review..."
-            hideAnalysis={guessing}
+            hideAnalysis={veiled}
           />
         )}
 
@@ -1389,7 +1395,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
             </div>
           )}
 
-          {!guessing && <AdvantageGraph moves={moves} viewPly={viewPly} onJump={jumpTo} />}
+          {!veiled && <AdvantageGraph moves={moves} viewPly={viewPly} onJump={jumpTo} />}
 
           <div className="hidden lg:block">
             <TransportBar
