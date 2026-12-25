@@ -227,7 +227,7 @@ export const ImportPanel: React.FC<Props> = ({
   );
 
   return (
-    <div className="flex flex-col gap-2.5 min-h-0">
+    <div className="flex flex-col gap-2.5 shrink-0">
       <div role="tablist" aria-label="Game source" className="flex gap-1 p-1 rounded-lg bg-[#161512]">
         {tabBtn('online', 'Import')}
         {tabBtn('pgn', 'Paste PGN')}
