@@ -33,6 +33,16 @@ function explain(fen: string, uci: string, bestPv: string, replyPv: string, eval
 }
 
 describe('a forced mate is shown to the end', () => {
+  it('distinguishes stalemate from a level position with legal replies', () => {
+    const fen = '8/k1P5/2K5/8/8/8/8/8 w - - 0 1';
+    const best = 'c7c8r a7a6 c8a8';
+    const draw = explain(fen, 'c7c8q', best, '', mate(2), cp(0));
+    expect(draw.reason).toContain('c8=R Ka6 Ra8#');
+    expect(draw.reason).toContain('c8=Q draws by stalemate');
+    const live = explain('6k1/5ppp/8/p7/8/8/r4PPP/3R2K1 w - - 0 1', 'h2h3', 'd1d8', 'g8f8', mate(1), cp(0));
+    expect(live.reason).not.toContain('stalemate');
+  });
+
   it('names a mate in one once', () => {
     const { reason } = explain('rnbqkbnr/pppp1ppp/8/4p3/8/5P2/PPPPP1PP/RNBQKBNR w KQkq - 0 2', 'g2g4', 'e2e4', 'd8h4', cp(-60), mate(-1));
     expect(reason).toContain('force checkmate in 1: Qh4#. e4 would have stopped it.');
