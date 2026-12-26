@@ -4,6 +4,48 @@ import { ANALYSIS_VERSION } from '../../engine/moveClassifier';
 import { analyzeGame, describeOpening, parseGame, type GameMeta } from './analyzeGame';
 import type { ImportedGame } from './chesscom';
 
+// Bump when previously saved coaching text needs to be regenerated.
+const EXPLANATION_VERSION = 1;
+
+export function reviewNotice(game: ReviewedGame): string | null {
+  // Keep the shallow-grader warning for legacy games, but allow new Quick reviews.
+  const legacyShallow = game.depth < 12 && game.explanationVersion == null;
+  const grades = (game.analysisVersion ?? 1) < ANALYSIS_VERSION || legacyShallow;
+  const version = game.explanationVersion;
+  const explanations = !Number.isSafeInteger(version) || (version ?? 0) < EXPLANATION_VERSION;
+  if (!grades && !explanations) return null;
+  const subject = grades ? (explanations ? 'Move grades and explanations' : 'Move grades') : 'Explanations';
+  return `${subject} may be out of date. Re-analyse to refresh this review.`;
+}
+
+function analysisFields(depth: number, moves: AnalyzedMove[]) {
+  return {
+    depth,
+    moves,
+    analyzedAt: Date.now(),
+    analysisVersion: ANALYSIS_VERSION,
+    explanationVersion: EXPLANATION_VERSION,
+  };
+}
+
+// Update only the analysis fields. A cancelled scan must never replace a complete review.
+export async function refreshAnalysis(
+  saved: ReviewedGame,
+  depth: number,
+  moves: AnalyzedMove[],
+  isCancelled: () => boolean
+): Promise<ReviewedGame | undefined> {
+  return db.transaction('rw', db.reviewedGames, async (tx) => {
+    const current = await db.reviewedGames.get(saved.id);
+    if (isCancelled()) return;
+    if (!current || current.analyzedAt !== saved.analyzedAt) throw new Error('Saved review changed');
+    const fields = analysisFields(depth, moves);
+    await db.reviewedGames.update(saved.id, fields);
+    if (isCancelled()) tx.abort();
+    return { ...current, ...fields };
+  });
+}
+
 export function metaFromImported(g: ImportedGame): GameMeta {
   return {
     id: g.id,
@@ -60,10 +102,7 @@ export async function saveAnalysis(meta: GameMeta, depth: number, moves: Analyze
     playedAt: meta.playedAt,
     opening: meta.opening ?? info.name ?? undefined,
     siteAccuracy: meta.siteAccuracy,
-    depth,
-    analysisVersion: ANALYSIS_VERSION,
-    analyzedAt: Date.now(),
-    moves,
+    ...analysisFields(depth, moves),
   };
   await db.reviewedGames.put(row);
   requestPersistenceOnce();
