@@ -1,0 +1,22 @@
+[
+ {"id":"A1","kind":"allows-mate","mateIn":1,"fen":"rnbqkbnr/pppp1ppp/8/4p3/8/5P2/PPPPP1PP/RNBQKBNR w KQkq - 0 2","played":"g2g4","about":"Opens the diagonal to the king"},
+ {"id":"A2","kind":"allows-mate","mateIn":1,"fen":"r1bqkbnr/pppp1ppp/2n5/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR b KQkq - 3 3","played":"g8f6","about":"Attacks the queen but leaves f7"},
+ {"id":"A3","kind":"allows-mate","mateIn":1,"fen":"3r2k1/5ppp/8/p7/8/8/P4PPP/4R1K1 b - - 0 1","played":"d8d2","about":"Rook leaves the back rank"},
+ {"id":"A4","kind":"allows-mate","mateIn":2,"fen":"4r1k1/4qppp/p7/8/8/2Q5/PP3PPP/R5K1 w - - 0 1","played":"c3b3","about":"Queen stops guarding e1"},
+ {"id":"A5","kind":"allows-mate","mateIn":2,"fen":"rn1qkbnr/ppp2p1p/3p2p1/4N3/2B1P1b1/2N5/PPPP1PPP/R1BQK2R b KQkq - 0 5","played":"g4d1","about":"Takes a queen and is mated by minor pieces"},
+ {"id":"A6","kind":"allows-mate","mateIn":3,"fen":"r5k1/pp3ppp/8/4r3/2Qn3q/8/PPP2PPP/R1B2RK1 w - - 0 1","played":"c4c7","about":"Queen stops guarding e2"},
+ {"id":"A7","kind":"allows-mate","mateIn":4,"fen":"r2r2k1/pp4pp/3q4/6N1/2Q5/8/PP3PPP/R5K1 b - - 0 1","played":"g8h8","about":"Smothered mate"},
+ {"id":"M1","kind":"misses-mate","mateIn":1,"fen":"6k1/5ppp/8/p7/8/8/r4PPP/3R2K1 w - - 0 1","played":"h2h3","about":"Back rank mate was there"},
+ {"id":"M2","kind":"misses-mate","mateIn":2,"fen":"6k1/5pp1/8/8/1r6/r7/4KPP1/7Q b - - 0 1","played":"g7g6","about":"Two rook ladder was there"},
+ {"id":"M3","kind":"misses-mate","mateIn":3,"fen":"r1b2rk1/ppp3p1/1q1p2P1/8/8/8/PPP2PP1/2KQ3R w - - 0 1","played":"d1d2","about":"Rook sacrifice then queen mate on h7"},
+ {"id":"M4","kind":"misses-mate","mateIn":4,"fen":"r5k1/pQ4pp/8/2q5/6n1/8/PP4PP/3R3K b - - 0 1","played":"c5f8","about":"Smothered mate was there"},
+ {"id":"C1","kind":"control","fen":"r5k1/5ppp/p2b4/8/8/8/3B1PPP/4R1K1 b - - 0 1","played":"a8a7","check":"e1e8","about":"Back rank check looks like mate, a bishop blocks","expected":{"decisiveMove":"e1e8","truth":"The bishop is lost: Re8+ Bf8, then Bb4 attacks the pinned bishop again. Not mate."}},
+ {"id":"C2","kind":"control","fen":"r1bqkbnr/pppp1ppp/2n5/4p2Q/4P3/8/PPPP1PPP/RNB1KBNR w KQkq - 2 3","played":"h5f7","about":"Looks like mate on f7, the king simply takes the queen","expected":{"decisiveMove":"e8f7","truth":"The queen is lost for a pawn. Not mate."}},
+ {"id":"C3","kind":"control","fen":"rnbqk1nr/pppp1ppp/8/2b1p3/4PP2/8/PPPP2PP/RNBQKBNR w KQkq - 1 3","played":"f4e5","check":"d8h4","about":"Queen check looks like mate, one move saves the king","expected":{"decisiveMove":"d8h4","truth":"After g3, Qxe4+ also attacks the rook on h1, which is lost. Not mate."}},
+ {"id":"C4","kind":"control","fen":"r4rk1/pp3ppp/2q5/3N4/8/8/PP2QPPP/3R2K1 w - - 0 1","played":"h2h3","about":"Misses a knight fork of king and queen","expected":{"decisiveMove":"d5e7","truth":"(missed) The knight checks the king and attacks the queen: queen won for a knight."}},
+ {"id":"C5","kind":"control","fen":"rnbqkbnr/ppp1pppp/8/3p4/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2","played":"d1g4","about":"Queen can be taken for nothing","expected":{"decisiveMove":"c8g4","truth":"The queen is lost for nothing."}},
+ {"id":"C6","kind":"control","fen":"2r3k1/5ppp/8/8/3n4/8/2P2PPP/2R1K2R w K - 0 1","played":"c1a1","about":"Walks into a knight fork of king and rook","expected":{"decisiveMove":"d4c2","truth":"The knight checks the king and attacks the rook on a1: rook and pawn lost for a knight."}},
+ {"id":"C7","kind":"control","fen":"r3k2r/pp3ppp/2p5/3q4/8/8/PP3PPP/R2Q1RK1 b kq - 0 1","played":"d5e5","about":"Queen gets pinned to the king","expected":{"decisiveMove":"f1e1","truth":"The queen is pinned to the king: queen lost for a rook."}},
+ {"id":"C8","kind":"control","fen":"rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2","played":"e1e2","about":"Gives up castling, nothing is lost at once","expected":{"decisiveMove":null,"truth":"No piece and no mate is lost. The king can no longer castle."}},
+ {"id":"C9","kind":"control","fen":"r4rk1/pp4pp/2pq4/6N1/2Q5/8/PP3PPP/R5K1 b - - 0 1","played":"g8h8","check":"g5f7","about":"Looks like the smothered mate, but the rook takes the knight","expected":{"decisiveMove":"g5f7","truth":"The rook must take the knight: rook lost for a knight. Not mate."}}
+]
