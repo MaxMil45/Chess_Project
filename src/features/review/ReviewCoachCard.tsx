@@ -277,7 +277,7 @@ export const ReviewCoachCard: React.FC<ReviewCoachCardProps> = ({
     showExplain ||
     !!bestPreview ||
     (activeMove !== null &&
-      (isError(activeMove) || activeMove.classification === 'brilliant' || activeMove.classification === 'great'));
+      (isError(activeMove) || activeMove.showReason || activeMove.classification === 'brilliant' || activeMove.classification === 'great'));
 
   const moveExplanation = useMemo(
     () => (activeMove ? defaultExplanation(activeMove) : ''),

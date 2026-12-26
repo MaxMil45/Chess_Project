@@ -72,3 +72,31 @@ H8: 1...f6 is met with general advice about development. It never says that the 
 - "In 4 moves or fewer" is deliberate: the engine finds a mate of that length but does not prove there is no shorter one.
 - When a chance was missed, the opponent's reply appears only as text ("Likely next"). In C4 that reply, Rae8, also
   punishes the move played, and the card does not say so.
+
+## Castling, king cover, pieces that only look free, and the fifty-move rule (`rules-results.json`)
+
+**The author of these sentences also judged them. Nobody else has checked that judging.**
+
+| Set | Positions | Sentence changed | False claims | Forced mates named | False mates |
+|---|---|---|---|---|---|
+| Original | 20 | C8 | 0 | 11 of 11 | 0 |
+| Held back | 10 | H7, H8 | 0 | 6 of 6 | 0 |
+| Independent | 10 | N9 | 0 | 4 of 4 | 0 |
+| New | 24 | 10, two more only lost a mark | 0 | none missed or allowed | 0 |
+
+No move changed grade. F3 plays a checkmate and its text, as before, only calls it the only move. On the new set the sentence appears in 9 of the 11 positions where the frozen answer asks for it,
+and in none of the 13 where it must stay away. The two that miss:
+
+- **W2** (g4 in front of the castled king): Review calls the move a book move, so it gives no reason. A game that starts from
+  a set-up position is matched against the opening list as if it started from move 1. A unit test covers the sentence.
+- **T7** (the queen that looks free): the frozen answer is wrong by the rule used here. White wins a queen and a bishop
+  but loses a bishop and a queen, so taking costs nothing. The app stays silent. The answer was not changed.
+
+In 494 half-moves from 10 made-up games, king cover came up 2 times, castling 2, and a piece that only looks free 3. The
+draw note did not come up. Each one was read against its board and is true.
+
+Limits
+
+- The draw note appears only on the move that reaches 50 or 75 moves each, not on the moves after it.
+- The search for a mate after a capture goes 2 moves deep. A longer mate is not mentioned.
+- Lost material is mentioned only when there is one way to capture and it is among the engine's two best replies.

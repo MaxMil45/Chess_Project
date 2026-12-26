@@ -6,6 +6,7 @@
 import { Chess, type PieceSymbol, type Square } from 'chess.js';
 import type { Color } from '../types/chess';
 import { computeMaterialDiff, tryMoveUci } from '../utils/chessHelpers';
+import { castlingGivenUp } from './moveNotes';
 import { explainGoodMove } from './positionalCoach';
 
 export interface MoveToExplain {
@@ -200,9 +201,12 @@ export function explainConsequences({ fen, playedUci, replyPv = [], bestUci }: M
     );
   }
 
-  const rights = (f: string) => [...(f.split(' ')[2] ?? '')].some((c) => (color === 'w' ? 'KQ' : 'kq').includes(c));
-  if (played.piece === 'k' && !played.san.startsWith('O-O') && rights(fen)) {
-    add(75, 'Moving the king means you can never castle in this game, so it stays in the middle where files open up, and your rooks take longer to connect.', [to]);
+  const phase = ALL_SQUARES.reduce((n, s) => {
+    const p = before.get(s);
+    return p && p.type !== 'p' && p.type !== 'k' ? n + VALUE[p.type] : n;
+  }, 0) <= 24 ? 'endgame' : 'middlegame';
+  if (played.piece === 'k' && castlingGivenUp(before, after, played, phase)) {
+    add(75, 'Without castling, your king stays near the middle for longer, where files can open up, and your rooks take longer to connect.', [to]);
   }
 
   // Lines that now reach the squares around your king.
@@ -259,10 +263,6 @@ export function explainConsequences({ fen, playedUci, replyPv = [], bestUci }: M
   if (future.isCheckmate() && future.turn() === color) found.length = 0;
 
   const best = bestUci && bestUci !== playedUci ? tryMoveUci(new Chess(fen), bestUci) : null;
-  const phase = ALL_SQUARES.reduce((n, s) => {
-    const p = before.get(s);
-    return p && p.type !== 'p' && p.type !== 'k' ? n + VALUE[p.type] : n;
-  }, 0) <= 24 ? 'endgame' : 'middlegame';
   const idea = best ? explainGoodMove(fen, bestUci!, color, phase) : null;
 
   return {

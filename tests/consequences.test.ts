@@ -59,7 +59,10 @@ describe('what any move leaves behind', () => {
   });
 
   it('explains giving up castling, and an opened line to the king', () => {
-    expect(risks('rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2', 'e1e2')).toContain('you can never castle');
+    expect(risks('rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2', 'e1e2')).toContain('Without castling, your king stays near the middle');
+    // Out of check, or in an endgame, the king has better things to do than castle.
+    expect(risks('rnb1kbnr/pppp1ppp/8/8/2B1Pp1q/8/PPPP2PP/RNBQK1NR w KQkq - 2 4', 'e1f1')).not.toContain('castling');
+    expect(risks('4k2r/pp3ppp/8/8/8/8/PP3PPP/4K2R b Kk - 0 1', 'e8e7')).not.toContain('castling');
     // The pawn on f2 blocks the bishop on c5; once it moves, g1's neighbour is in range.
     expect(risks('6k1/5ppp/8/2b5/8/8/5PPP/7K w - - 0 1', 'f2f4')).toContain('their bishop on c5 now reaches g1');
   });

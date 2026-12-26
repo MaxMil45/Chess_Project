@@ -233,6 +233,7 @@ function finishMove(
     bestSan,
     bestPv: best.pv,
     replyPv: after[0]?.pv ?? [],
+    otherReplyPv: after[1]?.pv,
     evalBefore: best.score,
     evalAfter,
     phase: mv.phase ?? 'middlegame',
@@ -259,6 +260,7 @@ function finishMove(
       missed && missedPunishment
         ? `Your opponent had just slipped, and ${mv.san} missed the punishment (${bestSan}). ${explanation?.reason ?? ''}`.trim()
         : explanation?.reason,
+    showReason: explanation?.important,
     tags: explanation?.tags,
   };
 }
