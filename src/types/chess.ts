@@ -121,6 +121,8 @@ export interface ReviewedGame {
   depth: number;
   /** Classifier schema version (v2 = Chess.com Expected Points aligned + middlegame coach). */
   analysisVersion?: number;
+  /** Revision of the saved move explanations, independent of grading. */
+  explanationVersion?: number;
   analyzedAt: number;
   moves: AnalyzedMove[];
 }

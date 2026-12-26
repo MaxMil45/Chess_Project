@@ -57,7 +57,7 @@ import type { PracticeLink } from './nextPractice';
 import { exposingReply, isError, isSerious, summarize, turningMove } from './gameStats';
 import { clockNote, timeControlOf } from './thinkTime';
 import { useReviewedGames } from './useReviewedGames';
-import { metaFromImported, metaFromSaved, saveAnalysis } from './library';
+import { metaFromImported, metaFromSaved, refreshAnalysis, reviewDepth, reviewNotice, saveAnalysis } from './library';
 import {
   AdvantageGraph,
   PlayerBar,
@@ -130,7 +130,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
 
   const [game, setGame] = useState<GameMeta | null>(null);
   const [depth, setDepth] = useState(12);
-  const [staleGrading, setStaleGrading] = useState(false);
+  const [cachedReview, setCachedReview] = useState<ReviewedGame | null>(null);
   const [orientation, setOrientation] = useState<'white' | 'black'>('white');
   const [moves, setMoves] = useState<AnalyzedMove[]>([]);
   const [viewPly, setViewPly] = useState(0);
@@ -360,6 +360,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
     scanTokenRef.current += 1;
     stockfishEngine.stop();
     setScanning(false);
+    if (cachedReview) showRecap(cachedReview.moves, cachedReview.userColor, cachedReview.id);
   };
 
   /** Ends a review on its conclusion, or first asks where it turned when unseen. */
@@ -389,7 +390,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
   /** Opens a game: reuses a saved analysis if there is one, otherwise scans it with Stockfish. */
   const openGame = async (
     meta: GameMeta,
-    opts: { force?: boolean; savedMoves?: AnalyzedMove[]; savedDepth?: number; savedVersion?: number } = {}
+    opts: { scan?: 'refresh' | 'reanalyse'; saved?: ReviewedGame } = {}
   ) => {
     scanTokenRef.current += 1;
     const token = scanTokenRef.current;
@@ -399,7 +400,9 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
     setDrawerOpen(false);
     setErrorMsg('');
     setNotice('');
-    setStaleGrading(false);
+    const refreshing = opts.scan ? cachedReview : null;
+    const scanDepth = opts.scan && refreshing ? reviewDepth(opts.scan, depth, refreshing) : depth;
+    if (!refreshing) setCachedReview(null);
     setSandboxFen(null);
     setShowingBest(false);
     setAutoPlaying(false);
@@ -412,21 +415,17 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
     setOrientation(meta.userColor === 'w' ? 'white' : 'black');
     setOpening(null);
 
-    const stored = opts.force
-      ? undefined
-      : opts.savedMoves
-        ? { moves: opts.savedMoves, depth: opts.savedDepth ?? 0, analysisVersion: opts.savedVersion ?? 1 }
-        : await db.reviewedGames.get(meta.id);
+    const stored = opts.scan ? undefined : opts.saved ?? (await db.reviewedGames.get(meta.id));
     if (token !== scanTokenRef.current) return;
     const versionOk = (stored?.analysisVersion ?? 1) >= ANALYSIS_VERSION;
     const cached =
-      stored && (opts.savedMoves ? true : versionOk && stored.depth >= depth)
+      stored && (opts.saved || (versionOk && stored.depth >= depth))
         ? stored
         : undefined;
     if (cached) {
       setMoves(cached.moves);
       setScanning(false);
-      setStaleGrading(!versionOk || cached.depth < 12);
+      setCachedReview(cached);
       setRightTab('moves');
       showRecap(cached.moves, meta.userColor, meta.id);
       void describeOpening(cached.moves, meta.userColor).then((o) => token === scanTokenRef.current && setOpening(o));
@@ -435,12 +434,12 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
 
     const parsed = parseGame(meta.pgn);
     if (typeof parsed === 'string') {
-      setMoves([]);
+      if (!refreshing) setMoves([]);
       setErrorMsg(parsed);
       return;
     }
 
-    setMoves(parsed.moves);
+    if (!refreshing) setMoves(parsed.moves);
     setRightTab('moves');
     setScanning(true);
     setScanProgress({ current: 0, total: parsed.moves.length });
@@ -448,12 +447,12 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
     let result: AnalyzedMove[] | null = null;
     try {
       result = await analyzeGame(parsed, {
-        depth,
+        depth: scanDepth,
         baseSeconds: parsed.baseSeconds,
         isCancelled: () => token !== scanTokenRef.current,
         onProgress: (m, done) => {
           if (token !== scanTokenRef.current) return;
-          setMoves(m);
+          if (!refreshing) setMoves(m);
           setScanProgress({ current: done, total: m.length });
         },
       });
@@ -469,12 +468,27 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
       return;
     }
 
+    if (refreshing) {
+      try {
+        const updated = await refreshAnalysis(refreshing, scanDepth, result, () => token !== scanTokenRef.current);
+        if (!updated || token !== scanTokenRef.current) return;
+        setCachedReview(updated);
+      } catch {
+        if (token === scanTokenRef.current) {
+          setScanning(false);
+          setErrorMsg('Could not save the refreshed review. Reopen the saved game and try again.');
+        }
+        return;
+      }
+    }
+
     setMoves(result);
     setScanning(false);
     setRightTab('moves');
     soundFX.playSuccess();
     showRecap(result, meta.userColor, meta.id);
     void describeOpening(result, meta.userColor).then((info) => token === scanTokenRef.current && setOpening(info));
+    if (refreshing) return;
     try {
       const toSave = practicable(result, meta.userColor)
         .sort((a, b) => (b.winProbDrop ?? 0) - (a.winProbDrop ?? 0))
@@ -483,7 +497,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
       const added = await addReviewMistakes(toSave);
       if (added > 0) onNemesisUpdated();
       if (token === scanTokenRef.current) setSavedCount(added);
-      await saveAnalysis(meta, depth, result);
+      await saveAnalysis(meta, scanDepth, result);
     } catch {
       setErrorMsg('Review finished, but saving to local storage failed (browser storage may be full or restricted).');
     }
@@ -501,11 +515,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
   };
 
   const openSaved = (g: ReviewedGame) =>
-    void openGame(metaFromSaved(g), {
-      savedMoves: g.moves,
-      savedDepth: g.depth,
-      savedVersion: g.analysisVersion,
-    });
+    void openGame(metaFromSaved(g), { saved: g });
 
   const appliedGameNonce = useRef<number | null>(null);
   useEffect(() => {
@@ -867,6 +877,19 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
     />
   );
 
+  const updateMessage = cachedReview && reviewNotice(cachedReview);
+  const updateNotice = updateMessage && game && !scanning && (
+    <div className="rounded-lg bg-amber-500/10 border border-amber-500/30 p-2 text-[11px] text-amber-200 leading-snug space-y-1.5">
+      <div>{updateMessage}</div>
+      <button
+        onClick={() => void openGame(game, { scan: 'refresh' })}
+        className="w-full py-1.5 rounded-md bg-amber-500/20 hover:bg-amber-500/30 text-amber-100 font-bold cursor-pointer"
+      >
+        Refresh review
+      </button>
+    </div>
+  );
+
   const recapCard = (
     <GameRecap
       moves={moves}
@@ -1002,17 +1025,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
             </div>
           </div>
 
-          {staleGrading && game && !scanning && (
-            <div className="rounded-lg bg-amber-500/10 border border-amber-500/30 p-2 text-[11px] text-amber-200 leading-snug space-y-1.5">
-              <div>This saved review used the older shallow grader. Re-analyse for Chess.com-aligned move labels &amp; middlegame notes.</div>
-              <button
-                onClick={() => void openGame(game, { force: true })}
-                className="w-full py-1.5 rounded-md bg-amber-500/20 hover:bg-amber-500/30 text-amber-100 font-bold cursor-pointer"
-              >
-                Upgrade review now
-              </button>
-            </div>
-          )}
+          {updateNotice}
 
           {scanning && (
             <div className="space-y-2">
@@ -1035,7 +1048,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
 
           {game && !scanning && (
             <button
-              onClick={() => void openGame(game, { force: true })}
+              onClick={() => void openGame(game, { scan: 'reanalyse' })}
               className="w-full py-2 rounded-xl bg-[#252420] hover:bg-[#2e2c28] text-zinc-300 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
             >
               <RefreshCw className="w-3.5 h-3.5" /> Re-analyse at {depth <= 10 ? 'quick' : depth <= 12 ? 'standard' : 'deep'} depth ({depth})
@@ -1088,12 +1101,13 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
         />
       ) : (
         <>
+      {updateNotice && !drawerOpen && <div className="lg:hidden shrink-0 mx-2.5">{updateNotice}</div>}
       {errorMsg && !scanning && (
         <div role="alert" className="lg:hidden shrink-0 m-2.5 mb-0 flex items-center justify-between gap-3 rounded-xl bg-rose-500/15 border border-rose-500/40 p-3 text-[13px] text-rose-100">
           <span>{errorMsg}</span>
           {game && (
             <button
-              onClick={() => void openGame(game, { force: true })}
+              onClick={() => void openGame(game, { scan: 'refresh' })}
               className="shrink-0 px-3 py-2 rounded-lg bg-[#2c2a26] hover:bg-[#383631] text-white text-xs font-bold cursor-pointer"
             >
               Try again
