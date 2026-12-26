@@ -19,8 +19,10 @@ globalThis.fetch = async (url) => {
   const file = root + decodeURIComponent(String(url).replace(/^.*?\/src\//, '/src/').split('?')[0]);
   return new Response(readFileSync(file));
 };
+// Nothing here runs in a browser. Bundling packages for one made two first runs trip over the same folder.
+const noBundles = { name: 'no-bundles', configResolved: (c) => { for (const env of [c, ...Object.values(c.environments)]) env.optimizeDeps.include = []; } };
 const vite = await createServer({
-  root, logLevel: 'error', appType: 'custom', server: { middlewareMode: true, hmr: false, ws: false, watch: null }, optimizeDeps: { noDiscovery: true },
+  root, logLevel: 'error', appType: 'custom', server: { middlewareMode: true, hmr: false, ws: false, watch: null }, optimizeDeps: { noDiscovery: true }, plugins: [noBundles],
 });
 const load = (p) => vite.ssrLoadModule(p);
 const { analyzeGame, parseGame } = await load('/src/features/review/analyzeGame.ts');

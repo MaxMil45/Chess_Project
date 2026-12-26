@@ -100,3 +100,56 @@ Limits
 - The draw note appears only on the move that reaches 50 or 75 moves each, not on the moves after it.
 - The search for a mate after a capture goes 2 moves deep. A longer mate is not mentioned.
 - Lost material is mentioned only when there is one way to capture and it is among the engine's two best replies.
+
+## Sentences that were false or misleading (`truth-results.json`)
+
+An independent judge found nine kinds. `truth-positions.json` holds their positions and controls (28).
+
+Old and new code were compared on the same recorded engine results: these 28, the 64 earlier positions and 24 made-up
+games from `bench/games.json`, 1,667 moves in all. A script that uses chess.js and none of the app's code checked each kind.
+It cannot judge advice, only facts on the board.
+
+| Claim | Before: false of said | After: false of said |
+|---|---|---|
+| Rook "activated" onto a file it was on, or from another open file | 116 of 228 | 0 of 112 |
+| Castling "connects your rooks" | 35 of 47 | 0 of 12 |
+| "Kept your position healthy" in a won or lost position | 31 of 48 | not said |
+| More than "checkmate" said about a mate | 11 of 11 | 0 of 11 |
+| A reply after the game was drawn or could be claimed drawn | 4 | 0 |
+| Book move in a set-up position | 5 | 0 |
+| "Missed middlegame plan" outside a middlegame | 35 of 108 | not said |
+| "Overlooks your opponent's plan", "invades", "prophylaxis" | 38 | not said |
+| A capture described only as "your opponent gets" | 44 | 0 |
+| "You lose a pawn" when something else was lost | 4 of 24 | 0 of 21 |
+
+On the 64 earlier positions: 0 false claims of these kinds, every forced mate still named (11, 6 and 4), 0 false mates.
+
+**5 grades changed, all because a set-up position is no longer matched against the opening book:** H4 blunder → miss, W2 book → mistake, W3 book → excellent, W6 book → inaccuracy, F2 blunder → miss.
+H4 and F2 were matched because h3 and b2-b3 are also first moves of openings. The book skips the deeper check.
+
+Every sentence that changed there (50 of 64 did not):
+
+| Move | Before | After |
+|---|---|---|
+| A1 g4 | g4 lets your opponent force checkmate in 1: Qh4#. e4 would have stopped it. Before moving, look at what checks your opponent has against your king. | g4 lets your opponent force checkmate in 1: Qh4#. Nc3 would have stopped it. Before moving, look at what checks your opponent has against your king. |
+| C4 h3 | You missed a fork. Ne7+ forks the king on g8 and queen on c6, winning about 6 pawns' worth. After Ne7+ Kh8 Nxc6 Rae8 Qf3 bxc6 you have won a queen for a knight. | You missed a fork. Ne7+ forks the king on g8 and queen on c6, winning about 6 pawns' worth. After Ne7+ Kh8 Nxc6 bxc6 you have won a queen for a knight. |
+| C7 Qe5 | Why O-O-O is better: Secures your king and connects your rooks so they can claim open files in the middlegame. | Why O-O-O is better: Secures your king and connects your rooks. |
+| K1 Ke2 | Ke2 gives up castling for good. O-O gets your king out of the center and connects your rooks. Ke2 leaves your king exposed. After Ke2, your opponent gets Nf6. | Ke2 gives up castling for good. O-O gets your king out of the center. Ke2 leaves your king exposed. After Ke2, your opponent gets Nf6. |
+| K2 Rh7 | Missed middlegame plan | Missed a better plan |
+| W1 f6 | f6 weakens your king's cover: it opens the diagonal from h5 to your king on e8, and a pawn cannot move back. Nc6 was stronger. After f6, your opponent gets Nxe5. | f6 weakens your king's cover: it opens the diagonal from h5 to your king on e8, and a pawn cannot move back. Nc6 was stronger. After f6, your opponent can take your pawn on e5 with Nxe5. |
+| W2 g4 | (no sentence) | g4 weakens the pawn shield in front of your king, and pawns cannot move back to repair it. Be3 was stronger. After g4, your opponent gets Ng6. |
+| W6 g4 | (no sentence) | Finish developing before starting side plans: Nge2 brings your knight off the back rank into the game, while g4 spends a move on a pawn. After g4, your opponent gets Nd4. |
+| T7 Nxd5 | Only move! Nxd5 was the one move that kept your position healthy. Improves your knight toward the center, increasing its scope and coordination. | Only move! Nxd5 was the one move that kept your winning position. Improves your knight toward the center, increasing its scope and coordination. |
+| F1 Rb2 | After Rb2 a draw can be claimed: each side has made 50 moves without a capture or a pawn move. Your rook reaches b2, on the rank where your opponent's pawns start. It makes it harder for their king to come out. | After Rb2 a draw can be claimed: each side has made 50 moves without a capture or a pawn move. |
+| F2 Kb3 | After Kb3 a draw can be claimed: each side has made 50 moves without a capture or a pawn move. a4 was stronger — in the endgame, activate your king, push passed pawns, and keep rooks active. After Kb3, your opponent gets Kh7. / Missed middlegame plan | You had a forced checkmate in 7 moves or fewer, starting with a4. After Kb3 a draw can be claimed: each side has made 50 moves without a capture or a pawn move. |
+| F3 Ra8# | Only move! Ra8# was the one move that kept your position healthy. Activates your rook onto the open a-file, increasing pressure down the board. | Ra8# is checkmate. |
+| F4 e4 | Only move! e4 was the one move that kept your position healthy. | Only move! e4 was the one move that kept your winning position. |
+| F6 Rb2 | After Rb2 the game is drawn: each side has made 75 moves without a capture or a pawn move. Your rook reaches b2, on the rank where your opponent's pawns start. It makes it harder for their king to come out. | After Rb2 the game is drawn: each side has made 75 moves without a capture or a pawn move. |
+
+Limits
+
+- Reviews saved earlier keep their old text until they are analysed again. Only the checkmate sentence, the labels and the
+  tip are worked out when the card is shown.
+- Other advice was left as it was: "challenges the center" about a pawn on the wing, "relieves pressure", "contested it first".
+- A game past the 75-move limit that goes on is still graded move by move.
+- Grades near a border can differ from run to run, because the engine keeps its memory between positions.

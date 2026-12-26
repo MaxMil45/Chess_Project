@@ -4,7 +4,7 @@
  * certain from the board. Deterministic, no AI.
  */
 import type { Chess, Move, Square } from 'chess.js';
-import type { Color, GamePhase } from '../types/chess';
+import type { Color, EvalScore, GamePhase } from '../types/chess';
 
 const squaresOf = (chess: Chess, color: Color, type: string): Square[] =>
   chess.board().flat().flatMap((p) => (p && p.color === color && p.type === type ? [p.square] : []));
@@ -59,6 +59,33 @@ export function fiftyMoveDraw(after: Chess, san: string): string | null {
   return count === 100
     ? `After ${san} a draw can be claimed: each side has made 50 moves without a capture or a pawn move.`
     : `After ${san} the game is drawn: each side has made 75 moves without a capture or a pawn move.`;
+}
+
+/** 'over' when no move can follow, 'claim' when either player may stop the game. Repetition needs the whole game. */
+function drawState(after: Chess): 'over' | 'claim' | null {
+  if (after.isCheckmate()) return null;
+  const count = Number(after.fen().split(' ')[4]);
+  if (count >= 150 || after.isStalemate() || after.isInsufficientMaterial()) return 'over';
+  return count >= 100 ? 'claim' : null;
+}
+
+export const isDrawnGame = (after: Chess) => drawState(after) === 'over';
+
+/** Why the game is drawn, or can be, after this move. */
+export function drawNote(after: Chess, san: string): string | null {
+  if (after.isStalemate()) return `${san} draws by stalemate. Your opponent has no legal move and is not in check.`;
+  if (after.isInsufficientMaterial()) return `After ${san} the game is drawn: neither side has enough pieces left to give checkmate.`;
+  return fiftyMoveDraw(after, san);
+}
+
+/**
+ * The engine's line after a move, or nothing when the game ends there. A player who can claim a draw plays on
+ * only to win: then the line is kept if it leads to mate.
+ */
+export function realReply(after: Chess, replyPv: string[], evalAfter: EvalScore | undefined): string[] {
+  const state = drawState(after);
+  const mates = evalAfter?.type === 'mate' && evalAfter.value > 0 === (after.turn() === 'w');
+  return state === 'over' || (state === 'claim' && !mates) ? [] : replyPv;
 }
 
 /**

@@ -14,7 +14,7 @@ export const TAG_LABEL: Record<MistakeTag, string> = {
   'piece-activity': 'Passive piece / activity',
   'pawn-structure': 'Pawn structure / break',
   'bad-trade': 'Unfavorable trade',
-  'missed-plan': 'Missed middlegame plan',
+  'missed-plan': 'Missed a better plan',
   positional: 'Positional slip',
 };
 
@@ -26,7 +26,7 @@ export const TAG_TIP: Record<MistakeTag, string> = {
   'missed-forcing': 'Make a habit of listing checks, captures and threats for both sides.',
   'time-trouble': 'Spend less time early on easy moves so you keep a buffer late.',
   'king-safety': 'Castle early and avoid pushing pawns in front of your castled king without a concrete reason.',
-  'piece-activity': 'Ask which of your pieces is doing the least, then improve that one. In an endgame it is often the king.',
+  'piece-activity': 'Ask which of your pieces is doing the least, then improve that one.',
   'pawn-structure': 'Avoid creating isolated or doubled pawns needlessly, and look for central pawn breaks (c4/c5/d5/e5/f4).',
   'bad-trade': 'Don’t trade just to trade. Keep your active pieces and bishop pair unless the trade clearly helps you.',
   'missed-plan': 'Before moving, ask "what is my opponent threatening?" (prophylaxis) and compare their plan with yours.',

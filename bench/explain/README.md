@@ -21,3 +21,9 @@ Its output is `rules-answers.json`. All three were committed before the new sent
 
     node bench/explain/rules-check.mjs
     sh bench/explain/both.sh bench/explain/rules-positions.json out.json
+
+## Sentences that must be true
+
+`truth-positions.json` holds 28 positions where a sentence was false or misleading, with controls. `check` says what to look for.
+
+    sh bench/explain/both.sh bench/explain/truth-positions.json out.json

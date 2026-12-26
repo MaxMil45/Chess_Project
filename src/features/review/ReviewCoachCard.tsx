@@ -170,6 +170,8 @@ function verdictPhrase(m: AnalyzedMove): string {
 }
 
 function defaultExplanation(m: AnalyzedMove): string {
+  // Reviews saved before this was said keep their old text.
+  if (m.san.endsWith('#')) return `${m.san} is checkmate.`;
   if (m.reason) return m.reason;
   const positionalNote = explainGoodMove(m.fenBefore, m.uci, m.color, m.phase ?? 'middlegame');
   switch (m.classification) {
@@ -354,11 +356,11 @@ export const ReviewCoachCard: React.FC<ReviewCoachCardProps> = ({
                   <span>{clockNote}</span>
                 </p>
               )}
-              {!bestPreview && activeMove && activeMove.color === userColor && isError(activeMove) && (
+              {!bestPreview && activeMove && activeMove.color === userColor && isError(activeMove) && activeMove.tags?.length !== 0 && (
                 <p className="text-[13px] text-[#33312d] leading-snug flex gap-1.5">
                   <Eye className="w-3.5 h-3.5 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
                   <span>
-                    <b>Next time:</b> {nextTimeTip(activeMove.tags)}
+                    <b>Next time:</b> {nextTimeTip(activeMove.tags, activeMove.phase)}
                   </span>
                 </p>
               )}

@@ -6,7 +6,7 @@
 import { Chess, type PieceSymbol, type Square } from 'chess.js';
 import type { Color } from '../types/chess';
 import { computeMaterialDiff, tryMoveUci } from '../utils/chessHelpers';
-import { castlingGivenUp } from './moveNotes';
+import { castlingGivenUp, isDrawnGame } from './moveNotes';
 import { explainGoodMove } from './positionalCoach';
 
 export interface MoveToExplain {
@@ -259,8 +259,8 @@ export function explainConsequences({ fen, playedUci, replyPv = [], bestUci }: M
     pawnRisks({ before, after, played, color, enemy, king, landings, add });
   }
 
-  // Nothing a move leaves behind matters when the reply is checkmate.
-  if (future.isCheckmate() && future.turn() === color) found.length = 0;
+  // Nothing a move leaves behind matters when the reply is checkmate or the game is already drawn.
+  if ((future.isCheckmate() && future.turn() === color) || isDrawnGame(after)) found.length = 0;
 
   const best = bestUci && bestUci !== playedUci ? tryMoveUci(new Chess(fen), bestUci) : null;
   const idea = best ? explainGoodMove(fen, bestUci!, color, phase) : null;
