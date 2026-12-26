@@ -47,6 +47,29 @@ describe('analyzeGame', () => {
     expect(counts).toEqual(Array.from({ length: 40 }, (_, i) => i + 1));
   });
 
+  it('looks deeper for the shortest mate when a bad move missed one of 4 to 6 moves', async () => {
+    const pgn = '[SetUp "1"]\n[FEN "r5k1/pQ4pp/8/2q5/6n1/8/PP4PP/3R3K b - - 0 1"]\n\n1... Qf8 *';
+    const line = (depth: number, value: number, type: 'cp' | 'mate', uci: string): EngineLine[] => [{ multipv: 1, depth, score: { type, value }, pv: [uci], uciMove: uci }];
+    const depths: number[] = [];
+    const engine = (first: number): WithEngine => (_lease, work) => work({
+      ready: async () => true,
+      search: async (fen, depth) => {
+        if (fen.includes(' w ')) return line(depth, 470, 'cp', 'd1e1');
+        depths.push(depth);
+        return line(depth, depth >= 24 ? first + 1 : first, 'mate', 'g4f2');
+      },
+    });
+    const [move] = (await run(pgn, 1, { withEngine: engine(-5) }))!;
+    expect(move.reason).toContain('forced checkmate in 4 moves or fewer');
+    expect(depths).toEqual([12, 16, 24]);
+    // Short mates are already exact, and very long ones are not worth the wait.
+    for (const n of [-3, -7]) {
+      depths.length = 0;
+      await run(pgn, 1, { withEngine: engine(n) });
+      expect(depths).toEqual([12, 16]);
+    }
+  });
+
   it('stops when cancelled', async () => {
     let done = 0;
     expect(await run(LONG, 4, { onProgress: () => done++, isCancelled: () => done >= 5 })).toBeNull();
