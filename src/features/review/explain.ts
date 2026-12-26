@@ -269,8 +269,11 @@ export function explainMove(input: ExplainInput): Explanation | null {
     motif = isMate(bestMotif?.motif) ? bestMotif!.motif : myMate === 1 ? 'Mate in 1' : 'Mate in 2+';
     const all = mateLine(input.fenBefore, input.bestPv);
     const wall = wallOf(bestMotif);
+    const advice = playedMove && afterPlayed.isStalemate()
+      ? `${san} draws by stalemate. Your opponent has no legal move and is not in check.`
+      : 'Always check every check and capture first.';
     notes.push(
-      `You had a forced checkmate ${mateIn(myMate)}${all ? ` with ${all}` : `, starting with ${bestSan}`}.${wall ? ` Their king is trapped behind its own ${wall}.` : ''} Always check every check and capture first.`
+      `You had a forced checkmate ${mateIn(myMate)}${all ? ` with ${all}` : `, starting with ${bestSan}`}.${wall ? ` Their king is trapped behind its own ${wall}.` : ''} ${advice}`
     );
   } else if (theirMate !== null && mateAgainst(input.evalBefore, color) !== null) {
     tags.push('allowed-mate');
