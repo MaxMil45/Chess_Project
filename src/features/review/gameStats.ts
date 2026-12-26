@@ -59,6 +59,15 @@ export const isError = (m: AnalyzedMove) =>
   m.classification === 'blunder' ||
   m.classification === 'miss';
 
+const MISSED: MistakeTag[] = ['missed-mate', 'missed-win', 'missed-forcing'];
+
+/** The opponent's reply that shows what was wrong. Null when the mistake was a chance not taken. */
+export function exposingReply(m: AnalyzedMove): [string, string] | null {
+  const uci = m.replyPv?.[0];
+  if (!uci || !isError(m) || m.tags?.some((t) => MISSED.includes(t))) return null;
+  return [uci.slice(0, 2), uci.slice(2, 4)];
+}
+
 /** Errors worth turning into a puzzle. */
 export const isSerious = (m: AnalyzedMove) =>
   m.classification === 'mistake' ||

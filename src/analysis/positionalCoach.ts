@@ -103,7 +103,8 @@ function isPawnBreak(chessBefore: Chess, from: string, to: string, color: Color)
   if (!mv || mv.piece !== 'p') return false;
   const [tx, ty] = sqToXY(to);
   if (tx < 1 || tx > 6) return false;
-  if (mv.captured) return true;
+  // Taking a piece wins material. Only pawn takes pawn opens the centre.
+  if (mv.captured) return mv.captured === 'p';
   // Does this pawn now attack an enemy pawn in the center/flank?
   const enemy: Color = color === 'w' ? 'b' : 'w';
   const attackRank = color === 'w' ? ty + 1 : ty - 1;
@@ -312,6 +313,7 @@ export function diagnosePositionalMistake(input: PositionalInput): PositionalDia
 
   if (
     played.piece !== 'p' &&
+    best.piece !== 'p' &&
     (playedToX === 0 || playedToX === 7 || centerDistance(played.to) > centerDistance(played.from) + 1) &&
     centerDistance(best.to) < centerDistance(best.from)
   ) {

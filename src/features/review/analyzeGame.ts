@@ -291,6 +291,13 @@ export async function analyzeGame(
   // so shallow search swings don't misclassify moves compared to Chess.com.
   const verifyDepth = Math.min(18, Math.max(14, opts.depth + 4));
 
+  /** Mates of 4 to 6 moves are often reported a move too long at verifyDepth. This usually finds the shortest. */
+  const MATE_DEPTH = 24;
+  const longMate = (lines: EngineLine[]) => {
+    const score = lines[0]?.score;
+    return score?.type === 'mate' && Math.abs(score.value) >= 4 && Math.abs(score.value) <= 6;
+  };
+
   /** Position 0 is the start; position n is the board after move n. */
   const fens = [moves[0].fenBefore, ...moves.map((m) => m.fenAfter)];
   const finished = fens.map(terminalLines);
@@ -366,9 +373,13 @@ export async function analyzeGame(
   const settle = async (engine: EngineSession, i: number, before: EngineLine[], after: EngineLine[]) => {
     const g = grade(before, after, i);
     if (!needsVerify(g, after, i)) return { g, after };
-    const deepBefore = await at(engine, i, verifyDepth);
+    let deepBefore = await at(engine, i, verifyDepth);
     if (!deepBefore) return null;
-    const deepAfter = await reached(engine, i + 1, Math.max(10, verifyDepth - 1));
+    if (longMate(deepBefore)) deepBefore = await at(engine, i, MATE_DEPTH);
+    if (!deepBefore) return null;
+    let deepAfter = await reached(engine, i + 1, Math.max(10, verifyDepth - 1));
+    if (!deepAfter) return null;
+    if (longMate(deepAfter)) deepAfter = await reached(engine, i + 1, MATE_DEPTH);
     if (!deepAfter) return null;
     const again = grade(deepBefore, deepAfter, i);
     return again ? { g: again, after: deepAfter } : { g, after };

@@ -11,7 +11,7 @@ interface Props extends MoveToExplain {
 
 /** The follow-up to "why was this wrong": what the move leaves behind and what happens next. */
 export const ConsequenceList: React.FC<Props> = ({ fen, playedUci, replyPv, bestUci, reason, tone = 'dark' }) => {
-  const { risks, line, better } = useMemo(
+  const { risks, line: next, better } = useMemo(
     () => explainConsequences({ fen, playedUci, replyPv, bestUci }),
     [fen, playedUci, replyPv, bestUci]
   );
@@ -29,6 +29,8 @@ export const ConsequenceList: React.FC<Props> = ({ fen, playedUci, replyPv, best
   const mine = topic?.before === fen && topic.key.endsWith(` ${playedUci}`) && board !== null;
   const isShown = (text: string) => mine && topic.selected === text && (topic.picked || board === 'after');
 
+  // The reason already plays a forced mate out to the end.
+  const line = next && !reason?.includes(next) ? next : null;
   const showBetter = better && !reason?.includes(better.san);
   if (risks.length === 0 && !line && !showBetter) return null;
   const strong = tone === 'light' ? 'text-[#1f1e1a]' : 'text-white';

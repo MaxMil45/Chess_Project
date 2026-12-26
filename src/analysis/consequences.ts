@@ -171,7 +171,12 @@ export function explainConsequences({ fen, playedUci, replyPv = [], bestUci }: M
   if (reply && played.piece !== 'p' && played.piece !== 'k' && !reply.captured && VALUE[reply.piece] < VALUE[played.piece]) {
     const hit = new Chess(after.fen());
     tryMoveUci(hit, replyPv[0]);
-    if (hit.attackers(to, enemy).includes(reply.to as Square)) {
+    // A pinned piece has nowhere to go, so moving it again is no advice.
+    const canLeave = hit.moves({ square: to, verbose: true }).some((m) => {
+      const gone = new Chess(m.after);
+      return m.to !== reply.to && gone.attackers(m.to, enemy).length === 0;
+    });
+    if (canLeave && hit.attackers(to, enemy).includes(reply.to as Square)) {
       add(90, `${reply.san} attacks your ${mover} on ${to} with a ${NAME[reply.piece]}. You have to move it again, which hands your opponent a free move.`, [to], [[reply.from, reply.to], [reply.to, to]]);
     }
   }
@@ -249,6 +254,9 @@ export function explainConsequences({ fen, playedUci, replyPv = [], bestUci }: M
   if (played.piece === 'p' && !played.promotion && swing > -2) {
     pawnRisks({ before, after, played, color, enemy, king, landings, add });
   }
+
+  // Nothing a move leaves behind matters when the reply is checkmate.
+  if (future.isCheckmate() && future.turn() === color) found.length = 0;
 
   const best = bestUci && bestUci !== playedUci ? tryMoveUci(new Chess(fen), bestUci) : null;
   const phase = ALL_SQUARES.reduce((n, s) => {

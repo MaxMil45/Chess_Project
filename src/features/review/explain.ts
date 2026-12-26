@@ -8,6 +8,7 @@ import { evalToPlayerWinPercent } from '../../engine/moveClassifier';
 import { tryMoveUci } from '../../utils/chessHelpers';
 import { detectMoveMotif } from '../../analysis/tacticalMotifs';
 import { diagnosePositionalMistake, explainGoodMove } from '../../analysis/positionalCoach';
+import { pieceList } from '../session/outcome';
 
 const VALUE: Record<string, number> = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
 const NAME: Record<string, string> = {
@@ -59,12 +60,63 @@ function gainAfter(fen: string, pv: string[], plies: number, color: Color): numb
  * that is about to be taken back.
  */
 function settledGain(fen: string, pv: string[], color: Color): number {
+  // A piece can be taken back a move later, after a check or a threat in between.
+  if (pv.length >= 6) return Math.min(gainAfter(fen, pv, 4, color), gainAfter(fen, pv, 6, color));
   if (pv.length >= 4) return gainAfter(fen, pv, 4, color);
   const { chess } = play(fen, pv, pv.length);
   const last = pv[pv.length - 1];
   const canRecapture = pv.length % 2 === 1 && chess.moves({ verbose: true }).some((m) => m.to === last.slice(2, 4));
   return gainAfter(fen, pv, canRecapture ? pv.length - 1 : pv.length, color);
 }
+
+/** Pieces `color` has won and lost after a line, equal trades left out. */
+function trade(fen: string, pv: string[], color: Color): { won: string[]; lost: string[]; promoted: boolean } {
+  const chess = new Chess(fen);
+  const won: string[] = [];
+  const lost: string[] = [];
+  let promoted = false;
+  for (const u of pv) {
+    const m = tryMoveUci(chess, u);
+    if (!m) break;
+    if (m.promotion) promoted = true;
+    if (!m.captured) continue;
+    const [side, other] = m.color === color ? [won, lost] : [lost, won];
+    const same = other.indexOf(m.captured);
+    if (same >= 0) other.splice(same, 1);
+    else side.push(m.captured);
+  }
+  return { won: won.sort(), lost: lost.sort(), promoted };
+}
+
+/**
+ * "After Nf7+ Rxf7 Qxf7 you have lost a rook for a knight." The line stops as soon as the trade is complete.
+ * The first `skip` moves count but are not written out. Null when captures alone do not explain the material.
+ */
+function tellTrade(fen: string, pv: string[], color: Color, verb: 'won' | 'lost', skip = 0): string | null {
+  const total = trade(fen, pv, color);
+  const [main, back] = verb === 'won' ? [total.won, total.lost] : [total.lost, total.won];
+  if (total.promoted || main.length === 0) return null;
+  let end = skip + 1;
+  while (end < pv.length && JSON.stringify(trade(fen, pv.slice(0, end), color)) !== JSON.stringify(total)) end++;
+  const sans = play(fen, pv, end).sans.slice(skip);
+  return `After ${sans.join(' ')} you have ${verb} ${pieceList(main)}${back.length ? ` for ${pieceList(back)}` : ''}.`;
+}
+
+/** Longest mate written out in full: five moves. */
+const MATE_PLIES = 9;
+
+/** The moves of a line that ends in checkmate, or null if it is too long or was cut off. */
+function mateLine(fen: string, pv: string[]): string | null {
+  if (pv.length > MATE_PLIES) return null;
+  const { chess, sans } = play(fen, pv, pv.length);
+  return chess.isCheckmate() ? sans.join(' ') : null;
+}
+
+/** At Review depth the engine finds the shortest mate up to three moves. A longer one may be shorter still. */
+const mateIn = (n: number) => (n <= 3 ? `in ${n}` : `in ${n} moves or fewer`);
+
+/** "its own pawns", when that is what makes it a back-rank mate. */
+const wallOf = (motif: { description: string } | null) => motif?.description.match(/trapped behind its own (.+)$/)?.[1];
 
 export function gamePhase(fen: string, ply: number): GamePhase {
   const chess = new Chess(fen);
@@ -174,11 +226,12 @@ export function explainMove(input: ExplainInput): Explanation | null {
   const playedMove = tryMoveUci(afterPlayed, input.uci);
   const base = balance(new Chess(input.fenBefore), color);
 
+  // Three moves each: a check or a pin often wins the piece only on the third.
+  const replies = input.replyPv.length >= 2 ? Math.min(6, input.replyPv.length - (input.replyPv.length % 2)) : input.replyPv.length;
   let lostMaterial = 0;
   let replySan = '';
   let capturedByReply: { type: string; square: string } | null = null;
   if (playedMove) {
-    const replies = input.replyPv.length >= 2 ? Math.min(4, input.replyPv.length - (input.replyPv.length % 2)) : input.replyPv.length;
     const r = play(afterPlayed.fen(), input.replyPv, replies);
     lostMaterial = base - balance(r.chess, color);
     replySan = r.sans[0] ?? '';
@@ -191,7 +244,9 @@ export function explainMove(input: ExplainInput): Explanation | null {
   const playedPv = [input.uci, ...input.replyPv];
   const costOver = (plies: number) =>
     gainAfter(input.fenBefore, input.bestPv, plies, color) - gainAfter(input.fenBefore, playedPv, plies, color);
-  const lostByMove = Math.min(lostMaterial, costOver(5));
+  const lostByMove = Math.min(lostMaterial, costOver(replies + 1));
+  const lossLine = tellTrade(input.fenBefore, playedPv.slice(0, replies + 1), color, 'lost', 1);
+  const loss = lossLine ?? `You lose about ${lostMaterial} pawns of material.`;
   const wonMaterialByBest = input.bestPv.length > 0 ? settledGain(input.fenBefore, input.bestPv, color) : 0;
   const wonOnlyByBest = Math.min(wonMaterialByBest, costOver(4));
   const guarded = capturedByReply !== null && afterPlayed.attackers(capturedByReply.square as Square, color).length > 0;
@@ -206,12 +261,16 @@ export function explainMove(input: ExplainInput): Explanation | null {
       ? detectMoveMotif(afterPlayed.fen(), input.replyPv[0])
       : null;
   let motif: TacticMotif | undefined = bestMotif?.motif ?? replyMotif?.motif;
+  const isMate = (m: TacticMotif | undefined) => m === 'Checkmate' || m === 'Back-Rank Mate';
 
   if (myMate !== null && playedMateToo === null) {
     tags.push('missed-mate');
-    motif = bestMotif?.motif ?? (myMate === 1 ? 'Mate in 1' : 'Mate in 2+');
+    // A fork on the way to mate is not the point.
+    motif = isMate(bestMotif?.motif) ? bestMotif!.motif : myMate === 1 ? 'Mate in 1' : 'Mate in 2+';
+    const all = mateLine(input.fenBefore, input.bestPv);
+    const wall = wallOf(bestMotif);
     notes.push(
-      `You had a forced checkmate in ${myMate} with ${bestSan}${bestMotif ? ` (${bestMotif.description})` : ''}. Always check every check and capture first.`
+      `You had a forced checkmate ${mateIn(myMate)}${all ? ` with ${all}` : `, starting with ${bestSan}`}.${wall ? ` Their king is trapped behind its own ${wall}.` : ''} Always check every check and capture first.`
     );
   } else if (theirMate !== null && mateAgainst(input.evalBefore, color) !== null) {
     tags.push('allowed-mate');
@@ -220,41 +279,48 @@ export function explainMove(input: ExplainInput): Explanation | null {
     );
   } else if (theirMate !== null) {
     tags.push('allowed-mate');
+    motif = isMate(replyMotif?.motif) ? replyMotif!.motif : undefined;
+    const all = mateLine(afterPlayed.fen(), input.replyPv);
+    const wall = wallOf(replyMotif);
     notes.push(
-      `${san} lets your opponent force checkmate in ${theirMate}${replySan ? ` (starting with ${replySan})` : ''}${replyMotif ? ` — ${replyMotif.description}` : ''}. Before moving, look at what checks your opponent has against your king.`
+      `${san} lets your opponent force checkmate ${mateIn(theirMate)}${all ? `: ${all}` : replySan ? `, starting with ${replySan}` : ''}.${wall ? ` Your king is trapped behind its own ${wall}.` : ''}${input.evalBefore ? ` ${bestSan} would have stopped it.` : ''} Before moving, look at what checks your opponent has against your king.`
     );
   } else if (lostByMove >= 2) {
     tags.push('hung-piece');
+    // When the first capture is the whole loss, the rest of the line is noise.
+    const later = lossLine && capturedByReply && Math.abs(VALUE[capturedByReply.type] - lostMaterial) >= 2 ? ` ${lossLine}` : '';
     if (replyMotif && replyMotif.motif !== 'Checkmate') {
       notes.push(
-        `${san} runs into a ${replyMotif.motif.toLowerCase()}: ${replyMotif.description}, losing about ${lostMaterial} pawns of material.`
+        `${san} runs into a ${replyMotif.motif.toLowerCase()}: ${replyMotif.description}. ${loss}`
       );
     } else if (capturedByReply && guarded) {
       notes.push(
-        `After ${san}, ${replySan} takes your ${NAME[capturedByReply.type]} on ${capturedByReply.square}. It was protected, but you still lose about ${lostMaterial} pawns of material. Before you move, count what each side gives up on that square.`
+        `After ${san}, ${replySan} takes your ${NAME[capturedByReply.type]} on ${capturedByReply.square}. It was protected, but you still lose out. ${loss} Before you move, count what each side gives up on that square.`
       );
     } else if (capturedByReply && playedMove && capturedByReply.square === playedMove.to) {
       notes.push(
-        `${san} puts your ${NAME[playedMove.piece]} on ${playedMove.to} where it can be captured (${replySan}). Check that the square is protected before you move there.`
+        `${san} puts your ${NAME[playedMove.piece]} on ${playedMove.to} where it can be captured (${replySan}).${later} Check that the square is protected before you move there.`
       );
     } else if (capturedByReply) {
       notes.push(
-        `${san} leaves your ${NAME[capturedByReply.type]} on ${capturedByReply.square} unprotected: ${replySan} wins it. Ask "what can my opponent capture after this move?" every turn.`
+        `${san} leaves your ${NAME[capturedByReply.type]} on ${capturedByReply.square} unprotected: ${replySan} wins it.${later} Ask "what can my opponent capture after this move?" every turn.`
       );
     } else {
       notes.push(
-        `${san} loses about ${lostMaterial} pawns of material after ${replySan || 'your opponent’s reply'}. Look one move deeper at what your opponent can force.`
+        `${san} loses material. ${loss} Look one move deeper at what your opponent can force.`
       );
     }
   } else if (wonOnlyByBest >= 2) {
     tags.push('missed-win');
+    const winLine = tellTrade(input.fenBefore, input.bestPv.slice(0, input.bestPv.length >= 6 ? 6 : 4), color, 'won');
+    const won = winLine && !winLine.startsWith(`After ${bestSan} you`) ? ` ${winLine}` : '';
     if (bestMotif) {
       notes.push(
-        `You missed ${missedMotif(bestMotif.motif)}. ${bestMotif.description}, winning about ${wonMaterialByBest} pawns' worth.`
+        `You missed ${missedMotif(bestMotif.motif)}. ${bestMotif.description}, winning about ${wonMaterialByBest} pawns' worth.${won}`
       );
     } else {
       notes.push(
-        `You missed a chance to win material: ${bestSan} wins about ${wonMaterialByBest} pawns' worth. Before settling on a quiet move, scan for captures and threats.`
+        `You missed a chance to win material: ${bestSan} wins about ${wonMaterialByBest} pawns' worth.${won} Before settling on a quiet move, scan for captures and threats.`
       );
     }
   } else if (bestMotif && input.bestUci !== input.uci) {

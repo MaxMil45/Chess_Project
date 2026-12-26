@@ -54,7 +54,7 @@ import {
 } from './turnGuess';
 import { setPendingReplyLaunch } from '../openings/replyStore';
 import type { PracticeLink } from './nextPractice';
-import { isError, isSerious, summarize, turningMove } from './gameStats';
+import { exposingReply, isError, isSerious, summarize, turningMove } from './gameStats';
 import { clockNote, timeControlOf } from './thinkTime';
 import { useReviewedGames } from './useReviewedGames';
 import { metaFromImported, metaFromSaved, saveAnalysis } from './library';
@@ -747,9 +747,11 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
     }
     if (!activeMove) return [];
     if (!isError(activeMove) || !activeMove.bestMoveUci || activeMove.bestMoveUci === activeMove.uci) return [];
+    const reply = exposingReply(activeMove);
     return [
       { from: activeMove.uci.slice(0, 2), to: activeMove.uci.slice(2, 4), color: '#ef4444', label: '?' },
       { from: activeMove.bestMoveUci.slice(0, 2), to: activeMove.bestMoveUci.slice(2, 4), color: '#81b64c', label: '★' },
+      ...(reply ? [{ from: reply[0], to: reply[1], color: '#f59e0b', label: '!' }] : []),
     ];
   }, [veiled, activeMove, activeBestPreview, sandboxFen, sandboxLines]);
 

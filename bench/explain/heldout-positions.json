@@ -1,0 +1,12 @@
+[
+ {"id":"H1","kind":"misses-mate","mateIn":1,"fen":"k7/8/1K6/8/8/8/8/2Q5 w - - 0 1","played":"c1c7","about":"Stalemate instead of mate"},
+ {"id":"H2","kind":"allows-mate","mateIn":1,"fen":"r4rk1/pb3ppp/8/8/6q1/5N2/PPQ2PPP/R4RK1 w - - 0 1","played":"f3d4","about":"Knight stops shielding g2"},
+ {"id":"H3","kind":"allows-mate","mateIn":2,"fen":"r5k1/5ppp/2q5/p7/8/8/4QPPP/4R1K1 b - - 0 1","played":"c6c2","about":"Queen stops guarding e8"},
+ {"id":"H4","kind":"misses-mate","mateIn":2,"fen":"2kr1b1r/pp1n1ppp/2p1p1q1/8/5B2/3B1Q2/PPP2PPP/R4RK1 w - - 0 1","played":"h2h3","about":"Queen sacrifice and crossing bishops was there"},
+ {"id":"H5","kind":"allows-mate","mateIn":3,"fen":"2kq3r/ppp2pp1/8/8/5R2/1Q1P2p1/PPP3P1/R1B2BK1 w - - 0 1","played":"f4f7","about":"Rook stops guarding h4"},
+ {"id":"H6","kind":"control","fen":"6k1/5pp1/r6p/8/2K5/8/3Q1PP1/8 w - - 0 1","played":"c4d4","about":"King steps in front of its queen","expected":{"decisiveMove":"a6d6","truth":"The rook checks the king and wins the queen behind it: queen lost for a rook."}},
+ {"id":"H7","kind":"control","fen":"3r2k1/5pp1/7p/4n3/8/8/3P1PPP/4R1K1 b - - 0 1","played":"d8d2","about":"Takes a pawn. The knight looks free but taking it runs into mate","expected":{"decisiveMove":null,"truth":"Not a mistake. Rxe5 fails to Rd1+ and mate, so the knight is not hanging."}},
+ {"id":"H8","kind":"control","fen":"rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1","played":"f7f6","about":"Weakens the king, nothing is lost at once","expected":{"decisiveMove":null,"truth":"No piece and no mate is lost. The king side is weakened."}},
+ {"id":"H9","kind":"control","fen":"rnb1kbnr/ppp1pppp/8/3q4/8/2N5/PPPP1PPP/R1BQKBNR w KQkq - 0 3","played":"g1f3","about":"Does not take a queen that is free","expected":{"decisiveMove":"c3d5","truth":"(missed) The queen could be taken for nothing."}},
+ {"id":"H10","kind":"misses-mate","mateIn":1,"fen":"6k1/5ppp/8/3B4/8/8/4pPPP/6K1 b - - 0 1","played":"g8f8","about":"Promotion mate was there"}
+]
