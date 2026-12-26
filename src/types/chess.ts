@@ -92,6 +92,8 @@ export interface AnalyzedMove {
   phase?: GamePhase;
   /** Plain-language coaching note for this move (mistakes, missed chances, great finds). */
   reason?: string;
+  /** The reason says something the grade cannot, so it is shown without being asked for. */
+  showReason?: boolean;
   tags?: MistakeTag[];
   /** Seconds left on the mover's clock after this move (chess.com PGNs carry clocks). */
   clockSec?: number;

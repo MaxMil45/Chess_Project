@@ -2,12 +2,13 @@
  * Turns engine output into plain-language coaching notes. Everything here is deterministic
  * (material counting + the engine's own lines), no AI involved.
  */
-import { Chess, type Square } from 'chess.js';
+import { Chess, type Move, type Square } from 'chess.js';
 import type { Color, EvalScore, GamePhase, MistakeTag, MoveClassification, TacticMotif } from '../../types/chess';
 import { evalToPlayerWinPercent } from '../../engine/moveClassifier';
 import { tryMoveUci } from '../../utils/chessHelpers';
 import { detectMoveMotif } from '../../analysis/tacticalMotifs';
 import { diagnosePositionalMistake, explainGoodMove } from '../../analysis/positionalCoach';
+import { castlingGivenUp, fiftyMoveDraw, kingCoverLost, quickMate } from '../../analysis/moveNotes';
 import { pieceList } from '../session/outcome';
 
 const VALUE: Record<string, number> = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
@@ -171,6 +172,8 @@ export interface ExplainInput {
   bestPv: string[];
   /** Engine's best line after the move that was played (starts with the opponent's reply). */
   replyPv: string[];
+  /** The engine's second choice of reply, when it looked at one. */
+  otherReplyPv?: string[];
   evalBefore: EvalScore | undefined;
   evalAfter: EvalScore | undefined;
   phase: GamePhase;
@@ -183,12 +186,72 @@ export interface Explanation {
   reason: string;
   tags: MistakeTag[];
   motif?: TacticMotif;
+  /** Says something the grade cannot show, so the card opens without being asked. */
+  important?: boolean;
+}
+
+/**
+ * One of your pieces looks free after a good move, but taking it loses. Said only when every way of taking it
+ * runs into mate against any defence, or when the engine's own line shows the only capture losing material.
+ */
+function poisonedPiece(after: Chess, played: Move, lines: string[][]): string | null {
+  const color = played.color;
+  const taking = new Map<Square, Move[]>();
+  for (const m of after.moves({ verbose: true })) {
+    if (m.captured && VALUE[m.captured] >= 3) taking.set(m.to, [...(taking.get(m.to) ?? []), m]);
+  }
+  const byValue = [...taking].sort(([, a], [, b]) => VALUE[b[0].captured!] - VALUE[a[0].captured!]);
+  for (const [square, captures] of byValue) {
+    const piece = captures[0].captured!;
+    const paid = square === played.to && played.captured ? VALUE[played.captured] : 0;
+    const cheaper = captures.some((m) => m.piece !== 'k' && VALUE[m.piece] < VALUE[piece]);
+    if (paid >= VALUE[piece] || (!cheaper && after.attackers(square, color).length > 0)) continue;
+
+    const looks = `Your ${NAME[piece]} on ${square} looks free, but`;
+    const mates = captures.map((m) => quickMate(new Chess(m.after)));
+    const mate = mates[0];
+    if (mate && mates.every(Boolean)) {
+      return `${looks} it cannot be taken: ${captures[0].san} allows forced checkmate${mate.only ? ' with' : ', for example'} ${mate.line}.`;
+    }
+    if (captures.length > 1) continue;
+    const pv = lines.find((l) => l[0] === captures[0].lan)?.slice(0, 8);
+    // The gain has to hold after our last move in the line and after the answer to it.
+    if (!pv || pv.length < 7) continue;
+    const gain = gainAfter(after.fen(), pv, 6, color);
+    if (gain < 2 || gainAfter(after.fen(), pv, 7, color) < gain) continue;
+    const told = tellTrade(after.fen(), pv.slice(0, 6), color, 'won');
+    if (told) return `${looks} taking it costs more than it wins. ${told}`;
+  }
+  return null;
+}
+
+/** The position with unusable move counters replaced, so that a hand-written FEN can still be explained. */
+function withCounters(fen: string): string {
+  const [board, turn, castling = '-', passant = '-', half = '', full = ''] = fen.trim().split(/\s+/);
+  return [board, turn, castling, passant, /^\d+$/.test(half) ? half : '0', /^[1-9]\d*$/.test(full) ? full : '1'].join(' ');
 }
 
 const BAD: MoveClassification[] = ['inaccuracy', 'mistake', 'blunder', 'miss'];
 
-export function explainMove(input: ExplainInput): Explanation | null {
-  const { classification, color, bestSan, san } = input;
+export function explainMove(given: ExplainInput): Explanation | null {
+  const input = { ...given, fenBefore: withCounters(given.fenBefore) };
+  const { classification, san } = input;
+
+  if (BAD.includes(classification)) return explainMistake(input);
+  const after = new Chess(input.fenBefore);
+  const played = tryMoveUci(after, input.uci);
+  const draw = played && fiftyMoveDraw(after, san);
+  const usual = explainSoundMove(input);
+  if (classification === 'brilliant' || classification === 'book' || !played) {
+    return draw ? { tags: [], ...usual, reason: [usual?.reason, draw].filter(Boolean).join(' '), important: true } : usual;
+  }
+  const poisoned = poisonedPiece(after, played, [input.replyPv, input.otherReplyPv ?? []]);
+  if (!draw && !poisoned) return usual;
+  return { tags: [], ...usual, reason: [draw, poisoned, usual?.reason].filter(Boolean).join(' '), important: true };
+}
+
+function explainSoundMove(input: ExplainInput): Explanation | null {
+  const { classification, color, san } = input;
 
   if (classification === 'brilliant') {
     return {
@@ -203,14 +266,18 @@ export function explainMove(input: ExplainInput): Explanation | null {
       tags: [],
     };
   }
-  if (!BAD.includes(classification)) {
-    if (classification === 'best' || classification === 'excellent' || classification === 'good') {
-      const why = explainGoodMove(input.fenBefore, input.uci, color, input.phase);
-      if (why) return { reason: why, tags: [] };
-    }
-    return null;
+  if (classification === 'best' || classification === 'excellent' || classification === 'good') {
+    const why = explainGoodMove(input.fenBefore, input.uci, color, input.phase);
+    if (why) return { reason: why, tags: [] };
   }
+  return null;
+}
 
+/** What a mate, a lost piece or a missed win already explains needs no smaller point in front of it. */
+const DECISIVE: MistakeTag[] = ['missed-mate', 'allowed-mate', 'hung-piece', 'missed-win'];
+
+function explainMistake(input: ExplainInput): Explanation {
+  const { color, bestSan, san } = input;
   const tags: MistakeTag[] = [];
   const notes: string[] = [];
   const before = input.evalBefore ? evalToPlayerWinPercent(input.evalBefore, color) : 50;
@@ -358,6 +425,18 @@ export function explainMove(input: ExplainInput): Explanation | null {
     tags.push(diag.tag);
     notes.push(diag.reason);
   }
+
+  const decisive = tags.some((t) => DECISIVE.includes(t));
+  if (playedMove && !decisive) {
+    const start = new Chess(input.fenBefore);
+    const bestKeepsCastling = !bestPlayed || !castlingGivenUp(start, bestMove, bestPlayed, input.phase);
+    const castling = bestKeepsCastling ? castlingGivenUp(start, afterPlayed, playedMove, input.phase) : null;
+    const cover = kingCoverLost(start, afterPlayed, playedMove, bestPlayed, input.phase);
+    const small = castling ?? cover;
+    if (small && !notes[0].includes(small)) notes.unshift(small);
+  }
+  const draw = playedMove && fiftyMoveDraw(afterPlayed, san);
+  if (draw) notes[decisive ? 'push' : 'unshift'](draw);
 
   if (input.clockSec !== undefined && input.clockSec <= input.timeTroubleSec) {
     tags.push('time-trouble');

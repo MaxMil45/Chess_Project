@@ -7,6 +7,7 @@ import { Chess } from 'chess.js';
 import type { Color, EvalScore, GamePhase, MistakeTag } from '../types/chess';
 import { tryMoveUci } from '../utils/chessHelpers';
 import { analyzeBoardVision } from './boardVision';
+import { castlingGivenUp, kingCoverLost } from './moveNotes';
 
 const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'] as const;
 const PIECE_VAL: Record<string, number> = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
@@ -172,31 +173,23 @@ export function diagnosePositionalMistake(input: PositionalInput): PositionalDia
   const kingSqBefore = findKingSquare(before, color);
   const homeRank = color === 'w' ? 0 : 7;
   const [bestToX, bestToY] = sqToXY(best.to);
-  const [playedFromX, playedFromY] = sqToXY(played.from);
+  const [, playedFromY] = sqToXY(played.from);
   const [playedToX, playedToY] = sqToXY(played.to);
 
   // 1. KING SAFETY: Best move castled while you delayed castling
   if (best.san.startsWith('O-O') && !played.san.startsWith('O-O')) {
     return {
       tag: 'king-safety',
-      reason: `${bestSan} gets your king out of the center and connects your rooks. Delaying castling with ${playedSan} leaves your king exposed${pawnSuffix}.${oppReplyText}`,
+      reason: `${bestSan} gets your king out of the center and connects your rooks. ${
+        castlingGivenUp(before, afterPlayed, played, phase) ? playedSan : `Delaying castling with ${playedSan}`
+      } leaves your king exposed${pawnSuffix}.${oppReplyText}`,
     };
   }
 
-  // 2. KING SAFETY: Pushed a shield pawn in front of your own castled king
-  if (played.piece === 'p' && kingSqBefore) {
-    const [kx, ky] = sqToXY(kingSqBefore);
-    const castledKingside = ky === homeRank && kx >= 6;
-    const castledQueenside = ky === homeRank && kx <= 2;
-    const inShield = (x: number) => (castledKingside && x >= 5) || (castledQueenside && x <= 2);
-    const shieldFile = inShield(playedFromX);
-    const onShieldRank = color === 'w' ? playedFromY === 1 : playedFromY === 6;
-    if (shieldFile && onShieldRank && !(best.piece === 'p' && inShield(sqToXY(best.from)[0]))) {
-      return {
-        tag: 'king-safety',
-        reason: `Pushing ${playedSan} weakens the pawn shield in front of your castled king, and pawns cannot move back to repair it. ${bestSan} kept your king safer while improving your position.${oppReplyText}`,
-      };
-    }
+  // 2. KING SAFETY: Pushed a pawn that covered your own king
+  const cover = kingCoverLost(before, afterPlayed, played, best, phase);
+  if (cover) {
+    return { tag: 'king-safety', reason: `${cover} ${bestSan} was stronger${pawnSuffix}.${oppReplyText}` };
   }
 
   // 3. KING SAFETY: Opponent reply directly checks or targets uncastled king in center
@@ -272,14 +265,14 @@ export function diagnosePositionalMistake(input: PositionalInput): PositionalDia
     };
   }
 
-  // 7. PIECE ACTIVITY: Best activates a rook onto an open/half-open file or 7th rank
+  // 7. PIECE ACTIVITY: Best activates a rook onto an open/half-open file or the enemy pawns' first rank
   if (best.piece === 'r') {
     const status = filePawnStatus(before, bestToX, color);
     const seventhRank = color === 'w' ? 6 : 1;
     if (bestToY === seventhRank) {
       return {
         tag: 'piece-activity',
-        reason: `${bestSan} invades the 7th rank with your rook to tie down your opponent's camp. ${playedSan} missed that active rook penetration.${oppReplyText}`,
+        reason: `${bestSan} brings your rook to the rank where your opponent's pawns start, deep in their position. ${playedSan} missed that.${oppReplyText}`,
       };
     }
     if (status === 'open' || status === 'half-open') {
@@ -395,7 +388,11 @@ export function explainGoodMove(
     if (mv.piece === 'r') {
       const seventh = color === 'w' ? 6 : 1;
       if (toY === seventh) {
-        return `Invades the 7th rank with your rook, pressuring opponent's pawns and restricting their king.`;
+        const enemy: Color = color === 'w' ? 'b' : 'w';
+        const pawnsLeft = after.board()[7 - toY].some((p) => p?.type === 'p' && p.color === enemy);
+        const kingBehind = findKingSquare(after, enemy)?.[1] === (color === 'w' ? '8' : '1');
+        const gains = [pawnsLeft && 'aims at the pawns still there', kingBehind && 'makes it harder for their king to come out'].filter(Boolean);
+        return `Your rook reaches ${mv.to}, on the rank where your opponent's pawns start.${gains.length ? ` It ${gains.join(' and ')}.` : ''}`;
       }
       const status = filePawnStatus(before, toX, color);
       if (status === 'open' || status === 'half-open') {

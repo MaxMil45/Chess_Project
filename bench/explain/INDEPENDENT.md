@@ -31,3 +31,8 @@ Run `node bench/explain/explain.mjs bench/explain/independent.json out.json` at 
 | N10 | Rf1 attacks down a half-open file. | Clear |
 
 Legal search checked the short mates against every defence and ruled out mate within two on the controls. N8 is an engine result confirmed at depth 26, without exhaustive proof. Longer endgame wins outside the tested tactics are not ruled out. After the wording change H1, N1 and N3 explain stalemate. The rule only applies when a forced mate was missed.
+
+## Later change
+
+C8, H7, H8 and N9 now say what was missing. The author of the change judged the new sentences, not an independent
+reviewer. See the last section of `RESULTS.md`.
