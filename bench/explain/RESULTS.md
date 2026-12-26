@@ -68,7 +68,7 @@ H8: 1...f6 is met with general advice about development. It never says that the 
 
 ## Limits
 
-- One person judged the sentences by hand, and that person also wrote the fixes.
+- The sentences were judged by hand by the author of the fixes. Nobody else has checked that judging.
 - "In 4 moves or fewer" is deliberate: the engine finds a mate of that length but does not prove there is no shorter one.
 - When a chance was missed, the opponent's reply appears only as text ("Likely next"). In C4 that reply, Rae8, also
   punishes the move played, and the card does not say so.
