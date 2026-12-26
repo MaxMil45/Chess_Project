@@ -2,7 +2,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { clearAllLocalData, db, exportAllData, importAllData } from '../src/db/database';
 import { ANALYSIS_VERSION } from '../src/engine/moveClassifier';
 import { parseGame } from '../src/features/review/analyzeGame';
-import { refreshAnalysis, reviewNotice, saveAnalysis } from '../src/features/review/library';
+import { refreshAnalysis, reviewDepth, reviewNotice, saveAnalysis } from '../src/features/review/library';
 import type { ReviewedGame } from '../src/types/chess';
 
 const pgn = '1. e4 e5 *';
@@ -18,6 +18,19 @@ const fresh = parsed.moves.map((m) => ({ ...m, reason: 'Updated wording' }));
 beforeEach(async () => {
   await clearAllLocalData();
   await db.reviewedGames.put(old);
+});
+
+it.each([
+  ['refresh', 16, 12, 16],
+  ['refresh', 10, 12, 12],
+  ['reanalyse', 16, 10, 10],
+] as const)('%s at saved depth %i and selected depth %i scans and saves at %i', async (action, saved, selected, expected) => {
+  const review = { ...old, depth: saved };
+  await db.reviewedGames.put(review);
+  const depth = reviewDepth(action, selected, review);
+  expect(depth).toBe(expected);
+  await refreshAnalysis(review, depth, fresh, () => false);
+  expect((await db.reviewedGames.get(old.id))?.depth).toBe(expected);
 });
 
 it('warns about explanations alone or together with grading in one notice', () => {

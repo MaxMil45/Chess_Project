@@ -18,6 +18,10 @@ export function reviewNotice(game: ReviewedGame): string | null {
   return `${subject} may be out of date. Re-analyse to refresh this review.`;
 }
 
+export function reviewDepth(action: 'refresh' | 'reanalyse', selected: number, saved: ReviewedGame): number {
+  return action === 'refresh' ? Math.max(selected, saved.depth) : selected;
+}
+
 function analysisFields(depth: number, moves: AnalyzedMove[]) {
   return {
     depth,
