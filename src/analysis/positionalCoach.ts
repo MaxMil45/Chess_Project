@@ -3,7 +3,7 @@
  * Translates engine moves and refutations into concrete middlegame concepts:
  * king safety, piece activity, pawn breaks, outposts, bad trades, and prophylaxis.
  */
-import { Chess } from 'chess.js';
+import { Chess, type Move } from 'chess.js';
 import type { Color, EvalScore, GamePhase, MistakeTag } from '../types/chess';
 import { tryMoveUci } from '../utils/chessHelpers';
 import { analyzeBoardVision } from './boardVision';
@@ -64,6 +64,29 @@ function filePawnStatus(chess: Chess, fileIdx: number, color: Color): 'open' | '
   if (ownPawns === 0 && oppPawns === 0) return 'open';
   if (ownPawns === 0 && oppPawns > 0) return 'half-open';
   return 'closed';
+}
+
+/** Two of your rooks stand on the back rank with nothing between them. */
+function rooksConnected(chess: Chess, color: Color): boolean {
+  const rank = chess.board()[color === 'w' ? 7 : 0].filter((p) => p !== null);
+  return rank.some((p, i) => [p, rank[i + 1]].every((r) => r?.type === 'r' && r.color === color));
+}
+
+/** A rook that comes to an open or half-open file from one that was not open. Moving along a file changes nothing. */
+function newOpenFile(before: Chess, after: Chess, mv: Move): 'open' | 'half-open' | null {
+  const [fromX] = sqToXY(mv.from);
+  const [toX] = sqToXY(mv.to);
+  if (mv.piece !== 'r' || fromX === toX || filePawnStatus(before, fromX, mv.color) === 'open') return null;
+  const status = filePawnStatus(after, toX, mv.color);
+  return status === 'closed' ? null : status;
+}
+
+/** The reply in plain words: what it takes, or just its name. */
+function tellReply(played: Move | null, reply: Move | null, playedSan: string, replySan: string): string {
+  if (!reply?.captured) return `After ${playedSan}, your opponent gets ${replySan}.`;
+  if (played?.captured && reply.to === played.to) return `After ${playedSan}, your opponent takes back with ${replySan}.`;
+  const where = reply.isEnPassant() ? 'en passant' : `on ${reply.to}`;
+  return `After ${playedSan}, your opponent can take your ${PIECE_NAME[reply.captured]} ${where} with ${replySan}.`;
 }
 
 function isOutpostSquare(chess: Chess, sq: string, color: Color): boolean {
@@ -161,7 +184,7 @@ export function diagnosePositionalMistake(input: PositionalInput): PositionalDia
   const reply = replyUci ? tryMoveUci(afterReply, replyUci) : null;
 
   const pawnSuffix = lostPawn && replySan ? ` (and you lose a pawn after ${replySan})` : '';
-  const oppReplyText = replySan ? ` After ${playedSan}, your opponent gets ${replySan}.` : '';
+  const oppReplyText = replySan ? ` ${tellReply(played, reply, playedSan, replySan)}` : '';
 
   if (!played || !best) {
     return {
@@ -173,6 +196,7 @@ export function diagnosePositionalMistake(input: PositionalInput): PositionalDia
   const kingSqBefore = findKingSquare(before, color);
   const homeRank = color === 'w' ? 0 : 7;
   const [bestToX, bestToY] = sqToXY(best.to);
+  const [, bestFromY] = sqToXY(best.from);
   const [, playedFromY] = sqToXY(played.from);
   const [playedToX, playedToY] = sqToXY(played.to);
 
@@ -180,7 +204,7 @@ export function diagnosePositionalMistake(input: PositionalInput): PositionalDia
   if (best.san.startsWith('O-O') && !played.san.startsWith('O-O')) {
     return {
       tag: 'king-safety',
-      reason: `${bestSan} gets your king out of the center and connects your rooks. ${
+      reason: `${bestSan} gets your king out of the center${rooksConnected(afterBest, color) ? ' and connects your rooks' : ''}. ${
         castlingGivenUp(before, afterPlayed, played, phase) ? playedSan : `Delaying castling with ${playedSan}`
       } leaves your king exposed${pawnSuffix}.${oppReplyText}`,
     };
@@ -193,7 +217,7 @@ export function diagnosePositionalMistake(input: PositionalInput): PositionalDia
   }
 
   // 3. KING SAFETY: Opponent reply directly checks or targets uncastled king in center
-  if (kingSqBefore) {
+  if (kingSqBefore && phase !== 'endgame') {
     const [kx, ky] = sqToXY(kingSqBefore);
     if (ky === homeRank && (kx === 3 || kx === 4) && reply && afterReply.inCheck()) {
       return {
@@ -225,7 +249,7 @@ export function diagnosePositionalMistake(input: PositionalInput): PositionalDia
     if (best.captured === undefined) {
       return {
         tag: 'bad-trade',
-        reason: `Initiating the trade with ${playedSan} relieves pressure and improves your opponent's coordination${oppReplyText} ${bestSan} kept your active pieces on the board.`,
+        reason: `Initiating the trade with ${playedSan} relieves pressure and improves your opponent's coordination.${oppReplyText} ${bestSan} kept your active pieces on the board.`,
       };
     }
   }
@@ -267,18 +291,18 @@ export function diagnosePositionalMistake(input: PositionalInput): PositionalDia
 
   // 7. PIECE ACTIVITY: Best activates a rook onto an open/half-open file or the enemy pawns' first rank
   if (best.piece === 'r') {
-    const status = filePawnStatus(before, bestToX, color);
+    const status = newOpenFile(before, afterBest, best);
     const seventhRank = color === 'w' ? 6 : 1;
-    if (bestToY === seventhRank) {
+    if (bestToY === seventhRank && bestFromY !== seventhRank) {
       return {
         tag: 'piece-activity',
         reason: `${bestSan} brings your rook to the rank where your opponent's pawns start, deep in their position. ${playedSan} missed that.${oppReplyText}`,
       };
     }
-    if (status === 'open' || status === 'half-open') {
+    if (status) {
       return {
         tag: 'piece-activity',
-        reason: `Activate your rooks onto open files: ${bestSan} puts your rook on the ${status} ${FILES[bestToX]}-file. ${playedSan} left your rook passive.${oppReplyText}`,
+        reason: `Activate your rooks onto open files: ${bestSan} puts your rook on the ${status} ${FILES[bestToX]}-file.${played.piece === 'r' ? '' : ` ${playedSan} left your rook passive.`}${oppReplyText}`,
       };
     }
   }
@@ -292,7 +316,6 @@ export function diagnosePositionalMistake(input: PositionalInput): PositionalDia
   }
 
   // 9. PIECE ACTIVITY: Best develops a back-rank minor piece or improves a rim/passive piece
-  const [, bestFromY] = sqToXY(best.from);
   if (
     (best.piece === 'n' || best.piece === 'b') &&
     bestFromY === homeRank &&
@@ -316,14 +339,19 @@ export function diagnosePositionalMistake(input: PositionalInput): PositionalDia
     };
   }
 
-  // 10. PROPHYLAXIS: Opponent's reply seizes an outpost, open file, or invades our half
+  // 10. THE REPLY: it takes something, comes into your half, breaks with a pawn or takes over a file
   if (reply) {
     const [rx, ry] = sqToXY(reply.to);
-    const invadesMyHalf = color === 'w' ? ry <= 3 : ry >= 4;
-    if (invadesMyHalf && reply.piece !== 'p') {
+    const [replyFromX, replyFromY] = sqToXY(reply.from);
+    const inMyHalf = (y: number) => (color === 'w' ? y <= 3 : y >= 4);
+    const comesIn = inMyHalf(ry) && !inMyHalf(replyFromY);
+    if (reply.piece !== 'p' && (reply.captured || comesIn)) {
+      const what = reply.captured
+        ? oppReplyText.trim()
+        : `After ${playedSan}, ${replySan} brings their ${PIECE_NAME[reply.piece]} into your half of the board.`;
       return {
         tag: 'missed-plan',
-        reason: `${playedSan} overlooks your opponent's plan: ${replySan} invades on ${reply.to} with active piece play${pawnSuffix}. ${bestSan} was stronger prophylaxis and fought for key squares first.`,
+        reason: `${what}${lostPawn ? ' You end up losing a pawn.' : ''} ${bestSan} was stronger.`,
       };
     }
     const takesPiece = reply.captured !== undefined && reply.captured !== 'p';
@@ -333,10 +361,10 @@ export function diagnosePositionalMistake(input: PositionalInput): PositionalDia
         reason: `${playedSan} lets your opponent strike with the ${replySan} pawn break${pawnSuffix}. Ask "what is my opponent's next break?" — ${bestSan} contested it first.`,
       };
     }
-    if (reply.piece === 'r' && filePawnStatus(afterPlayed, rx, color === 'w' ? 'b' : 'w') !== 'closed') {
+    if (reply.piece === 'r' && replyFromX !== rx && filePawnStatus(afterPlayed, rx, color === 'w' ? 'b' : 'w') !== 'closed') {
       return {
         tag: 'missed-plan',
-        reason: `${playedSan} hands over the ${FILES[rx]}-file to ${replySan}${pawnSuffix}. ${bestSan} contested the position more actively.`,
+        reason: `${playedSan} hands over the ${FILES[rx]}-file to ${replySan}${pawnSuffix}. ${bestSan} was stronger.`,
       };
     }
   }
@@ -376,9 +404,10 @@ export function explainGoodMove(
     const after = new Chess(fenBefore);
     const mv = tryMoveUci(after, uci);
     if (!mv) return null;
+    if (after.isCheckmate()) return 'It is checkmate.';
 
     if (mv.san.startsWith('O-O')) {
-      return 'Secures your king and connects your rooks so they can claim open files in the middlegame.';
+      return `Secures your king${rooksConnected(after, color) ? ' and connects your rooks' : ''}.`;
     }
 
     const [toX, toY] = sqToXY(mv.to);
@@ -387,15 +416,15 @@ export function explainGoodMove(
 
     if (mv.piece === 'r') {
       const seventh = color === 'w' ? 6 : 1;
-      if (toY === seventh) {
+      if (toY === seventh && fromY !== seventh) {
         const enemy: Color = color === 'w' ? 'b' : 'w';
         const pawnsLeft = after.board()[7 - toY].some((p) => p?.type === 'p' && p.color === enemy);
         const kingBehind = findKingSquare(after, enemy)?.[1] === (color === 'w' ? '8' : '1');
         const gains = [pawnsLeft && 'aims at the pawns still there', kingBehind && 'makes it harder for their king to come out'].filter(Boolean);
         return `Your rook reaches ${mv.to}, on the rank where your opponent's pawns start.${gains.length ? ` It ${gains.join(' and ')}.` : ''}`;
       }
-      const status = filePawnStatus(before, toX, color);
-      if (status === 'open' || status === 'half-open') {
+      const status = newOpenFile(before, after, mv);
+      if (status) {
         return `Activates your rook onto the ${status} ${FILES[toX]}-file, increasing pressure down the board.`;
       }
     }
@@ -416,12 +445,12 @@ export function explainGoodMove(
       return 'Centralizes your king for the endgame — an active king is often worth a minor piece.';
     }
 
-    if (mv.piece !== 'p' && centerDistance(mv.to) < centerDistance(mv.from) - 0.5) {
+    if ('nbq'.includes(mv.piece) && centerDistance(mv.to) < centerDistance(mv.from) - 0.5) {
       return `Improves your ${PIECE_NAME[mv.piece]} toward the center, increasing its scope and coordination.`;
     }
 
     if (mv.captured) {
-      return `Captures on ${mv.to} cleanly without giving up positional control.`;
+      return `Takes the ${PIECE_NAME[mv.captured]}${mv.isEnPassant() ? ' en passant' : ` on ${mv.to}`}.`;
     }
 
     return null;

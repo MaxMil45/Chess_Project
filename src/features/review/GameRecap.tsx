@@ -81,11 +81,11 @@ export const GameRecap: React.FC<Props> = ({
         </p>
       </div>
 
-      {turning && (
+      {turning && turning.tags?.length !== 0 && (
         <p className="text-sm text-amber-100 leading-relaxed flex gap-2 rounded-xl bg-amber-300/[0.07] border border-amber-300/15 px-3 py-2.5">
           <Eye className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" aria-hidden="true" />
           <span>
-            <b>Next time:</b> {nextTimeTip(turning.tags)}
+            <b>Next time:</b> {nextTimeTip(turning.tags, turning.phase)}
           </span>
         </p>
       )}

@@ -1,5 +1,5 @@
 import { Chess } from 'chess.js';
-import type { EvalScore, MistakeTag } from '../types/chess';
+import type { EvalScore, GamePhase, MistakeTag } from '../types/chess';
 import { explainMove, gamePhase } from '../features/review/explain';
 import { TAG_TIP } from '../features/review/gameStats';
 import { computeMaterialDiff, tryMoveUci, uciToSan } from '../utils/chessHelpers';
@@ -25,9 +25,10 @@ export interface MistakeInput {
 const DEFAULT_TIP = 'Before you move, list the checks, captures and threats for both sides.';
 
 /** The habit to practise for a mistake, taken from its main tag. */
-export function nextTimeTip(tags?: MistakeTag[]): string {
+export function nextTimeTip(tags?: MistakeTag[], phase?: GamePhase): string {
   const main = tags?.find((t) => t !== 'time-trouble') ?? tags?.[0];
-  return main ? TAG_TIP[main] : DEFAULT_TIP;
+  const king = main === 'piece-activity' && phase === 'endgame' ? ' In an endgame it is often the king.' : '';
+  return main ? TAG_TIP[main] + king : DEFAULT_TIP;
 }
 
 /** Explains one wrong move. The same wording is used in every training section and in Review. */
@@ -44,6 +45,7 @@ export function coachMistake(input: MistakeInput): MistakeCoaching | null {
   const best = tryMoveUci(new Chess(input.fen), input.bestUci);
   if (!played || !best) return null;
 
+  const phase = gamePhase(input.fen, ply);
   const result = explainMove({
     fenBefore: input.fen,
     color,
@@ -57,11 +59,11 @@ export function coachMistake(input: MistakeInput): MistakeCoaching | null {
     replyPv: input.replyPv ?? [],
     evalBefore: input.evalBefore,
     evalAfter: input.evalAfter,
-    phase: gamePhase(input.fen, ply),
+    phase,
     timeTroubleSec: 0,
   });
   if (!result) return null;
-  return { why: result.reason, nextTime: nextTimeTip(result.tags), tags: result.tags };
+  return { why: result.reason, nextTime: nextTimeTip(result.tags, phase), tags: result.tags };
 }
 
 const PIECE: Record<string, string> = { p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen' };

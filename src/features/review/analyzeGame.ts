@@ -1,5 +1,5 @@
 import { bookExit, type BookExit } from '../openings/gameLeaks';
-import { Chess } from 'chess.js';
+import { Chess, DEFAULT_POSITION } from 'chess.js';
 import type { AnalyzedMove, Color, EngineLine, EvalScore } from '../../types/chess';
 import { terminalLines } from '../../engine/terminal';
 import { ENGINES_PER_GAME, enginePool } from '../../engine/enginePool';
@@ -13,6 +13,7 @@ import {
 import { uciToSan } from '../../utils/chessHelpers';
 import { loadOpeningTree } from '../../data/openingTree';
 import { explainMove, gamePhase, isSacrifice } from './explain';
+import { realReply } from '../../analysis/moveNotes';
 
 export interface ParsedGame {
   moves: AnalyzedMove[];
@@ -132,6 +133,11 @@ function moveContext(
   }
 }
 
+const placement = (fen: string) => fen.split(' ').slice(0, 4).join(' ');
+
+/** The opening book only knows games that begin from the normal start. */
+const fromStart = (moves: AnalyzedMove[]) => moves.length > 0 && placement(moves[0].fenBefore) === placement(DEFAULT_POSITION);
+
 const DRAWN: EngineLine[] = [{ multipv: 1, depth: 0, score: { type: 'cp', value: 0 }, pv: [], uciMove: '' }];
 
 function gradeMove(before: EngineLine[], after: EngineLine[], mv: AnalyzedMove, context: ReturnType<typeof moveContext>) {
@@ -182,9 +188,9 @@ function finishMove(
   mv: AnalyzedMove,
   g: Graded,
   after: EngineLine[],
-  ctx: { inBook: boolean; prevMove?: AnalyzedMove; timeTroubleSec: number }
+  ctx: { inBook: boolean; repeated: boolean; prevMove?: AnalyzedMove; timeTroubleSec: number }
 ): AnalyzedMove {
-  const { inBook, prevMove, timeTroubleSec } = ctx;
+  const { inBook, repeated, prevMove, timeTroubleSec } = ctx;
   const { best, evalAfter, winBefore, winAfter, sharpness, drop, legalMovesCount } = g;
   let classification = g.classification;
   const bestUci = best.uciMove;
@@ -222,6 +228,7 @@ function finishMove(
 
   const effectiveDrop = classification === 'book' || classification === 'best' ? 0 : drop;
 
+  const replyPv = realReply(new Chess(mv.fenAfter), after[0]?.pv ?? [], evalAfter);
   const explanation = explainMove({
     fenBefore: mv.fenBefore,
     color: mv.color,
@@ -232,11 +239,12 @@ function finishMove(
     bestUci,
     bestSan,
     bestPv: best.pv,
-    replyPv: after[0]?.pv ?? [],
+    replyPv,
     otherReplyPv: after[1]?.pv,
     evalBefore: best.score,
     evalAfter,
     phase: mv.phase ?? 'middlegame',
+    repeated,
     clockSec: mv.clockSec,
     timeTroubleSec,
   });
@@ -252,7 +260,7 @@ function finishMove(
     bestMoveUci: bestUci,
     bestMoveSan: bestSan,
     bestPv: best.pv.slice(0, 6),
-    replyPv: (after[0]?.pv ?? []).slice(0, 6),
+    replyPv: replyPv.slice(0, 6),
     tacticalMotif: explanation?.motif,
     sharpness,
     evalAfter,
@@ -283,7 +291,7 @@ export async function analyzeGame(
 
   // How far the game stays inside opening theory.
   let bookPlies = 0;
-  if (tree) {
+  if (tree && fromStart(moves)) {
     const ucis = moves.map((m) => m.uci);
     while (bookPlies < ucis.length && tree.walk(ucis.slice(0, bookPlies + 1)) !== null) bookPlies++;
   }
@@ -430,7 +438,7 @@ export async function analyzeGame(
   let allDone = () => {};
   const finish = (i: number) => {
     const f = found[i];
-    if (f?.g) moves[i] = finishMove(parsed.moves[i], f.g, f.after, { inBook: i < bookPlies, prevMove: moves[i - 1], timeTroubleSec });
+    if (f?.g) moves[i] = finishMove(parsed.moves[i], f.g, f.after, { inBook: i < bookPlies, repeated: repeated[i + 1], prevMove: moves[i - 1], timeTroubleSec });
   };
   const report = (i: number) => {
     done++;
@@ -491,7 +499,7 @@ export async function describeOpening(
   userColor?: Color
 ): Promise<OpeningSummary> {
   const tree = await loadOpeningTree().catch(() => null);
-  if (!tree) return { name: null, exit: null };
+  if (!tree || !fromStart(moves)) return { name: null, exit: null };
   const ucis = moves.map((m) => m.uci);
   let name: string | null = null;
   for (let k = 0; k < ucis.length; k++) {

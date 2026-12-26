@@ -228,7 +228,7 @@ export const RetryMistakes: React.FC<Props> = ({ mistakes, onClose, onMissed, on
             {status === 'checking' && <div className="text-xs text-zinc-400 animate-pulse">Checking with Stockfish…</div>}
 
             {status === 'failed' ? (
-              <MistakeNote title="Not this time" why={`${msg} ${m.reason ?? ''}`.trim()} nextTime={nextTimeTip(m.tags)} saved>
+              <MistakeNote title="Not this time" why={`${msg} ${m.reason ?? ''}`.trim()} nextTime={m.tags?.length === 0 ? null : nextTimeTip(m.tags, m.phase)} saved>
                 <p className="text-xs text-zinc-400">
                   About {m.san}, the move you played in the game:
                 </p>

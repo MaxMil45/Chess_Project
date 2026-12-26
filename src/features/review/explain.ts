@@ -8,7 +8,7 @@ import { evalToPlayerWinPercent } from '../../engine/moveClassifier';
 import { tryMoveUci } from '../../utils/chessHelpers';
 import { detectMoveMotif } from '../../analysis/tacticalMotifs';
 import { diagnosePositionalMistake, explainGoodMove } from '../../analysis/positionalCoach';
-import { castlingGivenUp, fiftyMoveDraw, kingCoverLost, quickMate } from '../../analysis/moveNotes';
+import { castlingGivenUp, drawNote, isDrawnGame, kingCoverLost, quickMate, realReply } from '../../analysis/moveNotes';
 import { pieceList } from '../session/outcome';
 
 const VALUE: Record<string, number> = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
@@ -177,6 +177,8 @@ export interface ExplainInput {
   evalBefore: EvalScore | undefined;
   evalAfter: EvalScore | undefined;
   phase: GamePhase;
+  /** The move brought up the same position for the third time. */
+  repeated?: boolean;
   clockSec?: number;
   /** Clock below which a mistake is blamed on time pressure. */
   timeTroubleSec: number;
@@ -234,13 +236,23 @@ function withCounters(fen: string): string {
 const BAD: MoveClassification[] = ['inaccuracy', 'mistake', 'blunder', 'miss'];
 
 export function explainMove(given: ExplainInput): Explanation | null {
-  const input = { ...given, fenBefore: withCounters(given.fenBefore) };
-  const { classification, san } = input;
+  const fenBefore = withCounters(given.fenBefore);
+  const { classification, san } = given;
+  const after = new Chess(fenBefore);
+  const played = tryMoveUci(after, given.uci);
+  if (played && after.isCheckmate()) return { reason: `${san} is checkmate.`, tags: [] };
 
+  // Nothing follows once the game is drawn, whatever the engine says about the position.
+  const over = played !== null && isDrawnGame(after);
+  const input: ExplainInput = {
+    ...given,
+    fenBefore,
+    replyPv: played ? realReply(after, given.replyPv, given.evalAfter) : given.replyPv,
+    evalAfter: over ? { type: 'cp', value: 0 } : given.evalAfter,
+  };
   if (BAD.includes(classification)) return explainMistake(input);
-  const after = new Chess(input.fenBefore);
-  const played = tryMoveUci(after, input.uci);
-  const draw = played && fiftyMoveDraw(after, san);
+  const draw = played && drawNote(after, san);
+  if (draw && over) return { reason: draw, tags: [], important: true };
   const usual = explainSoundMove(input);
   if (classification === 'brilliant' || classification === 'book' || !played) {
     return draw ? { tags: [], ...usual, reason: [usual?.reason, draw].filter(Boolean).join(' '), important: true } : usual;
@@ -248,6 +260,18 @@ export function explainMove(given: ExplainInput): Explanation | null {
   const poisoned = poisonedPiece(after, played, [input.replyPv, input.otherReplyPv ?? []]);
   if (!draw && !poisoned) return usual;
   return { tags: [], ...usual, reason: [draw, poisoned, usual?.reason].filter(Boolean).join(' '), important: true };
+}
+
+/**
+ * What the only good move did. The second choice of a "great" move is at least 15 points of winning chances
+ * behind and below 80, so "the one move that kept" is said only where that gap makes it true.
+ */
+function onlyMove({ san, uci, bestUci, evalAfter, color }: ExplainInput): string {
+  if (uci !== bestUci) return `${san} is a strong move where most others are weaker.`;
+  const chances = evalAfter ? evalToPlayerWinPercent(evalAfter, color) : null;
+  if (chances !== null && chances >= 80) return `Only move! ${san} was the one move that kept your winning position.`;
+  if (chances !== null && chances >= 45 && chances <= 55) return `Only move! ${san} was the one move that kept the game level.`;
+  return `${san} was clearly stronger than any other move.`;
 }
 
 function explainSoundMove(input: ExplainInput): Explanation | null {
@@ -262,7 +286,7 @@ function explainSoundMove(input: ExplainInput): Explanation | null {
   if (classification === 'great') {
     const why = explainGoodMove(input.fenBefore, input.uci, color, input.phase);
     return {
-      reason: `Only move! ${san} was the one move that kept your position healthy.${why ? ` ${why}` : ''}`,
+      reason: `${onlyMove(input)}${why ? ` ${why}` : ''}`,
       tags: [],
     };
   }
@@ -307,6 +331,11 @@ function explainMistake(input: ExplainInput): Explanation {
     if (m?.captured) capturedByReply = { type: m.captured, square: m.to };
   }
 
+  const draw =
+    playedMove &&
+    (drawNote(afterPlayed, san) ??
+      (input.repeated ? `After ${san} a draw can be claimed: the same position has come up three times.` : null));
+
   // Only material the two moves really differ by explains the mistake.
   const playedPv = [input.uci, ...input.replyPv];
   const costOver = (plies: number) =>
@@ -336,9 +365,7 @@ function explainMistake(input: ExplainInput): Explanation {
     motif = isMate(bestMotif?.motif) ? bestMotif!.motif : myMate === 1 ? 'Mate in 1' : 'Mate in 2+';
     const all = mateLine(input.fenBefore, input.bestPv);
     const wall = wallOf(bestMotif);
-    const advice = playedMove && afterPlayed.isStalemate()
-      ? `${san} draws by stalemate. Your opponent has no legal move and is not in check.`
-      : 'Always check every check and capture first.';
+    const advice = draw ?? 'Always check every check and capture first.';
     notes.push(
       `You had a forced checkmate ${mateIn(myMate)}${all ? ` with ${all}` : `, starting with ${bestSan}`}.${wall ? ` Their king is trapped behind its own ${wall}.` : ''} ${advice}`
     );
@@ -393,6 +420,9 @@ function explainMistake(input: ExplainInput): Explanation {
         `You missed a chance to win material: ${bestSan} wins about ${wonMaterialByBest} pawns' worth.${won} Before settling on a quiet move, scan for captures and threats.`
       );
     }
+  } else if (draw) {
+    // The draw is the whole mistake.
+    if (before >= 60) notes.push(`${bestSan} kept your ${before >= 80 ? 'winning position' : 'advantage'}.`);
   } else if (bestMotif && input.bestUci !== input.uci) {
     tags.push('missed-forcing');
     notes.push(
@@ -409,6 +439,7 @@ function explainMistake(input: ExplainInput): Explanation {
       `${bestSan} was a ${bestMove.inCheck() ? 'check' : 'capture'} that ${standing}. Look at forcing moves (checks, captures, threats) first.`
     );
   } else {
+    const paid = trade(input.fenBefore, playedPv.slice(0, replies + 1), color);
     const diag = diagnosePositionalMistake({
       fenBefore: input.fenBefore,
       color,
@@ -420,14 +451,14 @@ function explainMistake(input: ExplainInput): Explanation {
       replySan,
       evalBefore: input.evalBefore,
       phase: input.phase,
-      lostPawn: lostByMove >= 1,
+      lostPawn: lostByMove >= 1 && paid.won.length === 0 && paid.lost.join() === 'p',
     });
     tags.push(diag.tag);
     notes.push(diag.reason);
   }
 
   const decisive = tags.some((t) => DECISIVE.includes(t));
-  if (playedMove && !decisive) {
+  if (playedMove && !decisive && !draw) {
     const start = new Chess(input.fenBefore);
     const bestKeepsCastling = !bestPlayed || !castlingGivenUp(start, bestMove, bestPlayed, input.phase);
     const castling = bestKeepsCastling ? castlingGivenUp(start, afterPlayed, playedMove, input.phase) : null;
@@ -435,8 +466,7 @@ function explainMistake(input: ExplainInput): Explanation {
     const small = castling ?? cover;
     if (small && !notes[0].includes(small)) notes.unshift(small);
   }
-  const draw = playedMove && fiftyMoveDraw(afterPlayed, san);
-  if (draw) notes[decisive ? 'push' : 'unshift'](draw);
+  if (draw && !notes[0]?.includes(draw)) notes[decisive ? 'push' : 'unshift'](draw);
 
   if (input.clockSec !== undefined && input.clockSec <= input.timeTroubleSec) {
     tags.push('time-trouble');
