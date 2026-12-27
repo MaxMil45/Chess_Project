@@ -140,6 +140,7 @@ export const ImportPanel: React.FC<Props> = ({
     setError('');
     setLoadedNote('');
     let incomplete = false;
+    let staleSince: number | null = null;
     try {
       const list =
         targetSite === 'lichess'
@@ -148,6 +149,9 @@ export const ImportPanel: React.FC<Props> = ({
               signal: ac.signal,
               onIncomplete: () => {
                 incomplete = true;
+              },
+              onStale: (confirmedAt) => {
+                staleSince = confirmedAt;
               },
             });
       if (abortRef.current !== ac || ac.signal.aborted) return;
@@ -161,6 +165,12 @@ export const ImportPanel: React.FC<Props> = ({
       loadedAt.set(key, Date.now());
       if (list.length === 0) {
         setError('No recent standard games found for that player.');
+      } else if (staleSince !== null) {
+        setLoadedNote(
+          `${list.length} recent games · newest ${whenExact(list[0].endTime)}. Chess.com is still sending an older list${
+            staleSince ? ` (from ${whenExact(staleSince)})` : ''
+          }, so a game you just finished can take up to half an hour to show.`
+        );
       } else {
         setLoadedNote(
           `Updated · ${list.length} recent game${list.length === 1 ? '' : 's'} · newest ${whenExact(list[0].endTime)}`

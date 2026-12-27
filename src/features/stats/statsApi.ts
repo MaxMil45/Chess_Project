@@ -4,6 +4,7 @@ import { db } from '../../db/database';
 import {
   DRAW_RESULTS,
   currentMonthArchiveUrl,
+  fetchMonth,
   getJson,
   openingFromEco,
   validUsername,
@@ -114,9 +115,9 @@ export async function syncArchive(
     const url = todo[i];
     const month = monthOf(url);
     const isSpeculative = speculativeThisMonth && url === thisMonth;
-    let data: { games?: RawGame[] };
+    let games: RawGame[];
     try {
-      data = await getJson<{ games?: RawGame[] }>(url, signal, {
+      games = await fetchMonth(url, signal, {
         cache: recent.has(url) ? 'no-store' : 'default',
         retries: isSpeculative ? 0 : 1,
       });
@@ -128,7 +129,7 @@ export async function syncArchive(
       }
       throw e;
     }
-    const rows = (data.games ?? [])
+    const rows = games
       .map((g) => toArchiveGame(g, user, month))
       .filter((g): g is ArchiveGame => g !== null);
     await db.archiveGames.bulkPut(rows);
