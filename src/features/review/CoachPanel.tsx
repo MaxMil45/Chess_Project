@@ -1,9 +1,11 @@
 import React from 'react';
-import { BookmarkPlus, Lightbulb, Target } from 'lucide-react';
+import { ArrowRight, BookmarkCheck, BookmarkPlus, Clock, Lightbulb, Target } from 'lucide-react';
 import type { AnalyzedMove, Color, MistakeTag } from '../../types/chess';
 import type { OpeningSummary } from './analyzeGame';
 import { getClassificationMeta } from '../../engine/moveClassifier';
-import { PHASES, TAG_LABEL, TAG_TIP, type GameSummary, turningPoint } from './gameStats';
+import { PHASES, TAG_LABEL, TAG_TIP, type GameSummary, turningMove, turningPoint } from './gameStats';
+import { practiceFor, type PracticeLink } from './nextPractice';
+import { clockSummary, type TimeControl } from './thinkTime';
 
 interface Props {
   moves: AnalyzedMove[];
@@ -11,10 +13,14 @@ interface Props {
   summary: GameSummary;
   opening: OpeningSummary | null;
   puzzleCount: number;
+  /** Mistakes saved for practice when this review finished. */
+  savedCount: number;
+  timeControl: TimeControl | null;
   notice: string;
   onJump: (ply: number) => void;
   onMakePuzzles: () => void;
   onPractice: () => void;
+  onOpenPractice: (link: PracticeLink) => void;
   onPractiseOpening: (ucis: string[]) => void;
 }
 
@@ -24,13 +30,19 @@ export const CoachPanel: React.FC<Props> = ({
   summary,
   opening,
   puzzleCount,
+  savedCount,
+  timeControl,
   notice,
   onJump,
   onMakePuzzles,
   onPractice,
+  onOpenPractice,
   onPractiseOpening,
 }) => {
   const turning = turningPoint(moves, userColor);
+  const turningReason = turningMove(moves, userColor)?.reason;
+  const links = practiceFor(moves, userColor);
+  const clock = clockSummary(moves, userColor, timeControl);
   const topTags = (Object.entries(summary.tags) as [MistakeTag, number][])
     .sort((a, b) => b[1] - a[1])
     .slice(0, 4);
@@ -45,7 +57,15 @@ export const CoachPanel: React.FC<Props> = ({
             <Target className="w-3.5 h-3.5" /> Turning point
           </div>
           {turning}
+          {turningReason && ` ${turningReason}`}
         </div>
+      )}
+
+      {clock && (
+        <p className="text-xs text-zinc-300 leading-snug flex gap-1.5">
+          <Clock className="w-3.5 h-3.5 text-zinc-400 shrink-0 mt-0.5" aria-hidden="true" />
+          <span>{clock}</span>
+        </p>
       )}
 
       {opening && (opening.name || leftBook) && (
@@ -114,6 +134,25 @@ export const CoachPanel: React.FC<Props> = ({
         </div>
       )}
 
+      {links.length > 0 && (
+        <div className="rounded-xl bg-[#22211d] border border-white/[0.06] p-2.5">
+          <h3 className="text-[11px] font-bold uppercase tracking-wider text-zinc-400 mb-1">Practise what went wrong</h3>
+          {links.map((l) => (
+            <button
+              key={l.label}
+              onClick={() => onOpenPractice(l)}
+              className="w-full text-left py-1.5 flex items-center gap-3 cursor-pointer group"
+            >
+              <span className="flex-1 min-w-0">
+                <span className="block text-xs font-bold text-white group-hover:text-[#9ad163]">{l.label}</span>
+                <span className="block text-xs text-zinc-400">{l.why}</span>
+              </span>
+              <ArrowRight className="w-4 h-4 text-[#81b64c] shrink-0" aria-hidden="true" />
+            </button>
+          ))}
+        </div>
+      )}
+
       {summary.keyMoments.length > 0 ? (
         <div className="space-y-1.5">
           <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
@@ -151,6 +190,12 @@ export const CoachPanel: React.FC<Props> = ({
       )}
 
       <div className="space-y-2 pt-1">
+        {savedCount > 0 && (
+          <p className="text-xs text-zinc-300 flex items-center gap-1.5">
+            <BookmarkCheck className="w-4 h-4 text-[#9ad163] shrink-0" aria-hidden="true" />
+            {savedCount === 1 ? '1 position was' : `${savedCount} positions were`} added to My Mistakes for later.
+          </p>
+        )}
         <button
           onClick={onMakePuzzles}
           disabled={puzzleCount === 0}

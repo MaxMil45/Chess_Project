@@ -128,8 +128,8 @@ export const PlayerBar: React.FC<{
 
 /** Clean stylized coach avatar badge (zero external assets). */
 const CoachAvatar: React.FC = () => (
-  <div className="w-12 h-12 rounded-xl bg-gradient-to-b from-[#2f332c] to-[#1f211d] border border-white/10 flex items-center justify-center shrink-0 shadow-inner">
-    <svg viewBox="0 0 40 40" className="w-10 h-10" aria-hidden="true">
+  <div className="w-9 h-9 rounded-lg bg-gradient-to-b from-[#2f332c] to-[#1f211d] border border-white/10 flex items-center justify-center shrink-0 shadow-inner">
+    <svg viewBox="0 0 40 40" className="w-8 h-8" aria-hidden="true">
       <circle cx="20" cy="15" r="7.5" fill="#e8c39e" />
       <path d="M12.5 14c0-5 3.5-8 7.5-8s7.5 3 7.5 8c-2-2.2-4.5-3-7.5-3s-5.5.8-7.5 3z" fill="#4a3728" />
       <path d="M13 17.5c1.5 4.2 12.5 4.2 14 0 .2 3.2-2.6 6-7 6s-7.2-2.8-7-6z" fill="#4a3728" />
@@ -299,10 +299,10 @@ export const ReviewCoachCard: React.FC<ReviewCoachCardProps> = ({
     : 'Load a Chess.com or Lichess game on the left, or paste any PGN.';
 
   return (
-    <div className="p-3 border-b border-white/[0.07] bg-[#22211d] space-y-2.5">
+    <div className="p-2.5 border-b border-white/[0.07] bg-[#22211d] space-y-2">
       {/* Coach Avatar + Crisp Chess.com Speech Bubble */}
       {/* Long explanations scroll here, so Next and the move list stay on screen. */}
-      <div className="flex items-start gap-2.5 lg:max-h-[46vh] lg:overflow-y-auto">
+      <div className="flex items-start gap-2.5 lg:max-h-[26vh] lg:overflow-y-auto">
         <CoachAvatar />
         <div className="relative flex-1 min-w-0 rounded-xl bg-[#f4f3ef] text-[#1f1e1a] px-3 py-2.5 shadow-sm">
           {/* Speech triangle */}
