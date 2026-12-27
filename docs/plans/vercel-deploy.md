@@ -39,7 +39,7 @@ First load is about 160 KB gzipped, which is fine. Performance work is optional 
 | 8 | User data is tied to the **origin** (domain) | Switching from `*.vercel.app` to a custom domain later loses everyone's progress; preview URLs each have separate empty data | 9 (user decision) |
 | 9 | Desktop-only wording ("stored on this computer", "offline app") and a PWA manifest with only an SVG icon | Confusing text; Chrome/Android won't offer "Install app" without PNG 192/512 icons | 7 |
 | 10 | No Node version pinned; local is Node 26, which Vercel does not offer | Build differences between local and Vercel | 2 |
-| 11 | No `CLAUDE.md` | Every future agent session re-discovers the architecture (slow and costly) | 10 |
+| 11 | No project notes for contributors | Everyone new to the code has to rediscover the architecture | 10 |
 
 Already handled, no work needed:
 - No SPA rewrites needed: navigation is tab state, not URL routes. **Do not add a catch-all
@@ -437,9 +437,9 @@ at the platform level, but keep the Phase 3 code anyway.
 
 ---
 
-## Phase 10: `CLAUDE.md` (makes future agent runs cheaper)
+## Phase 10: Project notes in `CONTRIBUTING.md`
 
-Create a concise `CLAUDE.md` at the repo root, under 60 lines, with:
+Keep short notes in `CONTRIBUTING.md` covering:
 - **Commands:** `npm run dev`, `npm run build` (runs `tsc -b` + vite), `npx vite preview`, `npm run setup-engine`, `npm run verify-drills`, `npm run app:dev` / `app:build` (Tauri).
 - **Architecture map:** `src/App.tsx` is a tab switcher (no router); `src/features/<tab>/`;
   `src/engine/stockfishController.ts` is the UCI worker wrapper; `src/db/database.ts` is Dexie;
@@ -506,7 +506,7 @@ curl -s -o /dev/null -w '%{http_code}\n' $URL/assets/missing-123.js   # expect 4
 | Lichess explorer now needs a token, stored in localStorage (XSS would expose it) | Low | Strict CSP, no inline scripts, no third-party scripts. The token has no scopes. Keep it that way. |
 | Someone later adds a multi-threaded Stockfish build | Later | Needs `Cross-Origin-Opener-Policy: same-origin` + `Cross-Origin-Embedder-Policy: require-corp`. COEP will **block the cross-origin fetches** to Chess.com/Lichess unless they send CORP headers. Test before switching. |
 | Adding Vercel Web Analytics | Optional | The script and beacon are same-origin (`/_vercel/insights/*`), so the CSP needs no change. Mention it in a privacy note. |
-| Dexie schema change after launch corrupts or blocks upgrades | Medium over time | Rule in CLAUDE.md: only add new versions. Test upgrades with an exported backup from production. |
+| Dexie schema change after launch corrupts or blocks upgrades | Medium over time | Rule in `CONTRIBUTING.md`: only add new versions. Test upgrades with an exported backup from production. |
 | Desktop (Tauri) build broken by web changes | Low | After Phase 4, run `npm run app:dev` once to confirm the engine boots in the desktop window. |
 | Storage evicted on iOS anyway (no persist on Safari unless installed to home screen) | Medium | Phase 5 backup reminder, and recommend "Add to Home Screen" to iPhone users. |
 
