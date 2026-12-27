@@ -22,3 +22,8 @@ Thumbs.db
 .env
 .env.local
 .env.*.local
+
+# Local assistant files
+.claude/
+CLAUDE.md
+CLAUDE.local.md
