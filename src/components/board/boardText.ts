@@ -1,6 +1,6 @@
 import { Chess } from 'chess.js';
+import { PIECE_NAME } from '../../utils/chessHelpers';
 
-const NAMES: Record<string, string> = { k: 'king', q: 'queen', r: 'rook', b: 'bishop', n: 'knight', p: 'pawn' };
 const ORDER = ['k', 'q', 'r', 'b', 'n', 'p'];
 
 /** Reads a position aloud for screen readers: "White: king e1, pawns a2 b2. Black: ... White to move." */
@@ -16,7 +16,7 @@ export function describePosition(fen: string): string {
     ORDER.map((type) => {
       const squares = cells.filter((c) => c?.color === color && c.type === type).map((c) => c!.square);
       if (squares.length === 0) return '';
-      return `${NAMES[type]}${squares.length > 1 ? 's' : ''} ${squares.join(' ')}`;
+      return `${PIECE_NAME[type]}${squares.length > 1 ? 's' : ''} ${squares.join(' ')}`;
     })
       .filter(Boolean)
       .join(', ');
@@ -28,7 +28,7 @@ export function describePosition(fen: string): string {
 export function describeSquare(fen: string, square: string): string {
   try {
     const piece = new Chess(fen).get(square as never);
-    return piece ? `${square}, ${piece.color === 'w' ? 'white' : 'black'} ${NAMES[piece.type]}` : `${square}, empty`;
+    return piece ? `${square}, ${piece.color === 'w' ? 'white' : 'black'} ${PIECE_NAME[piece.type]}` : `${square}, empty`;
   } catch {
     return square;
   }

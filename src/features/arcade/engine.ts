@@ -4,7 +4,7 @@ import { enginePool } from '../../engine/enginePool';
 import { evalToPlayerWinPercent } from '../../engine/moveClassifier';
 import { terminalLines } from '../../engine/terminal';
 import type { Color, EngineLine } from '../../types/chess';
-import { tryMoveUci } from '../../utils/chessHelpers';
+import { PIECE_NAME, tryMoveUci } from '../../utils/chessHelpers';
 
 /** Resolves to null when cancelled. */
 export type Search = (
@@ -46,14 +46,6 @@ export const turnOf = (fen: string): Color => (fen.split(' ')[1] === 'b' ? 'b' :
 export const winFor = (line: EngineLine, color: Color): number => evalToPlayerWinPercent(line.score, color);
 
 export const PIECE_VALUE: Record<string, number> = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
-export const PIECE_NAME: Record<string, string> = {
-  p: 'pawn',
-  n: 'knight',
-  b: 'bishop',
-  r: 'rook',
-  q: 'queen',
-  k: 'king',
-};
 
 /** Material of `color` minus material of the other side. */
 export function balance(chess: Chess, color: Color): number {

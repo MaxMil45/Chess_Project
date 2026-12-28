@@ -66,7 +66,7 @@ describe('castling given up', () => {
     const fen = 'rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2';
     const against = (bestUci: string, bestSan: string) =>
       explain(fen, 'e1e2', 'mistake', { bestUci, bestSan, bestPv: [bestUci], replyPv: ['g8f6'], phase: 'opening', evalAfter: { type: 'cp', value: -120 } })!.reason;
-    expect(against('g1f3', 'Nf3')).toMatch(/^Ke2 gives up castling for good\. Nf3 was stronger/);
+    expect(against('g1f3', 'Nf3')).toMatch(/^Ke2 gives up castling for good\. After Ke2, your opponent can play Nf6, which attacks your pawn on e4\. Nf3 was stronger/);
     const rook = explain(`${OPEN_KINGS} w KQkq - 0 9`, 'e1e2', 'mistake', { bestUci: 'e1f1', bestSan: 'Kf1', bestPv: ['e1f1'], replyPv: ['h7h6'] })!.reason;
     expect(rook).not.toContain('castling for good');
   });

@@ -35,10 +35,9 @@ import {
   type OpeningSummary,
   metaFromPgn,
   parseGame,
-  type GameMeta,
 } from './analyzeGame';
 import type { ImportedGame } from './chesscom';
-import type { Color, ReviewedGame } from '../../types/chess';
+import type { Color, GameMeta, ReviewedGame } from '../../types/chess';
 import { ImportPanel } from './ImportPanel';
 import { CoachPanel } from './CoachPanel';
 import { ProgressView } from './ProgressView';
@@ -899,6 +898,24 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
     />
   );
 
+  const transportBar = (
+    <TransportBar
+      canPrev={canPrev}
+      canNext={canNext}
+      autoPlaying={autoPlaying}
+      onFirst={() => jumpTo(0)}
+      onPrev={goPrev}
+      onTogglePlay={() => {
+        stopPlayback();
+        setShowingBest(false);
+        setTryAt(null);
+        setAutoPlaying((a) => !a);
+      }}
+      onNext={goNext}
+      onLast={() => jumpTo(moves.length)}
+    />
+  );
+
   return (
     <div ref={pageRef} className="h-full flex flex-col lg:flex-row overflow-y-auto lg:overflow-hidden relative">
       {retrying && puzzleMoves.length > 0 && (
@@ -1230,23 +1247,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
 
           {/* Mobile quick transport bar right under the board for one-thumb scrubbing */}
           {moves.length > 0 && (
-            <div className="lg:hidden pt-0.5 pl-6 sm:pl-7">
-              <TransportBar
-                canPrev={canPrev}
-                canNext={canNext}
-                autoPlaying={autoPlaying}
-                onFirst={() => jumpTo(0)}
-                onPrev={goPrev}
-                onTogglePlay={() => {
-                  stopPlayback();
-                  setShowingBest(false);
-                  setTryAt(null);
-                  setAutoPlaying((a) => !a);
-                }}
-                onNext={goNext}
-                onLast={() => jumpTo(moves.length)}
-              />
-            </div>
+            <div className="lg:hidden pt-0.5 pl-6 sm:pl-7">{transportBar}</div>
           )}
 
           {/* Subtle Board Overlay & Utility Strip */}
@@ -1419,23 +1420,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
 
           <AdvantageGraph moves={moves} viewPly={viewPly} onJump={jumpTo} />
 
-          <div className="hidden lg:block">
-            <TransportBar
-              canPrev={canPrev}
-              canNext={canNext}
-              autoPlaying={autoPlaying}
-              onFirst={() => jumpTo(0)}
-              onPrev={goPrev}
-              onTogglePlay={() => {
-                stopPlayback();
-                setShowingBest(false);
-                setTryAt(null);
-                setAutoPlaying((a) => !a);
-              }}
-              onNext={goNext}
-              onLast={() => jumpTo(moves.length)}
-            />
-          </div>
+          <div className="hidden lg:block">{transportBar}</div>
 
           <div className="flex gap-1.5">
           {puzzleMoves.length > 0 && !scanning && !(recap && rightTab === 'moves') && (

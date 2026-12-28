@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, ArrowRight, BarChart3, CheckCircle2, Compass, Download, Loader2, ShieldAlert, Sparkles, Trophy, UserCheck, Users } from 'lucide-react';
+import { Card } from '../../components/layout/Card';
 import { useAppStore } from '../../store/useAppStore';
 import { ChessComError } from '../review/chesscom';
 import {
@@ -48,17 +49,6 @@ const LOSS_TEXT: Record<string, string> = {
   abandoned: 'You left',
 };
 const nice = (s: string) => s.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
-
-const Card: React.FC<{ title?: string; children: React.ReactNode; className?: string }> = ({
-  title,
-  children,
-  className = '',
-}) => (
-  <div className={`rounded-2xl bg-[#1e1d1a] border border-white/[0.07] p-4 ${className}`}>
-    {title && <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400 mb-2.5">{title}</div>}
-    {children}
-  </div>
-);
 
 const WdlBar: React.FC<{ t: { win: number; draw: number; loss: number } }> = ({ t }) => {
   const n = t.win + t.draw + t.loss || 1;

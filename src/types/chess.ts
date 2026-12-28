@@ -101,8 +101,8 @@ export interface AnalyzedMove {
 
 export type NemesisSource = 'situations' | 'pawn-races' | 'openings' | 'review' | 'tactics' | 'middlegame';
 
-/** A game that has been analysed and kept in the library. */
-export interface ReviewedGame {
+/** What we know about a game being reviewed, wherever it came from. */
+export interface GameMeta {
   id: string;
   source: 'chesscom' | 'lichess' | 'pgn';
   url?: string;
@@ -118,6 +118,10 @@ export interface ReviewedGame {
   opening?: string;
   /** Chess.com's own accuracy for you, when that site reviewed the game. */
   siteAccuracy?: number;
+}
+
+/** A game that has been analysed and kept in the library. */
+export interface ReviewedGame extends GameMeta {
   depth: number;
   /** Classifier schema version (v2 = Chess.com Expected Points aligned + middlegame coach). */
   analysisVersion?: number;

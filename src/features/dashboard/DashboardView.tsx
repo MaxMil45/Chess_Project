@@ -681,7 +681,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                     {progression.ratings.map((r) => {
                       const up = r.delta !== null && r.delta > 0;
-                      const down = r.delta !== null && r.delta < 0;
                       return (
                         <div
                           key={r.key}

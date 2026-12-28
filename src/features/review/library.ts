@@ -1,11 +1,11 @@
-import type { AnalyzedMove, Color, ReviewedGame } from '../../types/chess';
+import type { AnalyzedMove, Color, GameMeta, ReviewedGame } from '../../types/chess';
 import { db, requestPersistenceOnce } from '../../db/database';
 import { ANALYSIS_VERSION } from '../../engine/moveClassifier';
-import { analyzeGame, describeOpening, parseGame, type GameMeta } from './analyzeGame';
+import { analyzeGame, describeOpening, parseGame } from './analyzeGame';
 import type { ImportedGame } from './chesscom';
 
 // Bump when previously saved coaching text needs to be regenerated.
-const EXPLANATION_VERSION = 1;
+const EXPLANATION_VERSION = 2;
 
 export function reviewNotice(game: ReviewedGame): string | null {
   // Keep the shallow-grader warning for legacy games, but allow new Quick reviews.

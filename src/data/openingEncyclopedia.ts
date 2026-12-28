@@ -833,7 +833,7 @@ export function getOpeningInfo(
     name: family,
     role,
     style: isGambit ? 'Gambit' : isDefense ? 'Tactical' : 'Positional',
-    difficulty: isGambit ? 'Intermediate' : 'Intermediate',
+    difficulty: 'Intermediate',
     famousPlayers: [],
     tagline: whyBlock.whyPlay,
     whyPlay: whyBlock.whyPlay,
@@ -843,5 +843,3 @@ export function getOpeningInfo(
     bestFor: 'Players looking to surprise opponents with less-trodden positions.',
   };
 }
-
-export const ALL_ENCYCLOPEDIA_OPENINGS: OpeningInfo[] = DATA.map((d) => hydrate(d));

@@ -1,38 +1,26 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Chess } from 'chess.js';
 import {
   AlertTriangle,
-  ArrowLeft,
   BookOpen,
   Bot,
   CheckCircle2,
-  ChevronDown,
   ChevronRight,
   Compass,
-  GraduationCap,
   Play,
-  Puzzle,
   Search,
-  Shield,
   ShieldAlert,
   Sparkles,
   Star,
-  Swords,
-  Target,
-  Users,
   X,
   Zap,
 } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
-import { ChessBoardStage } from '../../components/board/ChessBoardStage';
 import { loadOpeningTree, type OpeningTree } from '../../data/openingTree';
-import { tryMoveUci } from '../../utils/chessHelpers';
 import {
   BLACK_STARTERS,
   buildCourses,
   WHITE_STARTERS,
   type Course,
-  type PlayLaunch,
 } from './courses';
 import type { OpenMode } from './OpeningPage';
 import { loadCardProgress } from './replyTrainer';
@@ -40,7 +28,7 @@ import { hasNotes } from './trainerPrep';
 import { matchOpeningQuery } from './openingSearch';
 import { findPlaybookByName } from './playbooks';
 import { coverage, loadVisits, pgnToUcis } from './openingStats';
-import { removeSaved, saveOpening, savedId, useSavedOpenings, type SavedOpening } from './savedOpenings';
+import { removeSaved, useSavedOpenings } from './savedOpenings';
 import { getOpeningInfo, type OpeningInfo, type OpeningStyle } from '../../data/openingEncyclopedia';
 import { buildOpeningAdvisor, normalizeOpeningKey, type PersonalRecord } from '../../analysis/openingAdvisor';
 import { scoreOf } from '../stats/allTime';
@@ -68,7 +56,6 @@ const compactMoves = (pgn: string) => pgn.replace(/(\d+)\.\s+/g, '$1.');
 
 type SideFilter = 'all' | 'w' | 'b';
 type SubFilter = 'all' | 'playbooks' | 'beginner' | 'gambit' | 'vs-e4' | 'vs-d4';
-type MoveGroup = 'all' | 'e4' | 'd4' | 'flank' | 'other';
 
 const STYLE_BADGE: Record<OpeningStyle, string> = {
   Solid: 'bg-sky-500/15 text-sky-300 border-sky-500/25',
@@ -79,41 +66,8 @@ const STYLE_BADGE: Record<OpeningStyle, string> = {
   Gambit: 'bg-orange-500/15 text-orange-300 border-orange-500/25',
 };
 
-function formatUcisPreview(ucis: string[], maxPlies = 12): string {
-  const ch = new Chess();
-  const out: string[] = [];
-  for (let i = 0; i < Math.min(ucis.length, maxPlies); i++) {
-    const m = tryMoveUci(ch, ucis[i]);
-    if (!m) break;
-    out.push(m.color === 'w' ? `${Math.floor(i / 2) + 1}.${m.san}` : m.san);
-  }
-  return out.join(' ') + (ucis.length > maxPlies ? ' …' : '');
-}
-
-function replayUcis(ucis: string[]): { fen: string; last: [string, string] | null } {
-  const ch = new Chess();
-  let last: [string, string] | null = null;
-  for (const u of ucis) {
-    const m = tryMoveUci(ch, u);
-    if (!m) break;
-    last = [m.from, m.to];
-  }
-  return { fen: ch.fen(), last };
-}
-
-function sideDescription(role: OpeningInfo['role'], defaultColor: Color): string {
-  if (defaultColor === 'b') {
-    if (role === 'Black vs 1.e4') return 'Black opening · Played against 1.e4';
-    if (role === 'Black vs 1.d4') return 'Black opening · Played against 1.d4';
-    return 'Black opening · Universal defense';
-  }
-  if (role === 'White 1.e4') return 'White opening · Starts with 1.e4';
-  if (role === 'White 1.d4') return 'White opening · Starts with 1.d4';
-  return 'White opening · Flank system';
-}
-
 export const CoursesView: React.FC<Props> = ({ active, initialCourse, onOpen, onExplore }) => {
-  const { boardTheme, defaultAccount } = useAppStore();
+  const { defaultAccount } = useAppStore();
   const saved = useSavedOpenings();
 
   const [tree, setTree] = useState<OpeningTree | null>(null);
@@ -121,7 +75,6 @@ export const CoursesView: React.FC<Props> = ({ active, initialCourse, onOpen, on
   const [query, setQuery] = useState('');
   const [sideFilter, setSideFilter] = useState<SideFilter>('all');
   const [subFilter, setSubFilter] = useState<SubFilter>('all');
-  const [moveGroup, setMoveGroup] = useState<MoveGroup>('all');
   const [limit, setLimit] = useState(36);
   const [archiveGames, setArchiveGames] = useState<ArchiveGame[]>([]);
   const [progress, setProgress] = useState<Map<string, OpeningProgress>>(new Map());
@@ -235,8 +188,6 @@ export const CoursesView: React.FC<Props> = ({ active, initialCourse, onOpen, on
     const filtered = all.filter((c) => {
       const info = courseInfoMap.get(c.name);
       if (sideFilter !== 'all' && c.defaultColor !== sideFilter) return false;
-      const group = info?.role === 'White 1.e4' ? 'e4' : info?.role === 'White 1.d4' ? 'd4' : info?.role === 'White Flank' ? 'flank' : info?.role === 'Black vs 1.e4' ? 'e4' : info?.role === 'Black vs 1.d4' ? 'd4' : 'other';
-      if (moveGroup !== 'all' && group !== moveGroup) return false;
       if (subFilter === 'playbooks' && !coached(c)) return false;
       if (subFilter === 'beginner' && info?.difficulty !== 'Beginner') return false;
       if (subFilter === 'gambit' && info?.style !== 'Gambit' && !/gambit/i.test(c.name)) return false;
@@ -270,9 +221,9 @@ export const CoursesView: React.FC<Props> = ({ active, initialCourse, onOpen, on
     }
     scored.sort((a, b) => b.score - a.score || b.course.lineCount - a.course.lineCount);
     return { list: scored.map((s) => s.course), via };
-  }, [courses, courseInfoMap, query, sideFilter, subFilter, moveGroup]);
+  }, [courses, courseInfoMap, query, sideFilter, subFilter]);
 
-  useEffect(() => setLimit(36), [query, sideFilter, subFilter, moveGroup]);
+  useEffect(() => setLimit(36), [query, sideFilter, subFilter]);
 
   const openCourse = (c: Course, side?: Color) => {
     onOpen({ name: c.name, ucis: pgnToUcis(c.entry.p), color: side ?? c.defaultColor });
@@ -529,7 +480,6 @@ export const CoursesView: React.FC<Props> = ({ active, initialCourse, onOpen, on
             <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
               {saved.map((s) => {
                 const p = savedProgress.get(s.id);
-                const courseFor = byName.get(s.name.split(':')[0].trim());
                 return (
                   <div key={s.id} className="rounded-2xl bg-[#1d1c19] border border-white/[0.07] p-3.5 space-y-2.5">
                     <div className="flex items-start gap-2.5">

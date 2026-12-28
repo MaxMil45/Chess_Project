@@ -181,8 +181,8 @@ function defaultExplanation(m: AnalyzedMove): string {
       return 'A rare sacrifice that keeps or improves your position even under best defense.';
     case 'great':
       return positionalNote
-        ? `The only move that keeps control of the position. ${positionalNote}`
-        : 'The only move that keeps control of the position.';
+        ? `Clearly stronger than any other move. ${positionalNote}`
+        : 'Clearly stronger than any other move.';
     case 'best':
       return positionalNote
         ? `${positionalNote} Matches Stockfish’s #1 choice.`

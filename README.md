@@ -100,8 +100,9 @@ Free Supabase projects pause after a week without use; restore it from the Supab
 
 ## Desktop app
 
-KnightForge also ships as a desktop app for Windows, macOS and Linux, built with
-[Tauri 2](https://tauri.app). It uses the system webview, so the Windows installer is about 2.5 MB.
+KnightForge can also be built as a desktop app for Windows, macOS and Linux with [Tauri 2](https://tauri.app).
+There is no ready-made download: you build it yourself. It uses the system webview, so the Windows installer is
+about 2.5 MB.
 
 **Prerequisites:** Node 22, the Rust toolchain (`rustup`), and on Windows the Visual Studio C++ Build Tools.
 
@@ -114,6 +115,8 @@ Installers are written to `src-tauri/target/release/bundle/`. Desktop progress i
 own data folder, separate from any browser. Use **Settings → Export / Import** to move it.
 
 ### Releasing
+
+No desktop version has been released yet. These are the steps for when one is.
 
 1. Bump `version` in `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml`.
 2. Tag and push: `git tag v1.0.1 && git push origin v1.0.1`.

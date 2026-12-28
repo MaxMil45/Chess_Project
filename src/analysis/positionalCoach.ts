@@ -3,26 +3,14 @@
  * Translates engine moves and refutations into concrete middlegame concepts:
  * king safety, piece activity, pawn breaks, outposts, bad trades, and prophylaxis.
  */
-import { Chess, type Move } from 'chess.js';
-import type { Color, EvalScore, GamePhase, MistakeTag } from '../types/chess';
-import { tryMoveUci } from '../utils/chessHelpers';
+import { Chess, SQUARES, type Move, type Square } from 'chess.js';
+import type { Color, GamePhase, MistakeTag } from '../types/chess';
+import { PIECE_NAME, sqToXY, tryMoveUci } from '../utils/chessHelpers';
 import { analyzeBoardVision } from './boardVision';
 import { castlingGivenUp, kingCoverLost } from './moveNotes';
 
 const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'] as const;
 const PIECE_VAL: Record<string, number> = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
-const PIECE_NAME: Record<string, string> = {
-  p: 'pawn',
-  n: 'knight',
-  b: 'bishop',
-  r: 'rook',
-  q: 'queen',
-  k: 'king',
-};
-
-function sqToXY(sq: string): [number, number] {
-  return [sq.charCodeAt(0) - 97, parseInt(sq[1], 10) - 1];
-}
 
 function centerDistance(sq: string): number {
   const [x, y] = sqToXY(sq);
@@ -81,14 +69,6 @@ function newOpenFile(before: Chess, after: Chess, mv: Move): 'open' | 'half-open
   return status === 'closed' ? null : status;
 }
 
-/** The reply in plain words: what it takes, or just its name. */
-function tellReply(played: Move | null, reply: Move | null, playedSan: string, replySan: string): string {
-  if (!reply?.captured) return `After ${playedSan}, your opponent gets ${replySan}.`;
-  if (played?.captured && reply.to === played.to) return `After ${playedSan}, your opponent takes back with ${replySan}.`;
-  const where = reply.isEnPassant() ? 'en passant' : `on ${reply.to}`;
-  return `After ${playedSan}, your opponent can take your ${PIECE_NAME[reply.captured]} ${where} with ${replySan}.`;
-}
-
 function isOutpostSquare(chess: Chess, sq: string, color: Color): boolean {
   const [x, y] = sqToXY(sq);
   // Outpost is on ranks 4-6 for White (y=3..5) or ranks 3-5 for Black (y=2..4), central files c-f
@@ -109,44 +89,82 @@ function isOutpostSquare(chess: Chess, sq: string, color: Color): boolean {
       }
     }
   }
-  // Ideally supported by a friendly pawn
-  const supportRank = color === 'w' ? y - 1 : y + 1;
-  if (supportRank < 0 || supportRank > 7) return false;
-  for (const dx of [-1, 1]) {
-    const fx = x + dx;
-    if (fx < 0 || fx > 7) continue;
-    const c = board[7 - supportRank][fx];
-    if (c && c.color === color && c.type === 'p') return true;
-  }
-  return false;
+  // A friendly pawn must really be able to take back there. A pinned pawn protects nothing.
+  const taken = new Chess(chess.fen());
+  taken.put({ type: 'n', color: enemy }, sq as Square);
+  const [squares, , castling] = taken.fen().split(' ');
+  return new Chess(`${squares} ${color} ${castling} - 0 1`).moves({ verbose: true }).some((m) => m.piece === 'p' && m.to === sq);
 }
 
-function isPawnBreak(chessBefore: Chess, from: string, to: string, color: Color): boolean {
-  const after = new Chess(chessBefore.fen());
-  const mv = tryMoveUci(after, `${from}${to}`);
-  if (!mv || mv.piece !== 'p') return false;
-  const [tx, ty] = sqToXY(to);
-  if (tx < 1 || tx > 6) return false;
-  // Taking a piece wins material. Only pawn takes pawn opens the centre.
-  if (mv.captured) return mv.captured === 'p';
-  // Does this pawn now attack an enemy pawn in the center/flank?
-  const enemy: Color = color === 'w' ? 'b' : 'w';
-  const attackRank = color === 'w' ? ty + 1 : ty - 1;
-  if (attackRank < 0 || attackRank > 7) return false;
-  for (const dx of [-1, 1]) {
-    const fx = tx + dx;
-    if (fx < 0 || fx > 7) continue;
-    const targetSq = `${FILES[fx]}${attackRank + 1}`;
-    const p = after.get(targetSq as never);
-    if (p && p.color === enemy && p.type === 'p') return true;
-  }
-  return false;
+/** Enemy pawns that a quiet pawn move attacks. Taking a pawn is told as a capture instead. */
+function breakTargets(after: Chess, mv: Move): string[] {
+  const [x, y] = sqToXY(mv.to);
+  if (mv.piece !== 'p' || mv.captured || mv.promotion || x < 1 || x > 6) return [];
+  const rank = (mv.color === 'w' ? y + 1 : y - 1) + 1;
+  return [x - 1, x + 1].map((f) => `${FILES[f]}${rank}`).filter((sq) => {
+    const p = after.get(sq as Square);
+    return p?.type === 'p' && p.color !== mv.color;
+  });
 }
 
-function moverAdvantageCp(score: EvalScore | undefined, color: Color): number {
-  if (!score) return 0;
-  const w = score.type === 'mate' ? (score.value > 0 ? 1000 : -1000) : score.value;
-  return color === 'w' ? w : -w;
+/** The most valuable piece the moved piece now threatens to take: unprotected, or worth more than the attacker. */
+function newlyAttacked(before: Chess, after: Chess, mv: Move): Move | null {
+  // The same position with the mover to move again shows what it could really take, pins included.
+  const [board, , castling] = after.fen().split(' ');
+  const again = new Chess(`${board} ${mv.color} ${castling} - 0 1`);
+  const threats = again.moves({ square: mv.to, verbose: true }).filter(
+    (m) =>
+      m.captured &&
+      !before.attackers(m.to, mv.color).includes(mv.from) &&
+      (PIECE_VAL[m.captured] > PIECE_VAL[m.piece] || after.attackers(m.to, after.turn()).length === 0)
+  );
+  return threats.sort((a, b) => PIECE_VAL[b.captured!] - PIECE_VAL[a.captured!])[0] ?? null;
+}
+
+/** What the reply does on the board, in plain words. `plain` when there is nothing to add to its name. */
+function tellReply(afterPlayed: Chess, played: Move, reply: Move): { text: string; plain: boolean } {
+  const say = (text: string, plain = false) => ({ text: `After ${played.san}, ${text}.`, plain });
+  if (reply.captured) {
+    if (played.captured && reply.to === played.to) return say(`your opponent takes back with ${reply.san}`);
+    const where = reply.isEnPassant() ? 'en passant' : `on ${reply.to}`;
+    return say(`your opponent can take your ${PIECE_NAME[reply.captured]} ${where} with ${reply.san}`);
+  }
+  if (reply.san.startsWith('O-O')) return say(`your opponent castles with ${reply.san}`, true);
+  const afterReply = new Chess(reply.after);
+  if (afterReply.inCheck()) return say(`your opponent has the check ${reply.san}`);
+  const target = newlyAttacked(afterPlayed, afterReply, reply);
+  if (target) return say(`your opponent can play ${reply.san}, which attacks your ${PIECE_NAME[target.captured!]} on ${target.to}`);
+  const [pawn] = breakTargets(afterReply, reply);
+  if (pawn) return say(`your opponent has the pawn break ${reply.san}, which attacks your pawn on ${pawn}`);
+  const [toX, toY] = sqToXY(reply.to);
+  const [fromX, fromY] = sqToXY(reply.from);
+  const file = filePawnStatus(afterReply, toX, reply.color);
+  if (reply.piece === 'r' && fromX !== toX && file !== 'closed') {
+    return say(`your opponent can put a rook on the ${file} ${FILES[toX]}-file with ${reply.san}`);
+  }
+  const inMyHalf = (y: number) => (played.color === 'w' ? y <= 3 : y >= 4);
+  if (reply.piece !== 'p' && inMyHalf(toY) && !inMyHalf(fromY)) {
+    return say(`${reply.san} brings their ${PIECE_NAME[reply.piece]} into your half of the board`);
+  }
+  return say(`your opponent's best reply is ${reply.san}`, true);
+}
+
+/** How many squares a piece attacks or protects. */
+function reach(chess: Chess, sq: Square, color: Color): number {
+  return SQUARES.filter((s) => chess.attackers(s, color).includes(sq)).length;
+}
+
+/** What a pawn move does to your own pawns: the first one it leaves isolated, or the file it doubles them on. */
+function pawnDamage(before: Chess, after: Chess, mv: Move): string | null {
+  if (mv.piece !== 'p' || mv.promotion) return null;
+  const own = (chess: Chess, squares: string[]) => squares.filter((sq) => chess.get(sq as Square)?.color === mv.color);
+  const old = analyzeBoardVision(before.fen());
+  const now = analyzeBoardVision(after.fen());
+  const was = own(before, old.isolatedPawns);
+  const alone = own(after, now.isolatedPawns).find((sq) => !was.includes(sq === mv.to ? mv.from : sq));
+  if (alone) return `leaves your pawn on ${alone} isolated: no pawn of yours stands on the files beside it to protect it`;
+  if (own(after, now.doubledPawns).length > own(before, old.doubledPawns).length) return `doubles your pawns on the ${mv.to[0]}-file`;
+  return null;
 }
 
 export interface PositionalDiagnosis {
@@ -162,8 +180,6 @@ export interface PositionalInput {
   bestUci: string;
   bestSan: string;
   replyUci?: string;
-  replySan?: string;
-  evalBefore?: EvalScore;
   phase: GamePhase;
   lostPawn: boolean;
 }
@@ -172,221 +188,140 @@ export interface PositionalInput {
  * Diagnoses WHY a non-blunder/positional move lost ground in concrete middlegame terms.
  */
 export function diagnosePositionalMistake(input: PositionalInput): PositionalDiagnosis {
-  const { fenBefore, color, playedUci, playedSan, bestUci, bestSan, replyUci, replySan, evalBefore, phase, lostPawn } =
-    input;
+  const { fenBefore, color, playedUci, playedSan, bestUci, bestSan, replyUci, phase, lostPawn } = input;
 
   const before = new Chess(fenBefore);
   const afterPlayed = new Chess(fenBefore);
   const played = tryMoveUci(afterPlayed, playedUci);
   const afterBest = new Chess(fenBefore);
   const best = bestUci ? tryMoveUci(afterBest, bestUci) : null;
-  const afterReply = new Chess(afterPlayed.fen());
-  const reply = replyUci ? tryMoveUci(afterReply, replyUci) : null;
+  const reply = replyUci ? tryMoveUci(new Chess(afterPlayed.fen()), replyUci) : null;
 
-  const pawnSuffix = lostPawn && replySan ? ` (and you lose a pawn after ${replySan})` : '';
-  const oppReplyText = replySan ? ` ${tellReply(played, reply, playedSan, replySan)}` : '';
+  if (!played || !best) return { tag: 'missed-plan', reason: `${bestSan} was stronger.` };
 
-  if (!played || !best) {
-    return {
-      tag: 'missed-plan',
-      reason: `${bestSan} was stronger here${pawnSuffix}.${oppReplyText} Compare your plan with your opponent's threats.`,
-    };
-  }
+  const told = reply && tellReply(afterPlayed, played, reply);
+  /** The reply and what it costs: the end of most explanations. */
+  const then = `${told ? ` ${told.text}` : ''}${lostPawn ? ' You end up losing a pawn.' : ''}`;
 
   const kingSqBefore = findKingSquare(before, color);
   const homeRank = color === 'w' ? 0 : 7;
   const [bestToX, bestToY] = sqToXY(best.to);
   const [, bestFromY] = sqToXY(best.from);
   const [, playedFromY] = sqToXY(played.from);
-  const [playedToX, playedToY] = sqToXY(played.to);
 
-  // 1. KING SAFETY: Best move castled while you delayed castling
+  // 1. KING SAFETY: Best move castled while you did not
   if (best.san.startsWith('O-O') && !played.san.startsWith('O-O')) {
     return {
       tag: 'king-safety',
-      reason: `${bestSan} gets your king out of the center${rooksConnected(afterBest, color) ? ' and connects your rooks' : ''}. ${
-        castlingGivenUp(before, afterPlayed, played, phase) ? playedSan : `Delaying castling with ${playedSan}`
-      } leaves your king exposed${pawnSuffix}.${oppReplyText}`,
+      reason: `${bestSan} gets your king out of the center${rooksConnected(afterBest, color) ? ' and connects your rooks' : ''}.${
+        played.piece === 'k' ? '' : ` ${playedSan} leaves it there.`
+      }${then}`,
     };
   }
 
   // 2. KING SAFETY: Pushed a pawn that covered your own king
   const cover = kingCoverLost(before, afterPlayed, played, best, phase);
-  if (cover) {
-    return { tag: 'king-safety', reason: `${cover} ${bestSan} was stronger${pawnSuffix}.${oppReplyText}` };
-  }
+  if (cover) return { tag: 'king-safety', reason: `${cover} ${bestSan} was stronger.${then}` };
 
-  // 3. KING SAFETY: Opponent reply directly checks or targets uncastled king in center
+  // 3. KING SAFETY: The reply checks a king that is still in the center
   if (kingSqBefore && phase !== 'endgame') {
     const [kx, ky] = sqToXY(kingSqBefore);
-    if (ky === homeRank && (kx === 3 || kx === 4) && reply && afterReply.inCheck()) {
+    if (played.piece !== 'k' && ky === homeRank && (kx === 3 || kx === 4) && reply && new Chess(reply.after).inCheck()) {
       return {
         tag: 'king-safety',
-        reason: `Your king is still in the center, and ${playedSan} allows ${replySan} with check. ${bestSan} protected your king and kept control.`,
+        reason: `Your king is still in the center, and ${playedSan} allows ${reply.san} with check.${lostPawn ? ' You end up losing a pawn.' : ''} ${bestSan} was stronger.`,
       };
     }
   }
 
-  // 4. BAD TRADE: Trading bishop pair or helping opponent activate a passive piece
-  if (played.captured && PIECE_VAL[played.piece] >= 3 && PIECE_VAL[played.captured] >= 3) {
-    const hadBishopPair = countPieces(before, color, 'b') === 2;
-    if (hadBishopPair && played.piece === 'b' && played.captured === 'n' && best.san !== played.san) {
-      return {
-        tag: 'bad-trade',
-        reason: `${playedSan} gives up your bishop pair for a knight without enough compensation. Keeping the tension with ${bestSan} preserved your long-term activity.${oppReplyText}`,
-      };
-    }
-    if (reply && reply.captured && reply.to === played.to && reply.piece !== 'p') {
-      const [, replyFromY] = sqToXY(reply.from);
-      const enemyBackRank = color === 'w' ? 7 : 0;
-      if (replyFromY === enemyBackRank) {
-        return {
-          tag: 'bad-trade',
-          reason: `Trading with ${playedSan} helps your opponent activate their ${PIECE_NAME[reply.piece]} with ${replySan}. Maintaining tension with ${bestSan} was stronger.`,
-        };
-      }
-    }
-    if (best.captured === undefined) {
-      return {
-        tag: 'bad-trade',
-        reason: `Initiating the trade with ${playedSan} relieves pressure and improves your opponent's coordination.${oppReplyText} ${bestSan} kept your active pieces on the board.`,
-      };
-    }
-  }
-
-  // 5. ADVANTAGE CONVERSION: Already clearly winning (+2.0+), best simplifies
-  if (moverAdvantageCp(evalBefore, color) >= 200 && best.captured && !played.captured) {
-    const isQueenTrade = best.piece === 'q' && best.captured === 'q';
+  // 4. BAD TRADE: Gives up the bishop pair, or trades when a quiet move was better
+  if (played.captured && PIECE_VAL[played.piece] >= 3 && PIECE_VAL[played.captured] >= 3 && reply?.captured && reply.to === played.to) {
+    const pair = played.piece === 'b' && played.captured === 'n' && countPieces(before, color, 'b') === 2;
+    const offBackRank = reply.piece !== 'p' && reply.piece !== 'k' && sqToXY(reply.from)[1] === 7 - homeRank && sqToXY(reply.to)[1] !== 7 - homeRank;
     return {
-      tag: 'missed-plan',
-      reason: isQueenTrade
-        ? `You are already ahead — ${bestSan} trades queens to shut down counterplay and cruise into a winning endgame. ${playedSan} keeps unnecessary complications alive.${oppReplyText}`
-        : `When you are clearly ahead, look to simplify: ${bestSan} reduces your opponent's counterplay cleanly, whereas ${playedSan} lets them stay active.${oppReplyText}`,
+      tag: 'bad-trade',
+      reason: `${playedSan} ${
+        pair ? 'gives up your bishop pair for a knight' : `trades your ${PIECE_NAME[played.piece]} for a ${PIECE_NAME[played.captured]}`
+      }.${then}${offBackRank ? ` That brings their ${PIECE_NAME[reply.piece]} off the back rank.` : ''} ${bestSan} was stronger.`,
     };
   }
 
-  // 6. PAWN STRUCTURE: Created isolated/doubled pawns or missed a key pawn break
-  if (played.piece === 'p') {
-    const visBefore = analyzeBoardVision(fenBefore);
-    const visAfter = analyzeBoardVision(afterPlayed.fen());
-    const ownIsoBefore = visBefore.isolatedPawns.filter((sq) => before.get(sq as never)?.color === color).length;
-    const ownIsoAfter = visAfter.isolatedPawns.filter((sq) => afterPlayed.get(sq as never)?.color === color).length;
-    const ownDblBefore = visBefore.doubledPawns.filter((sq) => before.get(sq as never)?.color === color).length;
-    const ownDblAfter = visAfter.doubledPawns.filter((sq) => afterPlayed.get(sq as never)?.color === color).length;
-
-    if (ownIsoAfter > ownIsoBefore || ownDblAfter > ownDblBefore) {
-      return {
-        tag: 'pawn-structure',
-        reason: `${playedSan} damages your pawn structure (creating ${ownIsoAfter > ownIsoBefore ? 'an isolated pawn' : 'doubled pawns'} that become long-term targets). ${bestSan} kept your pawns healthier.${oppReplyText}`,
-      };
-    }
+  // 5. PAWN STRUCTURE: Damage the best move avoids, or a pawn break left out
+  const damage = pawnDamage(before, afterPlayed, played);
+  if (damage && !pawnDamage(before, afterBest, best)) {
+    return { tag: 'pawn-structure', reason: `${playedSan} ${damage}. ${bestSan} was stronger.${then}` };
   }
 
-  if (best.piece === 'p' && isPawnBreak(before, best.from, best.to, color) && played.piece !== 'p') {
+  const [pawn] = breakTargets(afterBest, best);
+  if (pawn && played.piece !== 'p') {
     return {
       tag: 'pawn-structure',
-      reason: `${bestSan} was the key pawn break to challenge the center and open lines for your pieces. ${playedSan} was too passive and lets your opponent take the initiative.${oppReplyText}`,
+      reason: `${bestSan} was the pawn break to play: it attacks the pawn on ${pawn} and can open lines for your pieces.${then}`,
     };
   }
 
-  // 7. PIECE ACTIVITY: Best activates a rook onto an open/half-open file or the enemy pawns' first rank
+  // 6. PIECE ACTIVITY: Best activates a rook onto an open/half-open file or the enemy pawns' first rank
   if (best.piece === 'r') {
     const status = newOpenFile(before, afterBest, best);
     const seventhRank = color === 'w' ? 6 : 1;
     if (bestToY === seventhRank && bestFromY !== seventhRank) {
       return {
         tag: 'piece-activity',
-        reason: `${bestSan} brings your rook to the rank where your opponent's pawns start, deep in their position. ${playedSan} missed that.${oppReplyText}`,
+        reason: `${bestSan} brings your rook to the rank where your opponent's pawns start.${then}`,
       };
     }
     if (status) {
       return {
         tag: 'piece-activity',
-        reason: `Activate your rooks onto open files: ${bestSan} puts your rook on the ${status} ${FILES[bestToX]}-file.${played.piece === 'r' ? '' : ` ${playedSan} left your rook passive.`}${oppReplyText}`,
+        reason: `Activate your rooks onto open files: ${bestSan} puts your rook on the ${status} ${FILES[bestToX]}-file.${then}`,
       };
     }
   }
 
-  // 8. PIECE ACTIVITY: Best plants a piece on a strong outpost
+  // 7. PIECE ACTIVITY: Best plants a piece on an outpost
   if ((best.piece === 'n' || best.piece === 'b') && isOutpostSquare(afterBest, best.to, color)) {
     return {
       tag: 'piece-activity',
-      reason: `${bestSan} claims a strong central outpost on ${best.to} where enemy pawns can't easily kick it. ${playedSan} missed the chance to dominate key squares.${oppReplyText}`,
+      reason: `${bestSan} puts your ${PIECE_NAME[best.piece]} on an outpost: a pawn protects it on ${best.to}, and enemy pawns can't easily drive it away.${then}`,
     };
   }
 
-  // 9. PIECE ACTIVITY: Best develops a back-rank minor piece or improves a rim/passive piece
-  if (
-    (best.piece === 'n' || best.piece === 'b') &&
-    bestFromY === homeRank &&
-    playedFromY !== homeRank
-  ) {
+  // 8. PIECE ACTIVITY: Best develops a back-rank minor piece or brings a piece towards the center
+  if ((best.piece === 'n' || best.piece === 'b') && bestFromY === homeRank && playedFromY !== homeRank) {
     return {
       tag: 'piece-activity',
-      reason: `Finish developing before starting side plans: ${bestSan} brings your ${PIECE_NAME[best.piece]} off the back rank into the game, while ${playedSan} ${played.piece === 'p' ? 'spends a move on a pawn' : 'moves a piece that was already out'}${pawnSuffix}.${oppReplyText}`,
+      reason: `Finish developing before starting side plans: ${bestSan} brings your ${PIECE_NAME[best.piece]} off the back rank into the game, while ${playedSan} ${played.piece === 'p' ? 'spends a move on a pawn' : 'moves a piece that was already out'}.${then}`,
     };
   }
 
-  if (
-    played.piece !== 'p' &&
-    best.piece !== 'p' &&
-    (playedToX === 0 || playedToX === 7 || centerDistance(played.to) > centerDistance(played.from) + 1) &&
-    centerDistance(best.to) < centerDistance(best.from)
-  ) {
+  const moves = (mv: Move) => centerDistance(mv.to) - centerDistance(mv.from);
+  if ('nbq'.includes(played.piece) && 'nbq'.includes(best.piece) && moves(played) > 1 && moves(best) < 0) {
     return {
       tag: 'piece-activity',
-      reason: `${playedSan} drifts your ${PIECE_NAME[played.piece]} away from the center. ${bestSan} centralized and improved your worst-placed piece instead.${oppReplyText}`,
+      reason: `${playedSan} takes your ${PIECE_NAME[played.piece]} away from the center. ${bestSan} brings your ${PIECE_NAME[best.piece]} towards it.${then}`,
     };
   }
 
-  // 10. THE REPLY: it takes something, comes into your half, breaks with a pawn or takes over a file
-  if (reply) {
-    const [rx, ry] = sqToXY(reply.to);
-    const [replyFromX, replyFromY] = sqToXY(reply.from);
-    const inMyHalf = (y: number) => (color === 'w' ? y <= 3 : y >= 4);
-    const comesIn = inMyHalf(ry) && !inMyHalf(replyFromY);
-    if (reply.piece !== 'p' && (reply.captured || comesIn)) {
-      const what = reply.captured
-        ? oppReplyText.trim()
-        : `After ${playedSan}, ${replySan} brings their ${PIECE_NAME[reply.piece]} into your half of the board.`;
-      return {
-        tag: 'missed-plan',
-        reason: `${what}${lostPawn ? ' You end up losing a pawn.' : ''} ${bestSan} was stronger.`,
-      };
-    }
-    const takesPiece = reply.captured !== undefined && reply.captured !== 'p';
-    if (reply.piece === 'p' && !takesPiece && isPawnBreak(afterPlayed, reply.from, reply.to, color === 'w' ? 'b' : 'w')) {
-      return {
-        tag: 'missed-plan',
-        reason: `${playedSan} lets your opponent strike with the ${replySan} pawn break${pawnSuffix}. Ask "what is my opponent's next break?" — ${bestSan} contested it first.`,
-      };
-    }
-    if (reply.piece === 'r' && replyFromX !== rx && filePawnStatus(afterPlayed, rx, color === 'w' ? 'b' : 'w') !== 'closed') {
-      return {
-        tag: 'missed-plan',
-        reason: `${playedSan} hands over the ${FILES[rx]}-file to ${replySan}${pawnSuffix}. ${bestSan} was stronger.`,
-      };
-    }
-  }
+  // 9. The reply itself, when there is something to say about it
+  const why = explainGoodMove(fenBefore, bestUci, color, phase);
+  const better = `${bestSan} was stronger.${why ? ` It ${why[0].toLowerCase()}${why.slice(1)}` : ''}`;
+  const knight = phase === 'opening' && played.piece === 'p' ? { c3: 'b1', f3: 'g1', c6: 'b8', f6: 'g8' }[played.to as string] : undefined;
+  const home = knight ? afterPlayed.get(knight as Square) : undefined;
+  const blocked = home?.type === 'n' && home.color === color ? `${playedSan} takes the ${played.to} square away from your knight. ` : '';
+  if (told && !told.plain) return { tag: 'missed-plan', reason: `${blocked}${then.trim()} ${better}` };
 
-  // 11. Phase-aware fallback (still concrete!)
+  // 10. Nothing stands out: what the better move does, and one habit
   if (phase === 'opening') {
     const canCastle = [...(fenBefore.split(' ')[2] ?? '')].some((c) => (color === 'w' ? 'KQ' : 'kq').includes(c));
     return {
       tag: 'piece-activity',
-      reason: `${bestSan} was stronger${pawnSuffix} — prioritize rapid development${canCastle ? ', central control, and castling' : ' and central control'}.${oppReplyText}`,
+      reason: `${blocked}${better}${then} In the opening, bring your pieces out${canCastle ? ' and castle' : ''} early.`,
     };
   }
   if (phase === 'endgame') {
-    return {
-      tag: 'missed-plan',
-      reason: `${bestSan} was stronger${pawnSuffix} — in the endgame, activate your king, push passed pawns, and keep rooks active.${oppReplyText}`,
-    };
+    return { tag: 'missed-plan', reason: `${better}${then} In an endgame, compare king moves and pawn moves before you choose.` };
   }
-  return {
-    tag: 'missed-plan',
-    reason: `${bestSan} improved your coordination more cleanly${pawnSuffix}.${oppReplyText} Before moving, check your worst-placed piece and your opponent's best reply.`,
-  };
+  return { tag: 'missed-plan', reason: `${better}${then} Before moving, look for your opponent's best reply.` };
 }
 
 /**
@@ -407,7 +342,7 @@ export function explainGoodMove(
     if (after.isCheckmate()) return 'It is checkmate.';
 
     if (mv.san.startsWith('O-O')) {
-      return `Secures your king${rooksConnected(after, color) ? ' and connects your rooks' : ''}.`;
+      return `Takes your king out of the center${rooksConnected(after, color) ? ' and connects your rooks' : ''}.`;
     }
 
     const [toX, toY] = sqToXY(mv.to);
@@ -418,39 +353,43 @@ export function explainGoodMove(
       const seventh = color === 'w' ? 6 : 1;
       if (toY === seventh && fromY !== seventh) {
         const enemy: Color = color === 'w' ? 'b' : 'w';
-        const pawnsLeft = after.board()[7 - toY].some((p) => p?.type === 'p' && p.color === enemy);
+        const pawnsLeft = after.board()[7 - toY].some((p) => p?.type === 'p' && p.color === enemy && after.attackers(p.square, color).includes(mv.to));
         const kingBehind = findKingSquare(after, enemy)?.[1] === (color === 'w' ? '8' : '1');
         const gains = [pawnsLeft && 'aims at the pawns still there', kingBehind && 'makes it harder for their king to come out'].filter(Boolean);
         return `Your rook reaches ${mv.to}, on the rank where your opponent's pawns start.${gains.length ? ` It ${gains.join(' and ')}.` : ''}`;
       }
       const status = newOpenFile(before, after, mv);
       if (status) {
-        return `Activates your rook onto the ${status} ${FILES[toX]}-file, increasing pressure down the board.`;
+        return `Activates your rook onto the ${status} ${FILES[toX]}-file.`;
       }
     }
 
-    if (mv.piece === 'p' && isPawnBreak(before, mv.from, mv.to, color)) {
-      return `Timely pawn break (${mv.san}) that challenges the center and opens lines for your pieces.`;
-    }
+    const [pawn] = breakTargets(after, mv);
+    if (pawn) return `Attacks the pawn on ${pawn} with your own pawn, which can open lines for your pieces.`;
 
     if ((mv.piece === 'n' || mv.piece === 'b') && isOutpostSquare(after, mv.to, color)) {
-      return `Plants your ${PIECE_NAME[mv.piece]} on a strong outpost at ${mv.to} where enemy pawns can't easily drive it away.`;
-    }
-
-    if ((mv.piece === 'n' || mv.piece === 'b') && fromY === homeRank) {
-      return `Develops your ${PIECE_NAME[mv.piece]} off the back rank toward active central squares.`;
-    }
-
-    if (mv.piece === 'k' && phase === 'endgame' && centerDistance(mv.to) < centerDistance(mv.from)) {
-      return 'Centralizes your king for the endgame — an active king is often worth a minor piece.';
-    }
-
-    if ('nbq'.includes(mv.piece) && centerDistance(mv.to) < centerDistance(mv.from) - 0.5) {
-      return `Improves your ${PIECE_NAME[mv.piece]} toward the center, increasing its scope and coordination.`;
+      return `Plants your ${PIECE_NAME[mv.piece]} on an outpost: a pawn protects it on ${mv.to}, and enemy pawns can't easily drive it away.`;
     }
 
     if (mv.captured) {
       return `Takes the ${PIECE_NAME[mv.captured]}${mv.isEnPassant() ? ' en passant' : ` on ${mv.to}`}.`;
+    }
+
+    if ((mv.piece === 'n' || mv.piece === 'b') && fromY === homeRank) {
+      return `Develops your ${PIECE_NAME[mv.piece]} off the back rank.`;
+    }
+
+    if (mv.piece === 'k' && phase === 'endgame' && centerDistance(mv.to) < centerDistance(mv.from)) {
+      return 'Brings your king towards the center, where it can help in the endgame.';
+    }
+
+    if ('nbq'.includes(mv.piece) && centerDistance(mv.to) < centerDistance(mv.from) - 0.5) {
+      const [was, now] = [reach(before, mv.from, color), reach(after, mv.to, color)];
+      return `Brings your ${PIECE_NAME[mv.piece]} towards the center${now > was ? `, where it covers ${now} squares instead of ${was}` : ''}.`;
+    }
+
+    if (phase === 'opening' && mv.piece === 'p' && ['d4', 'e4', 'd5', 'e5'].includes(mv.to)) {
+      return 'Puts a pawn in the center.';
     }
 
     return null;

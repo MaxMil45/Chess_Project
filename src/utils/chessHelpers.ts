@@ -1,6 +1,13 @@
 import { Chess, type Move } from 'chess.js';
 import { soundFX } from './sound';
 
+export const PIECE_NAME: Record<string, string> = { p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen', k: 'king' };
+
+/** Zero-based file and rank of a square: a1 is [0, 0]. */
+export function sqToXY(sq: string): [number, number] {
+  return [sq.charCodeAt(0) - 97, parseInt(sq[1], 10) - 1];
+}
+
 export function uciToSan(fen: string, uci: string): string {
   try {
     const chess = new Chess(fen);
@@ -82,21 +89,4 @@ export function formatClock(seconds: number): string {
   const mins = Math.floor(s / 60);
   const secs = s % 60;
   return `${mins}:${secs.toString().padStart(2, '0')}`;
-}
-
-/**
- * Parses a PGN string into clean UCI + SAN move arrays.
- */
-export function parsePgnToMoves(pgn: string): { movesUci: string[]; movesSan: string[] } | null {
-  try {
-    const chess = new Chess();
-    chess.loadPgn(pgn.trim());
-    const history = chess.history({ verbose: true });
-    if (history.length < 2) return null;
-    const movesUci = history.map((m) => `${m.from}${m.to}${m.promotion ?? ''}`);
-    const movesSan = history.map((m) => m.san);
-    return { movesUci, movesSan };
-  } catch {
-    return null;
-  }
 }
