@@ -84,7 +84,7 @@ describe('a pawn that becomes a target', () => {
   it('gives king safety as the reason, even if the better move was another pawn move', () => {
     const d = diagnosePositionalMistake({
       fenBefore: fen, color: 'w', playedUci: 'g2g4', playedSan: 'g4', bestUci: 'c2c3', bestSan: 'c3',
-      replyUci: 'c6a5', replySan: 'Na5', phase: 'opening', lostPawn: true,
+      replyUci: 'c6a5', phase: 'opening', lostPawn: true,
     });
     expect(d.tag).toBe('king-safety');
     expect(d.reason).toContain('pawn shield');

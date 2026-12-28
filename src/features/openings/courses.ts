@@ -59,9 +59,6 @@ export const BLACK_STARTERS = [
   'Englund Gambit',
 ];
 
-/** Openings people usually start with, in the order we show them. */
-export const START_HERE = [...WHITE_STARTERS, ...BLACK_STARTERS];
-
 function defaultColorFor(name: string, definingPlies?: number): Color {
   const pb = findPlaybookByName(name);
   if (pb) return pb.color;

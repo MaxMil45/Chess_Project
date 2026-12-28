@@ -1,8 +1,8 @@
 /** After the board flips: help that gets clearer with every miss, until the player finds the punishment. */
 import { Chess, type Square } from 'chess.js';
 import type { EngineLine } from '../../types/chess';
-import { tryMoveUci, uciToSan } from '../../utils/chessHelpers';
-import { describeWin, JUDGE_DEPTH, lineTargets, PIECE_NAME, turnOf, winFor, type Search } from './engine';
+import { PIECE_NAME, tryMoveUci, uciToSan } from '../../utils/chessHelpers';
+import { describeWin, JUDGE_DEPTH, lineTargets, turnOf, winFor, type Search } from './engine';
 
 export interface FlipState {
   /** The player's move being examined. */

@@ -122,7 +122,7 @@ export class SolveRun {
     playMoveSound(mv, this.chess.inCheck());
     this.set({ phase: 'busy', fen: this.chess.fen(), lastMove: [from, to], help: [], danger: [], note: { tone: 'info', text: 'Checking…' } });
     try {
-      if (uci === this.opts.task.line[this.at] || this.chess.isCheckmate()) await this.right(fen, mv.san);
+      if (uci === this.opts.task.line[this.at] || this.chess.isCheckmate()) await this.right(mv.san);
       else await this.other(fen, uci, mv.san);
     } catch (error) {
       if (this.disposed) return;
@@ -131,7 +131,7 @@ export class SolveRun {
     }
   }
 
-  private async right(fen: string, san: string): Promise<void> {
+  private async right(san: string): Promise<void> {
     const { line, goal } = this.opts.task;
     this.at++;
     if (this.at >= line.length || this.chess.isCheckmate()) {

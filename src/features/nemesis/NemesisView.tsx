@@ -239,7 +239,7 @@ export const NemesisView: React.FC<NemesisViewProps> = ({
     }
   };
 
-  const finishSolved = (card: NemesisCard, notePrefix: string) => {
+  const finishSolved = (notePrefix: string) => {
     soundFX.playSuccess();
     setSolved(true);
     setHintArrow(null);
@@ -310,7 +310,7 @@ export const NemesisView: React.FC<NemesisViewProps> = ({
     setWrongSan(null);
 
     if (chess.isGameOver()) {
-      finishSolved(activeCard, altNote || `${mv.san} finishes it.`);
+      finishSolved(altNote || `${mv.san} finishes it.`);
       return;
     }
 
@@ -355,10 +355,7 @@ export const NemesisView: React.FC<NemesisViewProps> = ({
       }
     }
 
-    finishSolved(
-      activeCard,
-      altNote || (stepCount > 0 ? 'You found the whole sequence.' : `${mv.san} is the best move.`)
-    );
+    finishSolved(altNote || (stepCount > 0 ? 'You found the whole sequence.' : `${mv.san} is the best move.`));
   };
 
   const schedule = (card: NemesisCard, grade: ReviewGrade | 'tomorrow', now = Date.now()) =>

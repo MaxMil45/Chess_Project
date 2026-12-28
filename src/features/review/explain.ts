@@ -5,21 +5,13 @@
 import { Chess, type Move, type Square } from 'chess.js';
 import type { Color, EvalScore, GamePhase, MistakeTag, MoveClassification, TacticMotif } from '../../types/chess';
 import { evalToPlayerWinPercent } from '../../engine/moveClassifier';
-import { tryMoveUci } from '../../utils/chessHelpers';
+import { PIECE_NAME, tryMoveUci } from '../../utils/chessHelpers';
 import { detectMoveMotif } from '../../analysis/tacticalMotifs';
 import { diagnosePositionalMistake, explainGoodMove } from '../../analysis/positionalCoach';
 import { castlingGivenUp, drawNote, isDrawnGame, kingCoverLost, quickMate, realReply } from '../../analysis/moveNotes';
 import { pieceList } from '../session/outcome';
 
 const VALUE: Record<string, number> = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
-const NAME: Record<string, string> = {
-  p: 'pawn',
-  n: 'knight',
-  b: 'bishop',
-  r: 'rook',
-  q: 'queen',
-  k: 'king',
-};
 
 /** "a fork", "a discovered attack", "removing the defender": reads naturally after "You missed". */
 const missedMotif = (motif: TacticMotif) =>
@@ -209,7 +201,7 @@ function poisonedPiece(after: Chess, played: Move, lines: string[][]): string | 
     const cheaper = captures.some((m) => m.piece !== 'k' && VALUE[m.piece] < VALUE[piece]);
     if (paid >= VALUE[piece] || (!cheaper && after.attackers(square, color).length > 0)) continue;
 
-    const looks = `Your ${NAME[piece]} on ${square} looks free, but`;
+    const looks = `Your ${PIECE_NAME[piece]} on ${square} looks free, but`;
     const mates = captures.map((m) => quickMate(new Chess(m.after)));
     const mate = mates[0];
     if (mate && mates.every(Boolean)) {
@@ -392,15 +384,15 @@ function explainMistake(input: ExplainInput): Explanation {
       );
     } else if (capturedByReply && guarded) {
       notes.push(
-        `After ${san}, ${replySan} takes your ${NAME[capturedByReply.type]} on ${capturedByReply.square}. It was protected, but you still lose out. ${loss} Before you move, count what each side gives up on that square.`
+        `After ${san}, ${replySan} takes your ${PIECE_NAME[capturedByReply.type]} on ${capturedByReply.square}. It was protected, but you still lose out. ${loss} Before you move, count what each side gives up on that square.`
       );
     } else if (capturedByReply && playedMove && capturedByReply.square === playedMove.to) {
       notes.push(
-        `${san} puts your ${NAME[playedMove.piece]} on ${playedMove.to} where it can be captured (${replySan}).${later} Check that the square is protected before you move there.`
+        `${san} puts your ${PIECE_NAME[playedMove.piece]} on ${playedMove.to} where it can be captured (${replySan}).${later} Check that the square is protected before you move there.`
       );
     } else if (capturedByReply) {
       notes.push(
-        `${san} leaves your ${NAME[capturedByReply.type]} on ${capturedByReply.square} unprotected: ${replySan} wins it.${later} Ask "what can my opponent capture after this move?" every turn.`
+        `${san} leaves your ${PIECE_NAME[capturedByReply.type]} on ${capturedByReply.square} unprotected: ${replySan} wins it.${later} Ask "what can my opponent capture after this move?" every turn.`
       );
     } else {
       notes.push(
@@ -431,7 +423,7 @@ function explainMistake(input: ExplainInput): Explanation {
   } else if (bestPlayed?.captured && playedMove?.captured && bestPlayed.to === playedMove.to) {
     tags.push('missed-plan');
     notes.push(
-      `Taking the ${NAME[bestPlayed.captured]} on ${bestPlayed.to} was right, but ${bestSan} ${standing}. When several pieces can capture, compare what each one leaves behind.`
+      `Taking the ${PIECE_NAME[bestPlayed.captured]} on ${bestPlayed.to} was right, but ${bestSan} ${standing}. When several pieces can capture, compare what each one leaves behind.`
     );
   } else if (bestPlayed && (bestPlayed.captured || bestMove.inCheck()) && input.bestUci !== input.uci) {
     tags.push('missed-forcing');
@@ -448,8 +440,6 @@ function explainMistake(input: ExplainInput): Explanation {
       bestUci: input.bestUci,
       bestSan,
       replyUci: input.replyPv[0],
-      replySan,
-      evalBefore: input.evalBefore,
       phase: input.phase,
       lostPawn: lostByMove >= 1 && paid.won.length === 0 && paid.lost.join() === 'p',
     });

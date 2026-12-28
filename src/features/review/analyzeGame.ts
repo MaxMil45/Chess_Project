@@ -1,6 +1,6 @@
 import { bookExit, type BookExit } from '../openings/gameLeaks';
 import { Chess, DEFAULT_POSITION } from 'chess.js';
-import type { AnalyzedMove, Color, EngineLine, EvalScore } from '../../types/chess';
+import type { AnalyzedMove, Color, EngineLine, EvalScore, GameMeta } from '../../types/chess';
 import { terminalLines } from '../../engine/terminal';
 import { ENGINES_PER_GAME, enginePool } from '../../engine/enginePool';
 import { withEngine, type EngineSession, type WithEngine } from '../../engine/positionSearch';
@@ -509,24 +509,6 @@ export async function describeOpening(
     if (entry) name = entry.n;
   }
   return { name, exit: bookExit(tree, moves, userColor) };
-}
-
-/** What we know about a game being reviewed, wherever it came from. */
-export interface GameMeta {
-  id: string;
-  source: 'chesscom' | 'lichess' | 'pgn';
-  url?: string;
-  pgn: string;
-  userColor: Color;
-  white: string;
-  black: string;
-  whiteElo?: number;
-  blackElo?: number;
-  result: 'win' | 'loss' | 'draw';
-  timeClass?: string;
-  playedAt: number;
-  opening?: string;
-  siteAccuracy?: number;
 }
 
 export function hashText(s: string): string {

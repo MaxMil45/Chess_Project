@@ -1,21 +1,9 @@
 import { Chess, type Square } from 'chess.js';
 import type { Color, TacticMotif } from '../types/chess';
-import { tryMoveUci } from '../utils/chessHelpers';
+import { PIECE_NAME, sqToXY, tryMoveUci } from '../utils/chessHelpers';
 
 const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'] as const;
 const PIECE_VAL: Record<string, number> = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 100 };
-const PIECE_NAME: Record<string, string> = {
-  p: 'pawn',
-  n: 'knight',
-  b: 'bishop',
-  r: 'rook',
-  q: 'queen',
-  k: 'king',
-};
-
-function sqToXY(sq: string): [number, number] {
-  return [sq.charCodeAt(0) - 97, parseInt(sq[1], 10) - 1];
-}
 
 function xyToSq(x: number, y: number): string | null {
   if (x < 0 || x > 7 || y < 0 || y > 7) return null;

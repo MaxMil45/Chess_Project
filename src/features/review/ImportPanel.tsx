@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { CheckCircle2, Download, Loader2, Trash2, UserCheck } from 'lucide-react';
 import type { Color, ReviewedGame } from '../../types/chess';
-import { enginePool } from '../../engine/enginePool';
 import { db } from '../../db/database';
 import { useAppStore } from '../../store/useAppStore';
 import { ChessComError, fetchRecentGames, type ImportedGame, validUsername } from './chesscom';

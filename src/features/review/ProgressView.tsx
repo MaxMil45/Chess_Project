@@ -3,6 +3,7 @@ import { liveQuery } from 'dexie';
 import { Download, Flame, Loader2, Square, Target, TrendingUp, Compass } from 'lucide-react';
 import type { DrillProgress, MistakeTag, NemesisCard, PuzzleAttempt, ReviewedGame } from '../../types/chess';
 import { addReviewMistakes, db } from '../../db/database';
+import { Card } from '../../components/layout/Card';
 import { useAppStore } from '../../store/useAppStore';
 import { soundFX } from '../../utils/sound';
 import { stockfishEngine } from '../../engine/stockfishController';
@@ -89,17 +90,6 @@ function formatTrainingSources(t: TrainingSummary): string {
 function formatRate(n: number | null): string {
   return n === null ? '—' : n.toFixed(1);
 }
-
-const Card: React.FC<{ title?: string; children: React.ReactNode; className?: string }> = ({
-  title,
-  children,
-  className = '',
-}) => (
-  <div className={`rounded-2xl bg-[#1e1d1a] border border-white/[0.07] p-4 ${className}`}>
-    {title && <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400 mb-2.5">{title}</div>}
-    {children}
-  </div>
-);
 
 const ClockCard: React.FC<{ games: ReviewedGame[] }> = ({ games }) => {
   const result = useMemo(() => clockPattern(games), [games]);

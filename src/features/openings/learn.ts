@@ -6,7 +6,7 @@
 import { Chess } from 'chess.js';
 import type { Color } from '../../types/chess';
 import type { ChildInfo, NameEntry, OpeningTree } from '../../data/openingTree';
-import { tryMoveUci, uciToSan } from '../../utils/chessHelpers';
+import { PIECE_NAME, tryMoveUci, uciToSan } from '../../utils/chessHelpers';
 import { SOUND_TOLERANCE_CP } from './openingStats';
 import { detectImmediateThreats, detectMoveMotif } from '../../analysis/tacticalMotifs';
 import { findPlaybook, OPENING_PLAYBOOKS, type PlaybookVariation } from './playbooks';
@@ -116,7 +116,6 @@ export function findOpeningGuide(name: string | null | undefined): OpeningGuide 
   return null;
 }
 
-const PIECE: Record<string, string> = { p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen', k: 'king' };
 const CENTRE = new Set(['d4', 'e4', 'd5', 'e5']);
 const HOME: Record<Color, { n: string[]; b: string[] }> = {
   w: { n: ['b1', 'g1'], b: ['c1', 'f1'] },
@@ -137,7 +136,7 @@ function reach(fen: string, square: string, color: Color): { targets: string[]; 
     const targets: string[] = [];
     const centre: string[] = [];
     for (const m of ms) {
-      if (m.captured) targets.push(`${PIECE[m.captured]} on ${m.to}`);
+      if (m.captured) targets.push(`${PIECE_NAME[m.captured]} on ${m.to}`);
       if (CENTRE.has(m.to) && m.piece !== 'p') centre.push(m.to);
     }
     return { targets, centre };
@@ -211,7 +210,7 @@ export function explainBookMove(fenBefore: string, uci: string): MoveExplanation
   // Call out concrete threat defense FIRST — that's what learners actually need!
   if (stoppedThreats.length > 0 && !mv.captured) {
     const t = stoppedThreats[0];
-    bits.push(`Defends your ${PIECE[t.targetPiece]} on ${t.targetSq} from the opponent’s immediate threat.`);
+    bits.push(`Defends your ${PIECE_NAME[t.targetPiece]} on ${t.targetSq} from the opponent’s immediate threat.`);
     arrows.push({ from: mv.to, to: t.targetSq, color: '#38bdf8' });
   }
 
@@ -239,7 +238,7 @@ export function explainBookMove(fenBefore: string, uci: string): MoveExplanation
   } else if (piece === 'p') {
     if (mv.captured) {
       headline = 'Pawn takes';
-      bits.push(`Takes the ${PIECE[mv.captured]} on ${mv.to}${'cd'.includes(file) || 'ef'.includes(file) ? ' and opens the centre' : ''}.`);
+      bits.push(`Takes the ${PIECE_NAME[mv.captured]} on ${mv.to}${'cd'.includes(file) || 'ef'.includes(file) ? ' and opens the centre' : ''}.`);
     } else if ('de'.includes(file) && rankDiff === 2) {
       headline = 'Claims the centre';
       bits.push(
@@ -274,13 +273,13 @@ export function explainBookMove(fenBefore: string, uci: string): MoveExplanation
   } else if (piece === 'n' || piece === 'b') {
     const home = (piece === 'n' ? HOME[color].n : HOME[color].b).includes(mv.from);
     if (home) {
-      headline = `Develops a ${PIECE[piece]}`;
-      bits.push(`Brings the ${PIECE[piece]} out from its starting square so it can join the fight.`);
+      headline = `Develops a ${PIECE_NAME[piece]}`;
+      bits.push(`Brings the ${PIECE_NAME[piece]} out from its starting square so it can join the fight.`);
     } else {
-      headline = `Repositions the ${PIECE[piece]}`;
-      bits.push(`Moves the ${PIECE[piece]} to a more active square.`);
+      headline = `Repositions the ${PIECE_NAME[piece]}`;
+      bits.push(`Moves the ${PIECE_NAME[piece]} to a more active square.`);
     }
-    if (mv.captured) bits.push(`It takes the ${PIECE[mv.captured]} on ${mv.to}.`);
+    if (mv.captured) bits.push(`It takes the ${PIECE_NAME[mv.captured]} on ${mv.to}.`);
     else if (targets.length) bits.push(`From ${mv.to} it hits the ${targets.slice(0, 2).join(' and the ')}.`);
     if (centre.length) bits.push(`It also eyes the centre (${centre.slice(0, 2).join(', ')}).`);
     for (const t of directTargets.slice(0, 2)) {
@@ -294,7 +293,7 @@ export function explainBookMove(fenBefore: string, uci: string): MoveExplanation
       bits.push(
         `Checks the king while attacking the undefended ${undefTargets
           .slice(0, 2)
-          .map((t) => `${PIECE[t.piece]} on ${t.sq}`)
+          .map((t) => `${PIECE_NAME[t.piece]} on ${t.sq}`)
           .join(' and ')}!`
       );
       for (const t of undefTargets.slice(0, 2)) {
@@ -303,18 +302,18 @@ export function explainBookMove(fenBefore: string, uci: string): MoveExplanation
     } else if (targets.length > 0) {
       headline = 'Active queen threat';
       bits.push(
-        `Activates the queen${mv.captured ? ` to capture the ${PIECE[mv.captured]}` : ''} and puts direct pressure on the ${targets.slice(0, 2).join(' and the ')}.`
+        `Activates the queen${mv.captured ? ` to capture the ${PIECE_NAME[mv.captured]}` : ''} and puts direct pressure on the ${targets.slice(0, 2).join(' and the ')}.`
       );
       for (const t of directTargets.slice(0, 2)) {
         arrows.push({ from: mv.to, to: t.sq, color: t.undefended ? '#f59e0b' : '#81b64c' });
       }
     } else {
       headline = 'Queen out';
-      bits.push(`Brings the queen into play${mv.captured ? ` and takes the ${PIECE[mv.captured]}` : ''} to connect your pieces and prepare tactical pressure.`);
+      bits.push(`Brings the queen into play${mv.captured ? ` and takes the ${PIECE_NAME[mv.captured]}` : ''} to connect your pieces and prepare tactical pressure.`);
     }
   } else if (piece === 'r') {
     headline = 'Activates the rook';
-    bits.push(`Puts the rook on the ${mv.to[0]}-file${mv.captured ? ` and takes the ${PIECE[mv.captured]}` : ''}.`);
+    bits.push(`Puts the rook on the ${mv.to[0]}-file${mv.captured ? ` and takes the ${PIECE_NAME[mv.captured]}` : ''}.`);
   } else if (piece === 'k') {
     headline = 'King move';
     bits.push(`Moves the king, which gives up the right to castle — normally only done for a concrete reason.`);
@@ -341,7 +340,7 @@ export function developmentChecklist(fen: string, color: Color): ChecklistItem[]
   const add = (type: 'n' | 'b', sq: string) => {
     const p = ch.get(sq as never);
     const still = !!p && p.type === type && p.color === color;
-    items.push({ label: `${PIECE[type][0].toUpperCase()}${PIECE[type].slice(1)} (${sq})`, done: !still });
+    items.push({ label: `${PIECE_NAME[type][0].toUpperCase()}${PIECE_NAME[type].slice(1)} (${sq})`, done: !still });
   };
   for (const sq of home.n) add('n', sq);
   for (const sq of home.b) add('b', sq);
@@ -789,85 +788,4 @@ export function searchOpenings(tree: OpeningTree, query: string, limit = 10): Op
 
   scored.sort((a, b) => b.score - a.score || b.lineCount - a.lineCount);
   return scored.slice(0, limit).map(({ score: _s, ...hit }) => hit);
-}
-
-export interface Question {
-  fen: string;
-  color: Color;
-  lastMove: [string, string] | null;
-  /** The opponent's move that created the position. */
-  theirSan: string;
-  theirName: string | null;
-  moveNumber: number;
-  /** Every book move that counts as correct. */
-  accepted: Alt[];
-  best: Alt;
-  why: MoveExplanation;
-  checklist: ChecklistItem[];
-  path: string[];
-}
-
-/** A random "they just played this - what do you bring out?" position from below `baseUcis`. */
-export function makeQuestion(tree: OpeningTree, baseUcis: string[], color: Color, avoidFen?: string): Question | null {
-  for (let attempt = 0; attempt < 40; attempt++) {
-    const path = [...baseUcis];
-    let node = tree.walk(path);
-    if (node === null) return null;
-    const target = Math.max(baseUcis.length + 1, 2 + Math.floor(Math.random() * 9));
-    let guard = 0;
-    while (path.length < target + 2 && guard++ < 30) {
-      const kids = tree.children(node);
-      if (kids.length === 0) break;
-      const pool = soundOf(kids);
-      const weights = pool.map((c) => Math.sqrt(c.size + 1));
-      let r = Math.random() * weights.reduce((a, b) => a + b, 0);
-      let pick = pool[pool.length - 1];
-      for (let i = 0; i < pool.length; i++) {
-        r -= weights[i];
-        if (r <= 0) {
-          pick = pool[i];
-          break;
-        }
-      }
-      path.push(pick.uci);
-      node = pick.node;
-      if (path.length >= target && tree.turnAt(node) === color && path.length > baseUcis.length) break;
-    }
-    if (tree.turnAt(node) !== color || path.length === 0 || tree.children(node).length === 0) continue;
-
-    const chess = new Chess();
-    let last: [string, string] | null = null;
-    let theirSan = '';
-    let fenBeforeLast = chess.fen();
-    for (const u of path) {
-      fenBeforeLast = chess.fen();
-      const m = tryMoveUci(chess, u);
-      if (!m) break;
-      last = [m.from, m.to];
-      theirSan = m.san;
-    }
-    const fen = chess.fen();
-    if (fen === avoidFen) continue;
-    const kids = tree.children(node);
-    const accepted = kids
-      .filter((c) => c.delta >= -SOUND_TOLERANCE_CP)
-      .map((c) => ({ uci: c.uci, san: uciToSan(fen, c.uci), name: c.name?.n ?? null, delta: c.delta, size: c.size }));
-    if (accepted.length === 0) continue;
-    const lastNode = tree.walk(path);
-    void fenBeforeLast;
-    return {
-      fen,
-      color,
-      lastMove: last,
-      theirSan,
-      theirName: lastNode !== null ? tree.nameAt(lastNode)?.n ?? null : null,
-      moveNumber: Math.floor(path.length / 2) + 1,
-      accepted,
-      best: accepted[0],
-      why: explainBookMove(fen, accepted[0].uci),
-      checklist: developmentChecklist(fen, color),
-      path,
-    };
-  }
-  return null;
 }

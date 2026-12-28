@@ -2,8 +2,8 @@
 import { Chess } from 'chess.js';
 import { detectMoveMotif } from '../../analysis/tacticalMotifs';
 import type { Color, TacticMotif } from '../../types/chess';
-import { tryMoveUci } from '../../utils/chessHelpers';
-import { balance, PIECE_NAME, PIECE_VALUE } from '../arcade/engine';
+import { PIECE_NAME, tryMoveUci } from '../../utils/chessHelpers';
+import { balance, PIECE_VALUE } from '../arcade/engine';
 
 export interface Outcome {
   /** Half-moves up to and including the move that settles it. */

@@ -5,7 +5,7 @@
  */
 import { Chess, type PieceSymbol, type Square } from 'chess.js';
 import type { Color } from '../types/chess';
-import { computeMaterialDiff, tryMoveUci } from '../utils/chessHelpers';
+import { computeMaterialDiff, PIECE_NAME, tryMoveUci } from '../utils/chessHelpers';
 import { castlingGivenUp, isDrawnGame } from './moveNotes';
 import { explainGoodMove } from './positionalCoach';
 
@@ -39,7 +39,6 @@ export interface Consequences {
   better: { san: string; text: string } | null;
 }
 
-const NAME: Record<PieceSymbol, string> = { p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen', k: 'king' };
 const VALUE: Record<PieceSymbol, number> = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 100 };
 const MAX_RISKS = 3;
 
@@ -165,7 +164,7 @@ export function explainConsequences({ fen, playedUci, replyPv = [], bestUci }: M
   const found: (Risk & { weight: number })[] = [];
   const add: AddRisk = (weight, text, squares, arrows = []) => found.push({ weight, text, squares, arrows });
   const to = played.to as Square;
-  const mover = NAME[played.piece];
+  const mover = PIECE_NAME[played.piece];
 
   // The reply hits the piece that just moved with something cheaper, so it has to move again.
   const reply = replyPv[0] ? tryMoveUci(new Chess(after.fen()), replyPv[0]) : null;
@@ -178,7 +177,7 @@ export function explainConsequences({ fen, playedUci, replyPv = [], bestUci }: M
       return m.to !== reply.to && gone.attackers(m.to, enemy).length === 0;
     });
     if (canLeave && hit.attackers(to, enemy).includes(reply.to as Square)) {
-      add(90, `${reply.san} attacks your ${mover} on ${to} with a ${NAME[reply.piece]}. You have to move it again, which hands your opponent a free move.`, [to], [[reply.from, reply.to], [reply.to, to]]);
+      add(90, `${reply.san} attacks your ${mover} on ${to} with a ${PIECE_NAME[reply.piece]}. You have to move it again, which hands your opponent a free move.`, [to], [[reply.from, reply.to], [reply.to, to]]);
     }
   }
 
@@ -190,12 +189,12 @@ export function explainConsequences({ fen, playedUci, replyPv = [], bestUci }: M
     if (attackers.length === 0 || after.attackers(s, color).length > 0) continue;
     const guarded = before.attackers(s, color).length > 0;
     if (!guarded && before.attackers(s, enemy).length > 0) continue; // it was already loose
-    const by = `their ${NAME[after.get(attackers[0])!.type]} on ${attackers[0]}`;
+    const by = `their ${PIECE_NAME[after.get(attackers[0])!.type]} on ${attackers[0]}`;
     add(
       80 + VALUE[p.type],
       guarded
-        ? `The ${mover} was guarding your ${NAME[p.type]} on ${s}. Now nothing protects it, and ${by} attacks it.`
-        : `It lets ${by} attack your ${NAME[p.type]} on ${s}, which nothing protects.`,
+        ? `The ${mover} was guarding your ${PIECE_NAME[p.type]} on ${s}. Now nothing protects it, and ${by} attacks it.`
+        : `It lets ${by} attack your ${PIECE_NAME[p.type]} on ${s}, which nothing protects.`,
       [s],
       [[attackers[0], s]]
     );
@@ -227,7 +226,7 @@ export function explainConsequences({ fen, playedUci, replyPv = [], bestUci }: M
       }
     }
     for (const [from, squares] of opened) {
-      add(70, `It opens a line towards your king: their ${NAME[after.get(from)!.type]} on ${from} now reaches ${list(squares)}, right next to it.`, squares, rays(from, squares));
+      add(70, `It opens a line towards your king: their ${PIECE_NAME[after.get(from)!.type]} on ${from} now reaches ${list(squares)}, right next to it.`, squares, rays(from, squares));
     }
   }
 
@@ -245,7 +244,7 @@ export function explainConsequences({ fen, playedUci, replyPv = [], bestUci }: M
   // A pawn that Stockfish's line goes on to win. An immediate capture is already in the main explanation.
   const hitters = after.attackers(to, enemy);
   if (played.piece === 'p' && taken && hitters.length > 0 && !replyPv[0].slice(2).startsWith(to)) {
-    const who = hitters.map((a) => `${NAME[after.get(a)!.type]} on ${a}`);
+    const who = hitters.map((a) => `${PIECE_NAME[after.get(a)!.type]} on ${a}`);
     add(
       88,
       `The pawn on ${to} is now a target: their ${list(who)} ${who.length > 1 ? 'attack' : 'attacks'} it, and Stockfish’s line goes on to take it with ${taken}.`,
@@ -324,7 +323,7 @@ function pawnRisks(c: {
         : knight?.length === 2
         ? [62, ` Their knight on ${knight[0]} can jump to ${s} right away.`, steps(knight)]
         : attacker
-        ? [58, ` Their ${NAME[after.get(attacker)!.type]} on ${attacker} already aims at ${s}.`, [[attacker, s]]]
+        ? [58, ` Their ${PIECE_NAME[after.get(attacker)!.type]} on ${attacker} already aims at ${s}.`, [[attacker, s]]]
         : knight
         ? [52, ` Their knight on ${knight[0]} is two jumps from ${s}.`, steps(knight)]
         : [40, '', []];
@@ -354,7 +353,7 @@ function pawnRisks(c: {
   const attackedBy = after.attackers(to, enemy);
   if (!passed && advanced && !pawnCanGuard(pawns, to, color) && attackedBy.length > 0) {
     const a = attackedBy[0];
-    add(55, `The pawn on ${to} has run ahead of your other pawns, so none of them can support it, and their ${NAME[after.get(a)!.type]} on ${a} attacks it.`, [to], [[a, to]]);
+    add(55, `The pawn on ${to} has run ahead of your other pawns, so none of them can support it, and their ${PIECE_NAME[after.get(a)!.type]} on ${a} attacks it.`, [to], [[a, to]]);
   }
 
   const onFile = (ps: [number, number][], x: number) => ps.filter(([px]) => px === x).length;

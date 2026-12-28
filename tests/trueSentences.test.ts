@@ -31,9 +31,8 @@ const slip = (fen: string, played: string, best: string, reply: string, phase: G
   const c = new Chess(fen);
   const bestSan = tryMoveUci(new Chess(fen), best)!.san;
   const playedSan = tryMoveUci(c, played)!.san;
-  const replySan = tryMoveUci(c, reply)!.san;
   return diagnosePositionalMistake({
-    fenBefore: fen, color: fen.split(' ')[1] as 'w' | 'b', playedUci: played, playedSan, bestUci: best, bestSan, replyUci: reply, replySan, phase, lostPawn,
+    fenBefore: fen, color: fen.split(' ')[1] as 'w' | 'b', playedUci: played, playedSan, bestUci: best, bestSan, replyUci: reply, phase, lostPawn,
   }).reason;
 };
 
@@ -88,7 +87,7 @@ describe('book moves', () => {
     const moves = await reviewAt(900, '6k1/8/8/8/8/2K5/1P6/R7 w - - 0 1', 'Ra2', 'Kg7', 'Ra1', 'Kg8', 'Ra2', 'Kg7', 'Ra1', 'Kg8', 'Ra2');
     expect(moves[8]).toMatchObject({ classification: 'blunder', replyPv: [], tags: [] });
     expect(moves[8].reason).toContain('After Ra2 a draw can be claimed: the same position has come up three times.');
-    expect(moves[8].reason).not.toContain('your opponent gets');
+    expect(moves[8].reason).not.toContain('your opponent\'s best reply');
     expect(moves[4].reason ?? '').not.toContain('three times');
     expect(moves[4].replyPv).not.toEqual([]);
   });
@@ -206,9 +205,9 @@ describe('a game that is drawn', () => {
   });
 
   it('still has one when the count is not there yet', () => {
-    for (const count of [98, 0]) expect(lost(`${ROOK} ${count} 98`, 'a1a5').reason).toContain('your opponent gets Kf7');
+    for (const count of [98, 0]) expect(lost(`${ROOK} ${count} 98`, 'a1a5').reason).toContain('your opponent\'s best reply is Kf7');
     // One more on the clock, but the pawn move starts the count again.
-    expect(explain(`${ROOK} 99 98`, 'b2b3', 'blunder', { best: 'b2b4', evalBefore: cp(900), replyPv: ['g8f7'] }).reason).toContain('your opponent gets Kf7');
+    expect(explain(`${ROOK} 99 98`, 'b2b3', 'blunder', { best: 'b2b4', evalBefore: cp(900), replyPv: ['g8f7'] }).reason).toContain('your opponent\'s best reply is Kf7');
   });
 
   it('keeps a mate the opponent would rather play than claim, until the draw is automatic', () => {
@@ -249,7 +248,7 @@ describe('castling connects the rooks', () => {
 
   it('and not when a piece does, or the other rook is gone', () => {
     const packed = 'r1bqk1nr/pppp1ppp/2n5/2b1p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4';
-    expect(good(packed, 'e1g1')).toBe('Secures your king.');
+    expect(good(packed, 'e1g1')).toBe('Takes your king out of the center.');
     expect(slip(packed, 'a2a3', 'e1g1', 'g8f6', 'opening')).not.toMatch(SAID);
     expect(good('4k3/8/8/8/8/8/5PPP/4K2R w K - 0 8', 'e1g1')).not.toMatch(SAID);
     expect(good('r2qk2r/pppb1ppp/2npbn2/2b1p3/2B1P3/2NPBN2/PPP2PPP/R2QK2R b KQkq - 0 8', 'e8g8')).not.toMatch(SAID);
@@ -289,7 +288,71 @@ describe('the reply that punishes a slip', () => {
 
   it('hands over a file only to a rook that was not on it', () => {
     const fen = '3r2k1/pp3ppp/8/8/8/8/PP3PPP/R5K1 w - - 0 25';
-    expect(slip(fen, 'h2h3', 'g1f1', 'd8d5')).not.toContain('hands over');
-    expect(slip(fen, 'h2h3', 'g1f1', 'd8e8')).toContain('hands over the e-file to Re8');
+    expect(slip(fen, 'h2h3', 'g1f1', 'd8d5')).not.toContain('-file');
+    expect(slip(fen, 'h2h3', 'g1f1', 'd8e8')).toContain('your opponent can put a rook on the open e-file with Re8');
+  });
+});
+
+describe('a slip is explained by facts on the board', () => {
+  const VAGUE = /pressure|coordinat|contested|initiative|too passive|long-term|counterplay|your opponent gets|challenges the center|dominate|kept control|—/;
+  const QUIET = 'r1bq1rk1/ppp2ppp/2np1n2/4p3/2B1P3/2NP1N2/PPP2PPP/R1BQ1RK1 w - - 0 8';
+  const say = (...a: Parameters<typeof slip>) => {
+    const text = slip(...a);
+    expect(text).not.toMatch(VAGUE);
+    return text;
+  };
+
+  it('names a trade and who took back', () => {
+    const fen = 'r1bq1rk1/ppp2ppp/2np1n2/3Np3/2B1P3/3P1N2/PPP2PPP/R1BQ1RK1 w - - 0 8';
+    expect(say(fen, 'd5f6', 'a2a3', 'd8f6')).toBe('Nxf6+ trades your knight for a knight. After Nxf6+, your opponent takes back with Qxf6. That brings their queen off the back rank. a3 was stronger.');
+    expect(say(fen, 'd5f6', 'a2a3', 'g7f6')).not.toContain('back rank');
+    expect(say('r1bqkbnr/pppp1ppp/2n5/1B2p3/4P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 2 3', 'b5c6', 'd2d3', 'd7c6', 'opening')).toMatch(/^Bxc6 gives up your bishop pair for a knight\. After Bxc6, your opponent takes back with dxc6\./);
+    // Nobody took back, so it was no trade.
+    expect(say(fen, 'd5f6', 'a2a3', 'g8h8')).not.toContain('trades');
+  });
+
+  it('says what a quiet reply attacks, and only if it could really take it', () => {
+    expect(say('r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3', 'h2h3', 'f1b5', 'g8f6', 'opening')).toContain('your opponent can play Nf6, which attacks your pawn on e4');
+    // The pawn is protected.
+    expect(say('r1bqkbnr/pppp1ppp/2n5/4p3/4P3/2N5/PPPP1PPP/R1BQKBNR w KQkq - 2 3', 'h2h3', 'g1f3', 'g8f6', 'opening')).toContain('best reply is Nf6');
+    // The rook that comes to e2 is pinned to the king, so the pawn on a2 is safe.
+    expect(say('4k3/4r3/8/8/8/8/P6P/4R1K1 w - - 0 30', 'h2h3', 'g1f1', 'e7e2', 'endgame')).not.toContain('pawn on a2');
+  });
+
+  it('names the pawn a break attacks', () => {
+    expect(say(QUIET, 'c4b3', 'h2h3', 'd6d5')).toContain('After Bb3, your opponent has the pawn break d5, which attacks your pawn on e4.');
+    // A bishop is worth more than the pawn beside it.
+    expect(say(QUIET, 'a2a3', 'h2h3', 'd6d5')).toContain('After a3, your opponent can play d5, which attacks your bishop on c4.');
+    expect(say('r1bq1rk1/ppp2ppp/2np1n2/4p3/2B1P3/2NP1N2/PPP2PPP/R1BQ1RK1 b - - 0 8', 'g8h8', 'd6d5', 'h2h3')).toContain('d5 was the pawn break to play: it attacks the pawn on e4');
+    expect(say(QUIET, 'a2a3', 'h2h3', 'h7h6')).not.toContain('break');
+  });
+
+  it('tells a pawn move in the opening what it did', () => {
+    expect(say('rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 1 2', 'c7c6', 'd7d5', 'd2d4', 'opening')).toBe(
+      "c6 takes the c6 square away from your knight. After c6, your opponent can play d4, which attacks your pawn on e5. d5 was stronger. It attacks the pawn on e4 with your own pawn, which can open lines for your pieces."
+    );
+    expect(say('rnbqkb1r/pppppp1p/5np1/8/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 3', 'f2f3', 'e4e5', 'd7d5', 'opening')).toContain("f3 weakens your king's cover: it opens the diagonal from h4 to your king on e1");
+  });
+
+  it('names the pawn that is left alone, unless the better move leaves it alone too', () => {
+    const fen = '4k3/pp3ppp/8/3p4/2P5/8/PP3PPP/4K3 w - - 0 30';
+    expect(say(fen, 'c4c5', 'c4d5', 'e8e7', 'endgame')).not.toContain('isolated');
+    expect(say('4k3/pp3ppp/8/2p5/3P4/4P3/PP3PPP/4K3 w - - 0 30', 'd4c5', 'e1e2', 'e8e7', 'endgame')).not.toContain('doubles');
+    expect(say('4k3/pp3ppp/8/2p5/3P4/2P5/P4PPP/4K3 w - - 0 30', 'd4c5', 'e1e2', 'e8e7', 'endgame')).toMatch(/^dxc5 (doubles your pawns on the c-file|leaves your pawn on)/);
+  });
+
+  it('calls a square protected only by a pawn that could take back, and a pawn a target only in plain sight', () => {
+    // The rook on c8 pins the pawn on c4 to the king.
+    expect(good('2r3k1/8/5n2/3q4/2P2N2/8/8/2K5 w - - 0 1', 'f4d5', 'endgame')).toBe('Takes the queen on d5.');
+    expect(good('6k1/8/5n2/3q4/2P2N2/8/8/2K5 w - - 0 1', 'f4d5', 'endgame')).toContain('a pawn protects it on d5');
+    // The bishop on b7 stands between the rook and the pawn on h7.
+    expect(good('6k1/1B5p/8/8/8/8/R7/6K1 w - - 0 1', 'a2a7', 'endgame')).not.toContain('aims at');
+    expect(good('6k1/7p/8/8/8/8/R7/6K1 w - - 0 1', 'a2a7', 'endgame')).toContain('aims at the pawns still there');
+  });
+
+  it('praises a sound move without empty words', () => {
+    expect(good('4k3/8/8/8/8/8/8/N3K3 w - - 0 40', 'a1c2', 'opening')).toBe('Develops your knight off the back rank.');
+    expect(good('4k3/8/8/8/8/N7/8/4K3 w - - 0 40', 'a3c4')).toBe('Brings your knight towards the center, where it covers 8 squares instead of 4.');
+    expect(good('4k3/8/8/3p4/8/8/2P5/4K3 w - - 0 40', 'c2c4')).toBe('Attacks the pawn on d5 with your own pawn, which can open lines for your pieces.');
   });
 });
