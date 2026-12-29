@@ -266,7 +266,8 @@ export const PuzzleBoard: React.FC<Props> = ({ puzzle, strict = false, onResult,
             disabled={status !== 'yourMove'}
             className="flex-1 py-2.5 rounded-xl bg-[#2c2a26] hover:bg-[#383631] disabled:opacity-40 text-zinc-100 text-[13px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
           >
-            <Eye className="w-4 h-4 text-sky-400" /> Show solution
+            <Eye className="w-4 h-4 text-sky-400" />
+            <span>Show solution{!failedRef.current && <span className="block text-xs font-normal">(counts as a miss)</span>}</span>
           </button>
         </div>
       )}

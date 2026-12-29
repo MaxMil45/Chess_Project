@@ -103,7 +103,7 @@ export const ImportPanel: React.FC<Props> = ({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [loadedNote, setLoadedNote] = useState('');
-  const [pgn, setPgn] = useState(SAMPLE_PGN);
+  const [pgn, setPgn] = useState('');
   const [color, setColor] = useState<Color>('w');
   const abortRef = useRef<AbortController | null>(null);
 
@@ -363,20 +363,7 @@ export const ImportPanel: React.FC<Props> = ({
               </button>
             ))}
           </div>
-          <textarea
-            value={pgn}
-            onChange={(e) => setPgn(e.target.value)}
-            rows={6}
-            placeholder="Paste a PGN from Chess.com, Lichess, or any site…"
-            className="w-full rounded-xl bg-[#161512] border border-white/10 p-2.5 text-xs font-mono text-zinc-200 focus:outline-none focus:border-[#81b64c] resize-none"
-          />
-          <button
-            disabled={busy}
-            onClick={() => onOpenPgn(pgn, color)}
-            className="w-full py-2 rounded-xl bg-[#81b64c] hover:bg-[#95c961] disabled:opacity-50 text-[#161512] text-xs font-extrabold cursor-pointer"
-          >
-            Analyse this game
-          </button>
+          <PgnEntry pgn={pgn} setPgn={setPgn} busy={busy} onAnalyse={() => onOpenPgn(pgn, color)} />
         </div>
       )}
 
@@ -469,3 +456,40 @@ export const ImportPanel: React.FC<Props> = ({
     </div>
   );
 };
+
+export function PgnEntry({ pgn, setPgn, busy, onAnalyse }: {
+  pgn: string;
+  setPgn: (value: string) => void;
+  busy: boolean;
+  onAnalyse: () => void;
+}) {
+  return (
+    <>
+      {(!pgn.trim() || pgn === SAMPLE_PGN) && (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => setPgn(pgn.trim() ? '' : SAMPLE_PGN)}
+          className="text-xs font-semibold text-[#a3d160] hover:underline cursor-pointer"
+        >
+          {pgn.trim() ? 'Clear sample game' : 'Load a sample game'}
+        </button>
+      )}
+      <textarea
+        aria-label="Game moves (PGN)"
+        value={pgn}
+        onChange={(e) => setPgn(e.target.value)}
+        rows={6}
+        placeholder="Paste a PGN from Chess.com, Lichess, or any site…"
+        className="w-full rounded-xl bg-[#161512] border border-white/10 p-2.5 text-xs font-mono text-zinc-200 focus:outline-none focus:border-[#81b64c] resize-none"
+      />
+      <button
+        disabled={busy || !pgn.trim()}
+        onClick={onAnalyse}
+        className="w-full py-2 rounded-xl bg-[#81b64c] hover:bg-[#95c961] disabled:opacity-50 text-[#161512] text-xs font-extrabold cursor-pointer"
+      >
+        Analyse this game
+      </button>
+    </>
+  );
+}
