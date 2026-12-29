@@ -1,5 +1,6 @@
 import { bookExit, type BookExit } from '../openings/gameLeaks';
-import { Chess, DEFAULT_POSITION } from 'chess.js';
+import { startingTags } from './pgnCollection';
+import { Chess, DEFAULT_POSITION, validateFen } from 'chess.js';
 import type { AnalyzedMove, Color, EngineLine, EvalScore, GameMeta } from '../../types/chess';
 import { terminalLines } from '../../engine/terminal';
 import { ENGINES_PER_GAME, enginePool } from '../../engine/enginePool';
@@ -29,12 +30,30 @@ const MAX_GAME_PLIES = 600;
 export function parseGame(pgn: string): ParsedGame | string {
   const text = pgn.trim();
   if (!text) return 'Paste a PGN first.';
-  if (text.length > MAX_PGN_CHARS) return 'PGN is too large (max 120 KB).';
+  if (text.length > MAX_PGN_CHARS) return 'Choose a game with at most 120,000 characters.';
+  const { fen, setup } = startingTags(text);
+  if (setup === '1' && !fen) return 'This game needs a starting position, but its FEN is missing.';
+  if (setup !== undefined && setup !== '1' && setup !== '0') return 'Invalid SetUp tag. Use 1 or 0.';
+  if (fen !== undefined && (fen.length > 128 || !validateFen(fen).ok)) {
+    return 'This game has an invalid starting position (FEN).';
+  }
+  const replay = new Chess(fen);
+  if (fen) {
+    const turn = replay.turn();
+    const [otherKing] = replay.findPiece({ type: 'k', color: turn === 'w' ? 'b' : 'w' });
+    if (replay.isAttacked(otherKing, turn)) {
+      return 'Invalid starting position (FEN). The side that just moved is still in check.';
+    }
+  }
+  if (setup === '0' && replay.fen() !== DEFAULT_POSITION) {
+    return 'SetUp says to use the normal start, but the FEN gives a different position.';
+  }
   const loader = new Chess();
   try {
     loader.loadPgn(text);
   } catch {
-    return 'Invalid PGN. Paste the moves from one game at a time.';
+    return fen ? 'Cannot review this game. Check the moves and starting position (FEN).'
+      : 'Cannot read this PGN. Check the game moves.';
   }
   const history = loader.history({ verbose: true });
   if (history.length === 0) return 'No moves found in PGN.';
@@ -47,11 +66,8 @@ export function parseGame(pgn: string): ParsedGame | string {
   const hasClocks = clocks.length === history.length;
 
   const headers = loader.header() as Record<string, string>;
-  let replay: Chess;
-  try {
-    replay = headers.FEN ? new Chess(headers.FEN) : new Chess();
-  } catch {
-    return 'Invalid starting FEN in PGN.';
+  if (history[0].before !== replay.fen()) {
+    return 'Cannot review this game. The first move starts from a different position than the FEN.';
   }
 
   const moves: AnalyzedMove[] = [];

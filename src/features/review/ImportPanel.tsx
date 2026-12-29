@@ -7,6 +7,7 @@ import { ChessComError, fetchRecentGames, type ImportedGame, validUsername } fro
 import { fetchLichessGames, validLichessUsername } from './lichess';
 import { aggregatePatterns, TAG_LABEL, PHASES } from './gameStats';
 import type { MistakeTag } from '../../types/chess';
+import { indexPgn, readPgnFile, type PgnGame } from './pgnCollection';
 import { SAMPLE_PGN } from './sample';
 
 type Tab = 'online' | 'pgn' | 'saved';
@@ -32,7 +33,7 @@ interface Props {
   saved: ReviewedGame[];
   currentId: string | null;
   onOpenImported: (g: ImportedGame) => void;
-  onOpenPgn: (pgn: string, color: Color) => void;
+  onOpenPgn: (pgn: string, color: Color) => string | void;
   onOpenSaved: (g: ReviewedGame) => void;
 }
 
@@ -238,7 +239,7 @@ export const ImportPanel: React.FC<Props> = ({
     <div className="flex flex-col gap-2.5 shrink-0">
       <div role="tablist" aria-label="Game source" className="flex gap-1 p-1 rounded-lg bg-[#161512]">
         {tabBtn('online', 'Import')}
-        {tabBtn('pgn', 'Paste PGN')}
+        {tabBtn('pgn', 'File / PGN')}
         {tabBtn('saved', `My games${saved.length ? ` (${saved.length})` : ''}`)}
       </div>
 
@@ -363,7 +364,7 @@ export const ImportPanel: React.FC<Props> = ({
               </button>
             ))}
           </div>
-          <PgnEntry pgn={pgn} setPgn={setPgn} busy={busy} onAnalyse={() => onOpenPgn(pgn, color)} />
+          <PgnEntry pgn={pgn} setPgn={setPgn} busy={busy} onAnalyse={text => onOpenPgn(text, color)} />
         </div>
       )}
 
@@ -461,8 +462,48 @@ export function PgnEntry({ pgn, setPgn, busy, onAnalyse }: {
   pgn: string;
   setPgn: (value: string) => void;
   busy: boolean;
-  onAnalyse: () => void;
+  onAnalyse: (text: string) => string | void;
 }) {
+  const fileRef = useRef<HTMLInputElement>(null);
+  const pending = useRef<AbortController | null>(null);
+  const [reading, setReading] = useState(false);
+  const [error, setError] = useState('');
+  const [collection, setCollection] = useState<{ text: string; games: PgnGame[] } | null>(null);
+  useEffect(() => () => pending.current?.abort(), []);
+
+  function choose(text: string, game: PgnGame) {
+    const selected = text.slice(game.start, game.end).trim();
+    const problem = onAnalyse(selected);
+    setError(problem || '');
+    if (!problem) {
+      setCollection(null);
+      setPgn(selected);
+    }
+  }
+
+  async function open(source: File | string) {
+    pending.current?.abort();
+    const controller = new AbortController();
+    pending.current = controller;
+    setReading(true);
+    setError('');
+    try {
+      const text = typeof source === 'string' ? source : await readPgnFile(source);
+      if (controller.signal.aborted) return;
+      const games = await indexPgn(text, controller.signal);
+      if (controller.signal.aborted) return;
+      if (games.length === 1) choose(text, games[0]);
+      else setCollection({ text, games });
+    } catch (cause) {
+      if (!controller.signal.aborted) {
+        setError(cause instanceof Error && !(cause instanceof DOMException)
+          ? cause.message : 'Could not read this file. Try opening it again.');
+      }
+    } finally {
+      if (!controller.signal.aborted) setReading(false);
+    }
+  }
+
   const movesRef = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     // A phone keyboard can shrink the visible area without resizing the layout.
@@ -477,37 +518,117 @@ export function PgnEntry({ pgn, setPgn, busy, onAnalyse }: {
     return () => viewport?.removeEventListener('resize', revealEntry);
   }, []);
 
+  if (collection) {
+    return <GamePicker games={collection.games} busy={busy} error={error}
+      choose={game => choose(collection.text, game)}
+      back={() => { setCollection(null); setError(''); }} />;
+  }
+
   return (
     <>
+      <input hidden type="file" accept=".pgn" ref={fileRef} onChange={event => {
+        const file = event.currentTarget.files?.[0];
+        event.currentTarget.value = '';
+        if (file) void open(file);
+      }} />
+      <button type="button" disabled={busy || reading} onClick={() => fileRef.current?.click()}
+        className="block w-full py-2 rounded-xl bg-[#35332e] text-xs font-bold text-white cursor-pointer disabled:opacity-50">
+        Open a .pgn file
+      </button>
       {(!pgn.trim() || pgn === SAMPLE_PGN) && (
         <button
           type="button"
-          disabled={busy}
-          onClick={() => setPgn(pgn.trim() ? '' : SAMPLE_PGN)}
-          className="text-xs font-semibold text-[#a3d160] hover:underline cursor-pointer"
+          disabled={busy || reading}
+          onClick={() => { setError(''); setPgn(pgn.trim() ? '' : SAMPLE_PGN); }}
+          className="block text-xs font-semibold text-[#a3d160] hover:underline cursor-pointer"
         >
           {pgn.trim() ? 'Clear sample game' : 'Load a sample game'}
         </button>
       )}
       <p className="text-xs leading-relaxed text-zinc-300">
-        On Lichess, copy the PGN below the analysis board. On the Chess.com website, choose Share → PGN → Download and copy the text from the file.
+        On Lichess, copy the PGN below the analysis board. On the Chess.com website, choose Share → PGN → Download.
       </p>
       <textarea
         ref={movesRef}
         aria-label="Game moves (PGN)"
         value={pgn}
-        onChange={(e) => setPgn(e.target.value)}
+        readOnly={reading}
+        onChange={(e) => { setError(''); setPgn(e.target.value); }}
+        onDragOver={event => {
+          if (event.dataTransfer.types.includes('Files')) event.preventDefault();
+        }}
+        onDrop={event => {
+          if (!event.dataTransfer.types.includes('Files')) return;
+          event.preventDefault();
+          if (busy || reading) return;
+          if (event.dataTransfer.files.length !== 1) setError('Drop one PGN file at a time.');
+          else void open(event.dataTransfer.files[0]);
+        }}
         rows={4}
-        placeholder="Paste a PGN from Chess.com, Lichess, or any site…"
+        placeholder="Paste PGN or drop a .pgn file here…"
         className="w-full scroll-mb-16 rounded-xl bg-[#161512] border border-white/10 p-2.5 text-base lg:text-xs font-mono text-zinc-200 focus:outline-none focus:border-[#81b64c] resize-none"
       />
+      {error && <p role="alert" className="text-xs text-rose-400">{error}</p>}
       <button
-        disabled={busy || !pgn.trim()}
-        onClick={onAnalyse}
+        disabled={busy || reading || !pgn.trim()}
+        onClick={() => void open(pgn)}
         className="w-full py-2 rounded-xl bg-[#81b64c] hover:bg-[#95c961] disabled:opacity-50 text-[#161512] text-xs font-extrabold cursor-pointer"
       >
-        Analyse this game
+        {reading ? 'Reading games…' : 'Analyse this game'}
       </button>
     </>
+  );
+}
+
+const PAGE_SIZE = 10;
+
+function GamePicker({ games, busy, error, choose, back }: {
+  games: PgnGame[];
+  busy: boolean;
+  error: string;
+  choose: (game: PgnGame) => void;
+  back: () => void;
+}) {
+  const [page, setPage] = useState(0);
+  const [query, setQuery] = useState('');
+  const matches = useMemo(() => {
+    const term = query.trim().toLowerCase();
+    return term ? games.filter(game => Object.values(game.tags).some(value => value.toLowerCase().includes(term))) : games;
+  }, [games, query]);
+  const start = page * PAGE_SIZE;
+  const link = 'text-[#a3d160] font-semibold disabled:text-zinc-500 cursor-pointer py-1';
+  const known = (text?: string) => text && !/^[?.*]+$/.test(text) ? text : undefined;
+  return (
+    <div className="space-y-2 text-xs text-zinc-300">
+      <div className="flex items-center justify-between">
+        <strong>Choose a game ({games.length})</strong>
+        <button className={link} onClick={back}>Back to PGN</button>
+      </div>
+      {games.length > PAGE_SIZE && (
+        <input autoFocus aria-label="Search games" placeholder="Search players, date, event or result"
+          value={query} onChange={event => { setQuery(event.target.value); setPage(0); }}
+          className="w-full p-2 rounded-lg bg-[#161512] text-base lg:text-xs" />
+      )}
+      {matches.length > PAGE_SIZE && (
+        <div className="flex items-center justify-between">
+          <button className={link} disabled={!page} onClick={() => setPage(page - 1)}>Previous</button>
+          <span aria-live="polite">{start + 1}–{Math.min(start + PAGE_SIZE, matches.length)} of {matches.length}</span>
+          <button className={link} disabled={start + PAGE_SIZE >= matches.length} onClick={() => setPage(page + 1)}>Next</button>
+        </div>
+      )}
+      {!matches.length && <p>No matching games.</p>}
+      {error && <p role="alert" className="text-rose-400">{error}</p>}
+      {matches.slice(start, start + PAGE_SIZE).map((game, i) => {
+        const t = game.tags;
+        return (
+          <button key={game.start} autoFocus={!i && games.length <= PAGE_SIZE} disabled={busy}
+            onClick={() => choose(game)}
+            className="block w-full rounded-lg bg-[#2c2a26] hover:bg-[#383631] p-2.5 text-left cursor-pointer">
+            <strong className="block truncate text-white">{start + i + 1}. {known(t.White) || 'White'} vs {known(t.Black) || 'Black'}</strong>
+            <span className="block truncate">{[known(t.Result) || 'Result unknown', known(t.Date) || known(t.UTCDate), known(t.Event)].filter(Boolean).join(' · ')}</span>
+          </button>
+        );
+      })}
+    </div>
   );
 }

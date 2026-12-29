@@ -44,7 +44,7 @@ puzzles, My Mistakes, Situations, the middlegame lessons and opening practice.
 | **Situations** | Stockfish-verified endgame, defence and attacking drills (Lucena, Philidor, Greek Gift and more) across four difficulty tiers, plus a custom FEN creator. |
 | **Pawn Races** | Classic pawn-race studies and an endless generator, with a rule-of-the-square overlay and a "predict before you move" mode. |
 | **Openings** | Learn, Courses (149 openings), Play, Study and spaced-repetition Drills, with an opening encyclopedia and personal recommendations. Finds where your own games left your repertoire and adds those positions to your practice. |
-| **Game Review** | Import games from Chess.com or Lichess, or paste a PGN. Stockfish grades every move, spots tactical motifs, explains what each mistake leads to, and lets you retry it. |
+| **Game Review** | Import games from Chess.com or Lichess, open or drop a .pgn file, or paste moves. Pick a game if there are several. Stockfish grades every move, spots tactical motifs, explains what each mistake leads to, and lets you retry it. |
 | **Stats** | All-time Chess.com records, rating history, opening breakdowns, and a strengths and weaknesses profile. |
 | **Vision Gym** | Fast pattern drills: pawn races, hanging-piece spotting and coordinate blitz. |
 | **My Mistakes** | Serious mistakes from the games you review and puzzles you miss, saved automatically and brought back with spaced repetition. |

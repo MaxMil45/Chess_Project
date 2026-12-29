@@ -38,9 +38,12 @@ export const MoveListPanel: React.FC<MoveListPanelProps> = ({
   }, [activePly, activeTry?.ply, activeTry?.idx]);
 
   const pairs: { moveNumber: number; white?: AnalyzedMove; black?: AnalyzedMove }[] = [];
-  for (let i = 0; i < moves.length; i += 2) {
+  // A PGN can start mid-game, including on Black's half of the first row.
+  const offset = moves[0]?.color === 'b' ? 1 : 0;
+  const firstNumber = Number(moves[0]?.fenBefore.split(' ')[5]) || 1;
+  for (let i = -offset; i < moves.length; i += 2) {
     pairs.push({
-      moveNumber: Math.floor(i / 2) + 1,
+      moveNumber: firstNumber + pairs.length,
       white: moves[i],
       black: moves[i + 1],
     });
@@ -50,7 +53,7 @@ export const MoveListPanel: React.FC<MoveListPanelProps> = ({
   const triesUnder = (rowIdx: number) =>
     Object.keys(tries)
       .map(Number)
-      .filter((ply) => tries[ply].length > 0 && Math.min(Math.floor(ply / 2), pairs.length - 1) === rowIdx)
+      .filter((ply) => tries[ply].length > 0 && Math.min(Math.floor((ply + offset) / 2), pairs.length - 1) === rowIdx)
       .sort((a, b) => a - b);
 
   return (
@@ -131,9 +134,9 @@ export const MoveListPanel: React.FC<MoveListPanelProps> = ({
               >
                 <div className="flex-1 min-w-0 flex flex-wrap items-center">
                   {tries[ply].map((mv, i) => {
-                    const at = ply + i;
+                    const at = offset + ply + i;
                     const on = activeTry?.ply === ply && activeTry.idx === i + 1;
-                    const number = Math.floor(at / 2) + 1;
+                    const number = firstNumber + Math.floor(at / 2);
                     return (
                       <button
                         key={i}
