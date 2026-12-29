@@ -34,6 +34,7 @@ import {
   describeOpening,
   type OpeningSummary,
   metaFromPgn,
+  type ParsedGame,
   parseGame,
 } from './analyzeGame';
 import type { ImportedGame } from './chesscom';
@@ -386,7 +387,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
   /** Opens a game: reuses a saved analysis if there is one, otherwise scans it with Stockfish. */
   const openGame = async (
     meta: GameMeta,
-    opts: { scan?: 'refresh' | 'reanalyse'; saved?: ReviewedGame } = {}
+    opts: { scan?: 'refresh' | 'reanalyse'; saved?: ReviewedGame; parsed?: ParsedGame } = {}
   ) => {
     scanTokenRef.current += 1;
     const token = scanTokenRef.current;
@@ -432,7 +433,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
       return;
     }
 
-    const parsed = parseGame(meta.pgn);
+    const parsed = opts.parsed ?? parseGame(meta.pgn);
     if (typeof parsed === 'string') {
       if (!refreshing) setMoves([]);
       setErrorMsg(parsed);
@@ -507,11 +508,8 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
 
   const openPgn = (pgn: string, color: Color) => {
     const parsed = parseGame(pgn);
-    if (typeof parsed === 'string') {
-      setErrorMsg(parsed);
-      return;
-    }
-    void openGame(metaFromPgn(pgn, parsed.headers, color));
+    if (typeof parsed === 'string') return parsed;
+    void openGame(metaFromPgn(pgn, parsed.headers, color), { parsed });
   };
 
   const openSaved = (g: ReviewedGame) =>
