@@ -1,3 +1,4 @@
+import { readReview } from '../features/review/gameResult';
 import Dexie, { type EntityTable } from 'dexie';
 import type { Chess } from 'chess.js';
 import { relearnTomorrow, scheduleNextReview, type ReviewGrade } from '../analysis/spacedRepetition';
@@ -97,6 +98,7 @@ class ChessDojoDB extends Dexie {
       replyCards: 'id, due',
       replyChoices: 'id',
     });
+    this.reviewedGames.hook('reading', readReview);
   }
 }
 
@@ -369,7 +371,7 @@ export async function exportAllData(): Promise<string> {
   ]);
   return JSON.stringify(
     {
-      // Still version 4: `localProgress` is optional, so older desktop builds can read this file.
+      // Older readers reject backups containing a review with result 'unknown'.
       version: 4,
       exportedAt: new Date().toISOString(),
       nemesisCards,
@@ -495,7 +497,7 @@ export async function importAllData(jsonText: string): Promise<void> {
         );
       }
       if (rows.reviewedGames) {
-        const local = await db.reviewedGames.toArray();
+        const local = await db.reviewedGames.toCollection().raw().toArray();
         await db.reviewedGames.bulkPut(
           mergeByKey(local, rows.reviewedGames as unknown as ReviewedGame[], (g) => g.id, mergeGame)
         );
@@ -609,7 +611,7 @@ function isValidBackupRow(
         typeof value.pgn === 'string' &&
         value.pgn.length <= 150_000 &&
         (value.userColor === 'w' || value.userColor === 'b') &&
-        (value.result === 'win' || value.result === 'loss' || value.result === 'draw') &&
+        (value.result === 'win' || value.result === 'loss' || value.result === 'draw' || value.result === 'unknown') &&
         isFiniteNumber(value.playedAt) &&
         isFiniteNumber(value.depth) &&
         Array.isArray(value.moves) &&

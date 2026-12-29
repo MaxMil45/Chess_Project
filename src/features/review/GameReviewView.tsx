@@ -1,3 +1,5 @@
+import { reviewMoveNumber } from '../../utils/reviewMoveNumber';
+import { readMainline } from './pgnCollection';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { shortcutBlocked } from '../../utils/shortcuts';
 import { warmText } from '../../utils/warmText';
@@ -88,7 +90,7 @@ const toMistake = (m: AnalyzedMove, opponent: string): MistakeParams => ({
   why: m.reason,
   tags: m.tags,
   sourceModule: 'review',
-  sourceTitle: `vs ${opponent || 'opponent'} • move ${Math.ceil(m.ply / 2)}`,
+  sourceTitle: `vs ${opponent || 'opponent'} • move ${reviewMoveNumber(m)}`,
 });
 
 interface GameReviewViewProps {
@@ -654,6 +656,8 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
     return { w, b };
   }, [moves, viewPly]);
 
+  const notes = useMemo(() => game && readMainline(game.pgn), [game]);
+  const comments = notes?.ply === moves.length ? notes.comments.get(viewPly) : undefined;
   const timeControl = useMemo(() => timeControlOf(game?.pgn ?? ''), [game]);
 
   const boardTurn: Color = displayedFen.split(' ')[1] === 'b' ? 'b' : 'w';
@@ -672,7 +676,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
     const turn = targetFen.split(' ')[1] === 'b' ? 'b' : 'w';
     const myTok = ++sparTokenRef.current;
     const newId = await createPlayOut('review-spar', {
-      title: `Game Review Replay (Move ${Math.ceil(viewPly / 2) || 1})`,
+      title: `Game Review Replay (Move ${Number(targetFen.split(' ')[5]) || 1})`,
       fen: targetFen,
       playerColor: turn,
       structureTag: 'Imported from Game Review',
@@ -890,6 +894,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
   const panelRef = useRef<HTMLDivElement | null>(null);
   const recapCard = (
     <GameRecap
+      result={game?.result}
       moves={moves}
       userColor={userColor}
       accuracy={myAcc}
@@ -1367,6 +1372,17 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
           openingName={opening?.name}
           clockNote={activeMove && clockNote(moves, viewPly - 1, userColor, timeControl)}
         />
+        )}
+
+        {comments && rightTab === 'moves' && !sandboxFen && !playback && !activeBestPreview && (
+          <aside key={viewPly} className="shrink-0 px-3 py-2 border-b border-white/[0.07] bg-[#22211d]">
+            <h3 className="text-[11px] font-bold uppercase tracking-wider text-[#c4a46c]">
+              From PGN &middot; <span className="normal-case">{activeMove ? activeMove.san : 'Starting position'}</span>
+            </h3>
+            <div className="mt-1 max-h-20 overflow-y-auto text-xs leading-relaxed text-zinc-200 [overflow-wrap:anywhere] whitespace-pre-line">
+              {comments.join('\n')}
+            </div>
+          </aside>
         )}
 
         {/* Scrollable Move List OR Full Coach Summary */}

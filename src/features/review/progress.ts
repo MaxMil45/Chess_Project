@@ -1,3 +1,4 @@
+import { reviewMoveNumber } from '../../utils/reviewMoveNumber';
 /**
  * Looks across your recent analysed games: estimates your rating, spots habits
  * (like never castling) and turns what it finds into a training plan.
@@ -67,10 +68,12 @@ export function estimateRating(games: ReviewedGame[]): RatingEstimate | null {
   const record = { win: 0, draw: 0, loss: 0 };
   const opp: number[] = [];
   for (const g of games) {
+    if (g.result === 'unknown') continue;
     record[g.result]++;
     const oe = g.userColor === 'w' ? g.blackElo : g.whiteElo;
     if (oe) opp.push(oe);
   }
+  const known = record.win + record.draw + record.loss;
   const acpl = averageCpLoss(games);
   const fromPlay = acpl === null ? null : Math.round(ratingFromAcpl(acpl));
 
@@ -78,21 +81,20 @@ export function estimateRating(games: ReviewedGame[]): RatingEstimate | null {
   let avgOpponent: number | null = null;
   if (opp.length >= 3) {
     avgOpponent = Math.round(opp.reduce((a, b) => a + b, 0) / opp.length);
-    const n = games.length;
-    const score = (record.win + record.draw / 2 + 0.5) / (n + 1); // lightly smoothed
+    const score = (record.win + record.draw / 2 + 0.5) / (known + 1); // lightly smoothed
     const p = Math.max(0.05, Math.min(0.95, score));
     fromResults = Math.round(avgOpponent + 400 * Math.log10(p / (1 - p)));
   }
 
   let rating: number;
   if (fromResults !== null && fromPlay !== null) {
-    const w = Math.min(0.6, games.length / 20);
+    const w = Math.min(0.6, known / 20);
     rating = fromResults * w + fromPlay * (1 - w);
   } else {
     rating = fromResults ?? fromPlay ?? 0;
   }
   if (!rating) return null;
-  const spread = Math.max(120, Math.min(400, 420 / Math.sqrt(games.length)));
+  const spread = Math.max(120, Math.min(400, 420 / Math.sqrt(fromPlay === null ? known : games.length)));
   return {
     rating: Math.round(rating / 10) * 10,
     low: Math.round((rating - spread) / 10) * 10,
@@ -217,7 +219,7 @@ export function computeMiddlegameDiagnostics(games: ReviewedGame[]): MiddlegameD
     };
 
     for (const targetMove of checkpoints) {
-      const mv = mine.find((m) => Math.ceil(m.ply / 2) >= targetMove);
+      const mv = mine.find((m) => reviewMoveNumber(m) === targetMove);
       if (mv) {
         const w = winAt(mv);
         if (w !== null) {
@@ -240,7 +242,7 @@ export function computeMiddlegameDiagnostics(games: ReviewedGame[]): MiddlegameD
       }
       if (!recordedFirstError && (m.winProbDrop ?? 0) >= 12) {
         recordedFirstError = true;
-        const moveNum = Math.ceil(m.ply / 2);
+        const moveNum = reviewMoveNumber(m);
         const bucket = windows.find((b) => moveNum >= b.min && moveNum <= b.max);
         if (bucket) bucket.count += 1;
       }
@@ -252,6 +254,7 @@ export function computeMiddlegameDiagnostics(games: ReviewedGame[]): MiddlegameD
       }
     }
 
+    if (g.result === 'unknown') continue;
     if (reachedWinning) {
       capitalization.total += 1;
       if (g.result === 'win') capitalization.won += 1;
@@ -489,7 +492,7 @@ export function buildPlan(games: ReviewedGame[]): PlanItem[] {
   // An opening that keeps going badly.
   const opens = new Map<string, { games: number; pts: number }>();
   for (const g of games) {
-    if (!g.opening) continue;
+    if (g.result === 'unknown' || !g.opening) continue;
     const key = g.opening.split(':')[0];
     const o = opens.get(key) ?? { games: 0, pts: 0 };
     o.games++;

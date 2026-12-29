@@ -1,3 +1,4 @@
+import { reviewMoveNumber } from '../../utils/reviewMoveNumber';
 /** Finds the moments in the player's own games that are worth another try. */
 import type { AnalyzedMove, Color, MistakeTag, ReviewedGame } from '../../types/chess';
 
@@ -55,7 +56,7 @@ function momentOf(g: ReviewedGame, i: number): GameMoment | null {
     color: g.userColor,
     opponent: g.userColor === 'w' ? g.black : g.white,
     playedAt: g.playedAt,
-    moveNo: Math.ceil(m.ply / 2),
+    moveNo: reviewMoveNumber(m),
     fen: m.fenBefore,
     lead: g.moves.slice(Math.max(0, i - 4), i).map(({ fenBefore, san, uci }) => ({ fenBefore, san, uci })),
     played: { san: m.san, uci: m.uci, reason: m.reason },

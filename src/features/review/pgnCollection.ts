@@ -20,14 +20,14 @@ export interface PgnGame {
 
 // Match whole quoted tags and comments before looking for main-line boundaries.
 // Parentheses inside comments and brackets inside variations have no effect.
-function* tokens(text: string) {
+function* tokens(text: string, comments = false) {
   const pattern = /\{[^}]*\}?|;[^\r\n]*|^%[^\r\n]*|\[([A-Za-z0-9_]+)[ \t]+"((?:\\[^\r\n]|[^"\\\r\n])*)"[ \t]*\]|[()]|[^\s{}();[]+|[^\s]/gm;
   let depth = 0;
   for (const match of text.matchAll(pattern)) {
     const first = match[0][0];
     if (first === '(') depth++;
     else if (first === ')') depth = Math.max(0, depth - 1);
-    else if (!depth && first !== '{' && first !== ';' && first !== '%') yield match;
+    else if (!depth && first !== '%' && (comments || (first !== '{' && first !== ';'))) yield match;
   }
 }
 
@@ -85,4 +85,37 @@ export async function indexPgn(text: string, signal?: AbortSignal): Promise<PgnG
   }
   finish(text.length);
   return games;
+}
+
+/** chess.js accepts only one comment per move. Keep main-line notes separately,
+ * including the starting position (ply zero), and leave SAN validation to it. */
+export function readMainline(text: string) {
+  const comments = new Map<number, string[]>();
+  const parts: string[] = [];
+  let start = 0;
+  let ply = 0;
+  let result: string | undefined;
+  for (const match of tokens(text, true)) {
+    const [word, key, value] = match;
+    if (key) {
+      if (key === 'Result') result = value;
+    } else if (word.startsWith('{') || word.startsWith(';')) {
+      if (word.startsWith('{') && !word.endsWith('}')) continue;
+      parts.push(text.slice(start, match.index), ' ');
+      start = match.index + word.length;
+      const note = word.slice(1, word.startsWith('{') ? -1 : undefined)
+        .replace(/\[%[^\]]*\]/g, ' ').replace(/\s+/g, ' ').trim();
+      if (note) {
+        const notes = comments.get(ply) ?? [];
+        notes.push(note);
+        comments.set(ply, notes);
+      }
+    } else if (/^(1-0|0-1|1\/2-1\/2|\*)$/.test(word)) {
+      result = word;
+    } else if (/^(?:\d+\.+)?(?:[a-hKQRBN]|O-O|0-0)/.test(word)) {
+      ply++;
+    }
+  }
+  parts.push(text.slice(start));
+  return { movesText: parts.join(''), comments, result, ply };
 }

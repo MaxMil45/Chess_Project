@@ -1,3 +1,4 @@
+import { reviewMoveNumber } from '../../utils/reviewMoveNumber';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Chess } from 'chess.js';
 import {
@@ -395,7 +396,7 @@ export const MiddlegameView: React.FC<MiddlegameViewProps> = ({
               why: m.reason,
               tags: m.tags,
               sourceModule: 'middlegame',
-              sourceTitle: `Middlegame vs ${match?.opponent ?? 'opponent'} • move ${Math.ceil(m.ply / 2)}`,
+              sourceTitle: `Middlegame vs ${match?.opponent ?? 'opponent'} • move ${reviewMoveNumber(m)}`,
             });
             onNemesisUpdated();
           }}
@@ -408,7 +409,7 @@ export const MiddlegameView: React.FC<MiddlegameViewProps> = ({
           mode === 'lessons'
             ? lesson.title
             : activeLeak
-            ? `vs ${activeLeak.opponent} · M${Math.ceil(activeLeak.move.ply / 2)}`
+            ? `vs ${activeLeak.opponent} · M${reviewMoveNumber(activeLeak.move)}`
             : 'Middlegame Leaks'
         }
         subtitle={
@@ -571,7 +572,7 @@ export const MiddlegameView: React.FC<MiddlegameViewProps> = ({
                     >
                       <div className="flex items-center justify-between gap-2 text-xs">
                         <span className="font-semibold text-zinc-100 truncate">
-                          vs {l.opponent} · M{Math.ceil(l.move.ply / 2)}
+                          vs {l.opponent} · M{reviewMoveNumber(l.move)}
                         </span>
                         <span className="font-mono text-[11px] text-rose-400 shrink-0">
                           -{Math.round(l.move.winProbDrop ?? 0)}%
@@ -615,7 +616,7 @@ export const MiddlegameView: React.FC<MiddlegameViewProps> = ({
               ) : activeLeak ? (
                 <>
                   <span className="text-rose-400">Your Game vs {activeLeak.opponent}</span> · Move{' '}
-                  {Math.ceil(activeLeak.move.ply / 2)}
+                  {reviewMoveNumber(activeLeak.move)}
                 </>
               ) : (
                 'Middlegame Leaks'
@@ -848,7 +849,7 @@ export const MiddlegameView: React.FC<MiddlegameViewProps> = ({
                 <span className="font-mono">-{Math.round(activeLeak.move.winProbDrop ?? 0)}% win</span>
               </div>
               <div className="text-sm font-extrabold text-white">
-                Move {Math.ceil(activeLeak.move.ply / 2)}: You played{' '}
+                Move {reviewMoveNumber(activeLeak.move)}: You played{' '}
                 <span className="text-rose-400 font-mono">{activeLeak.move.san}</span>
               </div>
               <div className="text-xs text-[#9ad163] font-semibold">
@@ -890,7 +891,7 @@ export const MiddlegameView: React.FC<MiddlegameViewProps> = ({
                   void handleSparPosition(
                     activeLeak.move.fenBefore,
                     activeLeak.move.color,
-                    `Replay vs ${activeLeak.opponent} (M${Math.ceil(activeLeak.move.ply / 2)})`,
+                    `Replay vs ${activeLeak.opponent} (M${reviewMoveNumber(activeLeak.move)})`,
                     `You played ${activeLeak.move.san} here in the middlegame. Play from this exact position against Stockfish!`,
                     [
                       `Try ${activeLeak.move.bestMoveSan} instead of ${activeLeak.move.san}.`,

@@ -1,3 +1,4 @@
+import { reviewMoveNumber } from '../../utils/reviewMoveNumber';
 import React, { useEffect, useRef, useState } from 'react';
 import { Chess } from 'chess.js';
 import { Check, ChevronRight, Lightbulb, RotateCcw, X } from 'lucide-react';
@@ -218,7 +219,7 @@ export const RetryMistakes: React.FC<Props> = ({ mistakes, onClose, onMissed, on
           <div className="space-y-3">
             <div className="rounded-xl bg-sky-500/10 border border-sky-500/25 px-4 py-3 text-[13px] text-sky-100 leading-relaxed">
               <div className="text-sm font-extrabold text-white mb-1">
-                Move {Math.ceil(m.ply / 2)}: find a better move
+                Move {reviewMoveNumber(m)}: find a better move
               </div>
               In the game you played <span className="font-mono font-bold">{m.san}</span>
               {m.winProbDrop ? ` and lost about ${Math.round(m.winProbDrop)}% of your winning chances` : ''}. What

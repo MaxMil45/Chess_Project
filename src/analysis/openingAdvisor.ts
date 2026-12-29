@@ -6,6 +6,7 @@
  *  - Identify openings you commonly lose to and recommend concrete counter-openings
  *  - Surface personal strengths & weaknesses and tailored opening recommendations
  */
+import { hasResult } from '../features/review/gameResult';
 import type { ArchiveGame, Color, ReviewedGame } from '../types/chess';
 import { computeAllTime, scoreOf, type AllTime, type Tally } from '../features/stats/allTime';
 import { aggregatePatterns, TAG_LABEL } from '../features/review/gameStats';
@@ -359,7 +360,8 @@ export function buildOpeningAdvisor(
   precomputedAllTime?: AllTime | null
 ): OpeningAdvisorReport {
   const useArchive = archiveGames.length > 0;
-  const totalGames = useArchive ? archiveGames.length : reviewedGames.length;
+  const scored = reviewedGames.filter(hasResult);
+  const totalGames = useArchive ? archiveGames.length : scored.length;
 
   const empty: OpeningAdvisorReport = {
     hasData: false,
@@ -414,7 +416,7 @@ export function buildOpeningAdvisor(
       recordGame(g.opening, g.color, g.result);
     }
   } else {
-    for (const g of reviewedGames) {
+    for (const g of scored) {
       if (g.userColor === 'w') whiteGamesTotal++;
       else blackGamesTotal++;
       addResult(colorTotals[g.userColor], g.result);
@@ -736,7 +738,7 @@ export function buildOpeningAdvisor(
     hasData: true,
     sourceLabel: useArchive
       ? `${archiveGames.length.toLocaleString()} archived games${reviewedGames.length ? ` + ${reviewedGames.length} reviewed` : ''}`
-      : `${reviewedGames.length} Stockfish-reviewed games`,
+      : `${scored.length} reviewed games with results`,
     totalGames,
     playerStyle,
     whiteOpenings,

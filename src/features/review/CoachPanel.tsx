@@ -1,3 +1,4 @@
+import { reviewMoveNumber } from '../../utils/reviewMoveNumber';
 import React from 'react';
 import { ArrowRight, BookmarkCheck, BookmarkPlus, Clock, Lightbulb, Target } from 'lucide-react';
 import type { AnalyzedMove, Color, MistakeTag } from '../../types/chess';
@@ -74,12 +75,12 @@ export const CoachPanel: React.FC<Props> = ({
           {opening.name && <div className="text-zinc-100 font-semibold">{opening.name}</div>}
           {exit && leftBook && exit.bookSans.length === 0 ? (
             <div>
-              You both followed the book until it ended at move {Math.ceil(leftBook.ply / 2)}.
+              You both followed the book until it ended at move {reviewMoveNumber(leftBook)}.
             </div>
           ) : exit && leftBook ? (
             <div>
               {leftBook.color === userColor ? 'You' : 'Your opponent'} left known theory at move{' '}
-              {Math.ceil(leftBook.ply / 2)} with <strong className="text-white">{leftBook.san}</strong>. The book plays {exit.bookSans.join(' or ')}.
+              {reviewMoveNumber(leftBook)} with <strong className="text-white">{leftBook.san}</strong>. The book plays {exit.bookSans.join(' or ')}.
               {exit.practiseUcis && (
                 <button
                   onClick={() => onPractiseOpening(exit.practiseUcis!)}
@@ -168,7 +169,7 @@ export const CoachPanel: React.FC<Props> = ({
               >
                 <div className="flex items-center gap-2 text-xs">
                   <span className="font-mono font-bold text-white">
-                    {Math.ceil(m.ply / 2)}
+                    {reviewMoveNumber(m)}
                     {m.color === 'w' ? '.' : '...'} {m.san}
                   </span>
                   <span className="text-[11px] font-bold px-1 rounded" style={{ color: meta.color, backgroundColor: meta.bg }}>

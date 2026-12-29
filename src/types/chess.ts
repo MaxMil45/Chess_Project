@@ -112,7 +112,7 @@ export interface GameMeta {
   black: string;
   whiteElo?: number;
   blackElo?: number;
-  result: 'win' | 'loss' | 'draw';
+  result: 'win' | 'loss' | 'draw' | 'unknown';
   timeClass?: string;
   playedAt: number;
   opening?: string;

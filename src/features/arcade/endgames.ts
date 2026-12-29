@@ -1,3 +1,5 @@
+import { hasResult } from '../review/gameResult';
+import { reviewMoveNumber } from '../../utils/reviewMoveNumber';
 /** Endgames worth practising: short lessons, and positions from the player's own games where points got away. */
 import { Chess, type Square } from 'chess.js';
 import type { Color, ReviewedGame } from '../../types/chess';
@@ -212,7 +214,7 @@ export interface OwnEnding {
   playedAt: number;
   moveNo: number;
   type: EndingType;
-  result: ReviewedGame['result'];
+  result: Exclude<ReviewedGame['result'], 'unknown'>;
   /** They were clearly winning at some point in the endgame and did not win. */
   winLost: boolean;
   played: string;
@@ -245,7 +247,7 @@ const SLIP = 12;
 const SCORE = { win: 1, draw: 0.5, loss: 0 } as const;
 
 export function studyEndgames(all: ReviewedGame[]): EndgameReport {
-  const games = realGames(all);
+  const games = realGames(all).filter(hasResult);
   const types = new Map<EndingType, TypeReport>();
   const found: { task: EndgameTask; weight: number }[] = [];
   let reached = 0;
@@ -287,7 +289,7 @@ export function studyEndgames(all: ReviewedGame[]): EndgameReport {
         idea: ENDING[type].tip,
         how: goal === 'win' ? 'You are better here. Find the plan that keeps the win, one safe move at a time.' : 'It is about level. First ask what they threaten.',
         lead: g.moves.slice(Math.max(0, i - 4), i).map(({ fenBefore, san, uci }) => ({ fenBefore, san, uci })),
-        own: { gameId: g.id, opponent, playedAt: g.playedAt, moveNo: Math.ceil(m.ply / 2), type, result: g.result, winLost, played: m.san, drop },
+        own: { gameId: g.id, opponent, playedAt: g.playedAt, moveNo: reviewMoveNumber(m), type, result: g.result, winLost, played: m.san, drop },
       },
     });
   }

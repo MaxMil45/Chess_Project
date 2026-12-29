@@ -1,3 +1,4 @@
+import { reviewMoveNumber } from '../../utils/reviewMoveNumber';
 /** Quick Check: "is this safe?" and "did they slip?" from the player's own games, where often nothing is wrong. */
 import { Chess, type Square } from 'chess.js';
 import type { AnalyzedMove, Color, EngineLine, EvalScore, ReviewedGame } from '../../types/chess';
@@ -102,7 +103,7 @@ export function findChecks(games: ReviewedGame[]): Check[] {
         color: g.userColor,
         opponent: g.userColor === 'w' ? g.black : g.white,
         playedAt: g.playedAt,
-        moveNo: Math.ceil(m.ply / 2),
+        moveNo: reviewMoveNumber(m),
         fen: m.fenBefore,
         fenAfter: m.fenAfter,
         uci: m.uci,
