@@ -3,6 +3,7 @@ import { PanelLeft, X } from 'lucide-react';
 
 interface ResponsiveSidebarProps {
   open: boolean;
+  inlineOnMobile?: boolean;
   onClose: () => void;
   title: string;
   desktopWidthClass: string;
@@ -17,6 +18,7 @@ interface ResponsiveSidebarProps {
  */
 export const ResponsiveSidebar: React.FC<ResponsiveSidebarProps> = ({
   open,
+  inlineOnMobile = false,
   onClose,
   title,
   desktopWidthClass,
@@ -56,10 +58,10 @@ export const ResponsiveSidebar: React.FC<ResponsiveSidebarProps> = ({
         className={`${
           open
             ? 'fixed inset-y-0 left-0 z-50 flex w-[min(88vw,340px)] shadow-2xl'
-            : 'hidden'
+            : inlineOnMobile ? 'flex' : 'hidden'
         } lg:static lg:z-auto lg:flex lg:shadow-none ${desktopWidthClass} shrink-0 bg-[#1d1c19] border-r border-white/[0.07] flex-col min-h-0 ${className}`}
       >
-        <div className="lg:hidden shrink-0 flex items-center justify-between px-3.5 py-2.5 border-b border-white/[0.07] bg-[#181714]">
+        <div hidden={inlineOnMobile} className="lg:hidden shrink-0 flex items-center justify-between px-3.5 py-2.5 border-b border-white/[0.07] bg-[#181714]">
           <span className="text-xs font-extrabold text-white tracking-tight">{title}</span>
           <button
             ref={closeBtnRef}

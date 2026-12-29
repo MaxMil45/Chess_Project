@@ -18,7 +18,7 @@ interface Props {
   timeControl: TimeControl | null;
   notice: string;
   onJump: (ply: number) => void;
-  onMakePuzzles: () => void;
+  onMakePuzzles?: () => void;
   onPractice: () => void;
   onOpenPractice: (link: PracticeLink) => void;
   onPractiseOpening: (ucis: string[]) => void;
@@ -189,7 +189,7 @@ export const CoachPanel: React.FC<Props> = ({
         </div>
       )}
 
-      <div className="space-y-2 pt-1">
+      {onMakePuzzles && <div className="space-y-2 pt-1">
         {savedCount > 0 && (
           <p className="text-xs text-zinc-300 flex items-center gap-1.5">
             <BookmarkCheck className="w-4 h-4 text-[#9ad163] shrink-0" aria-hidden="true" />
@@ -214,7 +214,7 @@ export const CoachPanel: React.FC<Props> = ({
             </button>
           </div>
         )}
-      </div>
+      </div>}
     </div>
   );
 };

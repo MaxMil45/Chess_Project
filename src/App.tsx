@@ -33,7 +33,7 @@ export const App: React.FC = () => {
   const [jumpCourse, setJumpCourse] = useState<{ name: string; nonce: number } | null>(null);
   const [jumpNemesis, setJumpNemesis] = useState<{ tag: MistakeTag | null; nonce: number } | null>(null);
   const [jumpReviewPane, setJumpReviewPane] = useState<{ pane: 'game' | 'progress'; nonce: number } | null>(null);
-  const [jumpReviewGame, setJumpReviewGame] = useState<{ game: ImportedGame; nonce: number } | null>(null);
+  const [jumpReviewGame, setJumpReviewGame] = useState<{ game: ImportedGame | 'sample'; nonce: number } | null>(null);
 
   // Stable, because child effects depend on it.
   const handleEngineReady = useCallback(() => setEngineReady(true), [setEngineReady]);
@@ -121,7 +121,7 @@ export const App: React.FC = () => {
     setActiveTab('review', 'progress');
   };
 
-  const handleReviewGame = (game: ImportedGame) => {
+  const handleReviewGame = (game: ImportedGame | 'sample') => {
     setJumpReviewGame({ game, nonce: Date.now() });
     setActiveTab('review');
   };
