@@ -225,7 +225,7 @@ interface ReviewCoachCardProps {
   onWatchRefutation: (m: AnalyzedMove) => void;
   onWatchBestLine: (baseFen: string, pv: string[]) => void;
   onTryIt: (m: AnalyzedMove) => void;
-  onSavePuzzle: (m: AnalyzedMove) => void;
+  onSavePuzzle?: (m: AnalyzedMove) => void;
   scanning: boolean;
   hasGame: boolean;
   isAtStart: boolean;
@@ -433,12 +433,12 @@ export const ReviewCoachCard: React.FC<ReviewCoachCardProps> = ({
                       >
                         <Target className="w-2.5 h-2.5 text-[#5a8b2c]" /> Try it
                       </button>
-                      <button
+                      {onSavePuzzle && <button
                         onClick={() => onSavePuzzle(activeMove)}
                         className="px-2 py-1 rounded-md bg-[#e4e2dc] hover:bg-[#d6d3ca] text-[#262522] text-[11px] font-bold flex items-center gap-1 cursor-pointer"
                       >
                         <BookmarkPlus className="w-2.5 h-2.5 text-[#5a8b2c]" /> Save
-                      </button>
+                      </button>}
                     </>
                   )}
                 </div>

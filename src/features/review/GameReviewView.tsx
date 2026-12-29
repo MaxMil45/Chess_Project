@@ -38,6 +38,7 @@ import {
 } from './analyzeGame';
 import type { ImportedGame } from './chesscom';
 import type { Color, GameMeta, ReviewedGame } from '../../types/chess';
+import { isSample, SAMPLE_PGN } from './sample';
 import { ImportPanel } from './ImportPanel';
 import { CoachPanel } from './CoachPanel';
 import { ProgressView } from './ProgressView';
@@ -93,7 +94,7 @@ interface GameReviewViewProps {
   onNemesisUpdated: () => void;
   onJumpToSituation: (drillId: string) => void;
   initialPane?: { pane: 'game' | 'progress'; nonce: number } | null;
-  initialGame?: { game: ImportedGame; nonce: number } | null;
+  initialGame?: { game: ImportedGame | 'sample'; nonce: number } | null;
   onJumpToNemesis?: (tag?: MistakeTag) => void;
   onJumpToCourse?: (courseName: string) => void;
 }
@@ -148,6 +149,8 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
   const [recap, setRecap] = useState(false);
   const [savedCount, setSavedCount] = useState(0);
   const [autoPlaying, setAutoPlaying] = useState(false);
+  const inlineImport = !game && pane === 'game';
+  const sample = isSample(game);
   const [drawerOpen, setDrawerOpen] = useState(false);
 
   // Interactive "What-If" MultiPV Sandbox state
@@ -402,6 +405,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
     setTryAt(null);
     setShowingBest(false);
     setAutoPlaying(false);
+    pageRef.current?.scrollTo({ top: 0 });
     setGame(meta);
     setViewPly(0);
     setRecap(false);
@@ -409,7 +413,9 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
     setOrientation(meta.userColor === 'w' ? 'white' : 'black');
     setOpening(null);
 
-    const stored = opts.scan ? undefined : opts.saved ?? (await db.reviewedGames.get(meta.id));
+    // The example gets the same analysis, but never reads or writes a personal review.
+    const preview = isSample(meta);
+    const stored = opts.scan || preview ? undefined : opts.saved ?? (await db.reviewedGames.get(meta.id));
     if (token !== scanTokenRef.current) return;
     const versionOk = (stored?.analysisVersion ?? 1) >= ANALYSIS_VERSION;
     const cached =
@@ -482,7 +488,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
     soundFX.playSuccess();
     showRecap(result, meta.userColor);
     void describeOpening(result, meta.userColor).then((info) => token === scanTokenRef.current && setOpening(info));
-    if (refreshing) return;
+    if (refreshing || preview) return;
     try {
       const toSave = practicable(result, meta.userColor)
         .sort((a, b) => (b.winProbDrop ?? 0) - (a.winProbDrop ?? 0))
@@ -516,7 +522,8 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
     if (!initialGame || appliedGameNonce.current === initialGame.nonce) return;
     appliedGameNonce.current = initialGame.nonce;
     setPane('game');
-    void openGame(metaFromImported(initialGame.game));
+    if (initialGame.game === 'sample') openPgn(SAMPLE_PGN, 'w');
+    else openImported(initialGame.game);
     return () => {
       appliedGameNonce.current = null;
       scanTokenRef.current += 1;
@@ -526,8 +533,8 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
   }, [initialGame]);
 
   const puzzleMoves = useMemo(
-    () => practicable(moves, userColor),
-    [moves, userColor]
+    () => sample ? [] : practicable(moves, userColor),
+    [moves, userColor, sample]
   );
 
   const opponentName = game ? (game.userColor === 'w' ? game.black : game.white) : '';
@@ -933,7 +940,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
         />
       )}
 
-      <MobileTopBar
+      {!inlineImport && <MobileTopBar
         buttonLabel="Games"
         title={game ? `vs ${opponentName || 'opponent'}` : 'Game Review'}
         subtitle={
@@ -960,10 +967,11 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
             ))}
           </div>
         }
-      />
+      />}
 
       {/* Left: choose a game */}
       <ResponsiveSidebar
+        inlineOnMobile={inlineImport}
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}
         title="Games & Import"
@@ -975,7 +983,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
             <FileSearch className="w-4 h-4 text-[#81b64c]" /> Game Review
           </h2>
           <p className="text-xs text-zinc-400">
-            Load a game, see where it turned, then practise the moves you missed.
+            {sample ? "Sample game. This review won't be saved." : 'Load a game, see where it turned, then practise the moves you missed.'}
           </p>
         </div>
 
@@ -1006,7 +1014,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
           onOpenPgn={openPgn}
           onOpenSaved={openSaved}
         />
-        {errorMsg && <p className="text-xs text-rose-400">{errorMsg}</p>}
+        {errorMsg && <p role="alert" className="text-xs text-rose-400">{errorMsg}</p>}
 
         {/* Depth + progress */}
         <div className="space-y-2 pt-2 border-t border-white/[0.07]">
@@ -1109,8 +1117,11 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
         />
       ) : (
         <>
+      {sample && (
+        <p className="lg:hidden shrink-0 px-3 py-1 text-xs text-zinc-300">Sample game. This review won't be saved.</p>
+      )}
       {updateNotice && !drawerOpen && <div className="lg:hidden shrink-0 mx-2.5">{updateNotice}</div>}
-      {errorMsg && !scanning && (
+      {errorMsg && !inlineImport && !drawerOpen && !scanning && (
         <div role="alert" className="lg:hidden shrink-0 m-2.5 mb-0 flex items-center justify-between gap-3 rounded-xl bg-rose-500/15 border border-rose-500/40 p-3 text-[13px] text-rose-100">
           <span>{errorMsg}</span>
           {game && (
@@ -1129,15 +1140,6 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
       {/* Center Board Stage (Chess.com style: top player bar · board+eval · bottom player bar) */}
       <div className="shrink-0 lg:flex-1 flex flex-col items-center lg:justify-center p-2.5 sm:p-4 min-w-0 bg-[#161512]">
         <div className="w-full max-w-[min(62dvh,560px)] lg:max-w-[min(76vh,650px)] flex flex-col gap-1.5 sm:gap-2">
-          {!game && !scanning && (
-            <button
-              type="button"
-              onClick={() => setDrawerOpen(true)}
-              className="lg:hidden w-full py-2.5 px-3 rounded-xl bg-[#81b64c]/15 hover:bg-[#81b64c]/25 border border-[#81b64c]/40 text-[#9ad163] text-xs font-extrabold flex items-center justify-center gap-2 cursor-pointer"
-            >
-              <FileSearch className="w-4 h-4" /> Choose or import a game to review
-            </button>
-          )}
           {/* Active playback or sandbox banner (only shown when animating or exploring What-If) */}
           {(playback || sandboxFen) && (
             <div className="flex items-center justify-between px-3 py-1.5 rounded-xl bg-[#21201d] border border-white/[0.07]">
@@ -1356,7 +1358,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
           }
           onWatchBestLine={(baseFen, pv) => void playLineAnimation('best', baseFen, pv)}
           onTryIt={tryFromHere}
-          onSavePuzzle={async (m) => {
+          onSavePuzzle={sample ? undefined : async (m) => {
             await savePuzzle(m);
             onNemesisUpdated();
             setNotice('Saved to My Mistakes.');
@@ -1384,7 +1386,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
               setRightTab('moves');
               jumpTo(ply);
             }}
-            onMakePuzzles={() => void handleMakePuzzles()}
+            onMakePuzzles={sample ? undefined : handleMakePuzzles}
             onPractice={() => setActiveTab('nemesis')}
             onOpenPractice={openPractice}
             onPractiseOpening={(ucis) => {

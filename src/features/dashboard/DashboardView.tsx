@@ -93,7 +93,7 @@ export interface DashboardViewProps {
   onJumpToProgress: () => void;
   onJumpToNemesis: (tag?: MistakeTag) => void;
   onJumpToCourse: (courseName: string) => void;
-  onReviewGame: (game: ImportedGame) => void;
+  onReviewGame: (game: ImportedGame | 'sample') => void;
   /** Today's session. When there is one it leads, and the usual next steps follow as a list. */
   session?: React.ReactNode;
 }
@@ -435,6 +435,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   {checking ? 'Looking for your games…' : 'Find my games'}
                 </button>
               </form>
+              <button
+                type="button"
+                onClick={() => onReviewGame('sample')}
+                className="text-sm font-bold text-[#a3d160] hover:underline cursor-pointer py-1"
+              >
+                Try a sample review
+              </button>
               <div aria-live="polite">
                 {accountError && <p className="text-sm text-rose-300">{accountError}</p>}
                 {firstResult && (

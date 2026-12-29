@@ -7,6 +7,7 @@ import { ChessComError, fetchRecentGames, type ImportedGame, validUsername } fro
 import { fetchLichessGames, validLichessUsername } from './lichess';
 import { aggregatePatterns, TAG_LABEL, PHASES } from './gameStats';
 import type { MistakeTag } from '../../types/chess';
+import { SAMPLE_PGN } from './sample';
 
 type Tab = 'online' | 'pgn' | 'saved';
 type Site = 'chesscom' | 'lichess';
@@ -18,8 +19,6 @@ const gameCache = new Map<string, ImportedGame[]>();
 /** Opening or returning to Review within this time of the last load does not load again. */
 const AUTO_LOAD_INTERVAL_MS = 60_000;
 const loadedAt = new Map<string, number>();
-
-const SAMPLE_PGN = `1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. c3 Nf6 5. d4 exd4 6. cxd4 Bb4+ 7. Nc3 Nxe4 8. O-O Nxc3 9. bxc3 Bxc3 10. Qb3 Bxa1 11. Bxf7+ Kf8 12. Bg5 Ne7 13. Ne5 Bxd4 14. Bg6 d5 15. Qf3+ Bf5 16. Bxf5 Bxe5 17. Be6+ Bf6 18. Bxf6`;
 
 const RESULT_STYLE = {
   win: 'bg-emerald-500',
@@ -83,7 +82,7 @@ export const ImportPanel: React.FC<Props> = ({
   onOpenSaved,
 }) => {
   const { defaultAccount } = useAppStore();
-  const [tab, setTab] = useState<Tab>('online');
+  const [tab, setTab] = useState<Tab>(defaultAccount ? 'online' : 'pgn');
   const [site, setSite] = useState<Site>(() =>
     defaultAccount?.site ?? (readStorage(SITE_KEY) === 'lichess' ? 'lichess' : 'chesscom')
   );
@@ -352,6 +351,7 @@ export const ImportPanel: React.FC<Props> = ({
             {(['w', 'b'] as const).map((c) => (
               <button
                 key={c}
+                aria-pressed={color === c}
                 onClick={() => setColor(c)}
                 className={`py-1.5 rounded-lg text-xs font-bold border cursor-pointer transition ${
                   color === c
@@ -463,6 +463,20 @@ export function PgnEntry({ pgn, setPgn, busy, onAnalyse }: {
   busy: boolean;
   onAnalyse: () => void;
 }) {
+  const movesRef = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    // A phone keyboard can shrink the visible area without resizing the layout.
+    const viewport = window.visualViewport;
+    const revealEntry = () => {
+      const box = movesRef.current;
+      if (box && document.activeElement === box && window.matchMedia('(max-width: 63.99rem)').matches) {
+        box.scrollIntoView({ block: 'center' });
+      }
+    };
+    viewport?.addEventListener('resize', revealEntry);
+    return () => viewport?.removeEventListener('resize', revealEntry);
+  }, []);
+
   return (
     <>
       {(!pgn.trim() || pgn === SAMPLE_PGN) && (
@@ -475,13 +489,17 @@ export function PgnEntry({ pgn, setPgn, busy, onAnalyse }: {
           {pgn.trim() ? 'Clear sample game' : 'Load a sample game'}
         </button>
       )}
+      <p className="text-xs leading-relaxed text-zinc-300">
+        On Lichess, copy the PGN below the analysis board. On the Chess.com website, choose Share → PGN → Download and copy the text from the file.
+      </p>
       <textarea
+        ref={movesRef}
         aria-label="Game moves (PGN)"
         value={pgn}
         onChange={(e) => setPgn(e.target.value)}
-        rows={6}
+        rows={4}
         placeholder="Paste a PGN from Chess.com, Lichess, or any site…"
-        className="w-full rounded-xl bg-[#161512] border border-white/10 p-2.5 text-xs font-mono text-zinc-200 focus:outline-none focus:border-[#81b64c] resize-none"
+        className="w-full scroll-mb-16 rounded-xl bg-[#161512] border border-white/10 p-2.5 text-base lg:text-xs font-mono text-zinc-200 focus:outline-none focus:border-[#81b64c] resize-none"
       />
       <button
         disabled={busy || !pgn.trim()}

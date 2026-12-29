@@ -34,7 +34,7 @@ export function parseGame(pgn: string): ParsedGame | string {
   try {
     loader.loadPgn(text);
   } catch {
-    return 'Invalid PGN. Paste moves from Chess.com, Lichess, or standard SAN notation.';
+    return 'Invalid PGN. Paste the moves from one game at a time.';
   }
   const history = loader.history({ verbose: true });
   if (history.length === 0) return 'No moves found in PGN.';
