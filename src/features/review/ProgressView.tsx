@@ -1,3 +1,5 @@
+import { recordLabel } from './gameResult';
+import { reviewMoveNumber } from '../../utils/reviewMoveNumber';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { liveQuery } from 'dexie';
 import { Download, Flame, Loader2, Square, Target, TrendingUp, Compass } from 'lucide-react';
@@ -308,7 +310,7 @@ export const ProgressView: React.FC<Props> = ({
         why: move.reason,
         tags: move.tags,
         sourceModule: 'review' as const,
-        sourceTitle: `vs ${opp} • move ${Math.ceil(move.ply / 2)}`,
+        sourceTitle: `vs ${opp} • move ${reviewMoveNumber(move)}`,
         };
       })
     );
@@ -461,7 +463,7 @@ export const ProgressView: React.FC<Props> = ({
                   <div className="flex-1 min-w-[200px] grid grid-cols-2 gap-x-6 gap-y-1 text-xs">
                     <span className="text-zinc-400">Record</span>
                     <span className="font-mono text-zinc-200">
-                      {rating.record.win}W {rating.record.draw}D {rating.record.loss}L
+                      {recordLabel(rating.record, rating.games)}
                     </span>
                     {rating.fromResults !== null && (
                       <>

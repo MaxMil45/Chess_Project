@@ -1,3 +1,4 @@
+import { recordLabel, resultLabel } from './gameResult';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { CheckCircle2, Download, Loader2, Trash2, UserCheck } from 'lucide-react';
 import type { Color, ReviewedGame } from '../../types/chess';
@@ -25,6 +26,7 @@ const RESULT_STYLE = {
   win: 'bg-emerald-500',
   loss: 'bg-rose-500',
   draw: 'bg-zinc-500',
+  unknown: 'border border-zinc-400',
 } as const;
 
 interface Props {
@@ -383,7 +385,7 @@ export const ImportPanel: React.FC<Props> = ({
                     Your habits • {patterns.games} games
                   </div>
                   <div className="text-xs text-zinc-300">
-                    {patterns.record.win}W {patterns.record.draw}D {patterns.record.loss}L
+                    {recordLabel(patterns.record, patterns.games)}
                     {patterns.accuracy !== null && ` • avg accuracy ${patterns.accuracy}%`}
                   </div>
                   <div className="space-y-0.5">
@@ -430,7 +432,7 @@ export const ImportPanel: React.FC<Props> = ({
                           <span className="text-xs font-semibold text-zinc-100 truncate">vs {opp}</span>
                         </div>
                         <div className="mt-0.5 text-[11px] text-zinc-500 truncate">
-                          {when(g.playedAt)}
+                          {resultLabel[g.result]} &middot; {when(g.playedAt)}
                           {g.opening ? ` • ${g.opening}` : ''}
                         </div>
                       </button>

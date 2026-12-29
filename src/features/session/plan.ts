@@ -1,3 +1,4 @@
+import { reviewMoveNumber } from '../../utils/reviewMoveNumber';
 /** Picks today's session from the player's own analysed games, and measures whether real games get better. */
 import type { AnalyzedMove, Color, NemesisCard, ReviewedGame } from '../../types/chess';
 import { dueAt, FIX_GAP_MS, isFixed, isLearned, positionKey, realGames, type MomentProgress } from '../arcade/moments';
@@ -54,7 +55,7 @@ function moment(g: ReviewedGame, i: number, id: string): OwnMoment {
     color: g.userColor,
     opponent: g.userColor === 'w' ? g.black : g.white,
     playedAt: g.playedAt,
-    moveNo: Math.ceil(m.ply / 2),
+    moveNo: reviewMoveNumber(m),
     fen: m.fenBefore,
     lead: g.moves.slice(Math.max(0, i - 4), i).map(({ fenBefore, san, uci }) => ({ fenBefore, san, uci })),
     played: { san: m.san, uci: m.uci, fenAfter: m.fenAfter },
@@ -123,7 +124,7 @@ export function findOwn(games: ReviewedGame[], progress: MomentProgress = {}): F
       }
     }
     const id = `${g.id}#finish`;
-    if (last >= 0 && g.result !== 'win' && (!old || progress[id])) add(found.thrown, moment(g, last, id));
+    if (last >= 0 && (g.result === 'loss' || g.result === 'draw') && (!old || progress[id])) add(found.thrown, moment(g, last, id));
   }
   return found;
 }
@@ -350,7 +351,7 @@ export function measure(games: ReviewedGame[]): Numbers {
       }
       if (givesAway(m)) given++;
     }
-    if (winning) {
+    if (winning && g.result !== 'unknown') {
       n.winning.of++;
       if (g.result === 'win') n.winning.won++;
     }

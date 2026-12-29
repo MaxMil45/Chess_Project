@@ -1,9 +1,12 @@
+import { reviewMoveNumber } from '../../utils/reviewMoveNumber';
+import { resultLabel } from './gameResult';
 import React from 'react';
 import { ListChecks, RotateCcw } from 'lucide-react';
-import type { AnalyzedMove, Color } from '../../types/chess';
+import type { AnalyzedMove, Color, GameMeta } from '../../types/chess';
 import { turningMove } from './gameStats';
 
 interface Props {
+  result?: GameMeta['result'];
   moves: AnalyzedMove[];
   userColor: Color;
   accuracy: number | null;
@@ -15,6 +18,7 @@ interface Props {
 
 /** A finished review's conclusion, kept short so the move list stays in view. The rest is in Summary. */
 export const GameRecap: React.FC<Props> = ({
+  result,
   moves,
   userColor,
   accuracy,
@@ -27,9 +31,10 @@ export const GameRecap: React.FC<Props> = ({
 
   return (
     <section aria-label="Game recap" className="px-3 py-2.5 bg-[#22211d] border-b border-white/[0.07] space-y-2">
+      {result && <p className="text-xs font-semibold text-zinc-300">{resultLabel[result]}</p>}
       <div className="flex items-baseline justify-between gap-3">
         <h2 className="text-sm font-extrabold text-white">
-          {turning ? `Turned on move ${Math.ceil(turning.ply / 2)}: ${turning.san}` : 'No single turning point'}
+          {turning ? `Turned on move ${reviewMoveNumber(turning)}: ${turning.san}` : 'No single turning point'}
         </h2>
         {accuracy !== null && (
           <span className="text-xs text-zinc-400 shrink-0">

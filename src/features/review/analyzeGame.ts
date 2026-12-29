@@ -1,5 +1,6 @@
 import { bookExit, type BookExit } from '../openings/gameLeaks';
-import { startingTags } from './pgnCollection';
+import { finalResult, playerResult } from './gameResult';
+import { readMainline, startingTags } from './pgnCollection';
 import { Chess, DEFAULT_POSITION, validateFen } from 'chess.js';
 import type { AnalyzedMove, Color, EngineLine, EvalScore, GameMeta } from '../../types/chess';
 import { terminalLines } from '../../engine/terminal';
@@ -50,7 +51,7 @@ export function parseGame(pgn: string): ParsedGame | string {
   }
   const loader = new Chess();
   try {
-    loader.loadPgn(text);
+    loader.loadPgn(readMainline(text).movesText);
   } catch {
     return fen ? 'Cannot review this game. Check the moves and starting position (FEN).'
       : 'Cannot read this PGN. Check the game moves.';
@@ -91,6 +92,7 @@ export function parseGame(pgn: string): ParsedGame | string {
     });
   }
 
+  headers.Result = finalResult(replay, headers.Result);
   const base = Number((headers.TimeControl ?? '').split('+')[0].replace(/^\d+\//, ''));
   return { moves, headers, baseSeconds: Number.isFinite(base) && base > 0 ? base : undefined };
 }
@@ -535,9 +537,7 @@ export function hashText(s: string): string {
 
 /** Builds metadata for a pasted PGN from its header tags. */
 export function metaFromPgn(pgn: string, headers: Record<string, string>, userColor: Color): GameMeta {
-  const r = headers.Result ?? '*';
-  const result: GameMeta['result'] =
-    r === '1/2-1/2' ? 'draw' : r === '1-0' ? (userColor === 'w' ? 'win' : 'loss') : r === '0-1' ? (userColor === 'b' ? 'win' : 'loss') : 'draw';
+  const result = playerResult(headers.Result ?? '*', userColor);
   const date = (headers.UTCDate ?? headers.Date ?? '').replace(/\./g, '-');
   const parsed = Date.parse(`${date}T${headers.UTCTime ?? '00:00:00'}Z`);
   const elo = (v?: string) => (v && Number.isFinite(Number(v)) ? Number(v) : undefined);

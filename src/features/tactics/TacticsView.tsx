@@ -1,3 +1,4 @@
+import { reviewMoveNumber } from '../../utils/reviewMoveNumber';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Chess } from 'chess.js';
 import {
@@ -83,7 +84,7 @@ export const TacticsView: React.FC<TacticsViewProps> = ({ onNemesisUpdated }) =>
       const opp = game.userColor === 'w' ? game.black : game.white;
       return {
         id: `game-tac-${game.id}-${move.ply}-${i}`,
-        title: `vs ${opp} (Move ${Math.ceil(move.ply / 2)})`,
+        title: `vs ${opp} (Move ${reviewMoveNumber(move)})`,
         motif: gamePuzzleMotif(move),
         difficulty: (move.winProbDrop ?? 0) >= 25 ? 1 : 2,
         fen: move.fenBefore,

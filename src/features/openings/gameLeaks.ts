@@ -84,7 +84,7 @@ export function analyseGames(games: ReviewedGame[], root: RepNode, color: Color,
     if (g.userColor !== color || g.moves.length < baseUcis.length) continue;
     if (!baseUcis.every((u, i) => g.moves[i]?.uci === u)) continue;
     report.games += 1;
-    report.record[g.result] += 1;
+    if (g.result !== 'unknown') report.record[g.result] += 1;
     const lost = g.result === 'loss' ? 1 : 0;
 
     let node: RepNode | null = root;

@@ -1,3 +1,4 @@
+import { reviewMoveNumber } from '../../utils/reviewMoveNumber';
 import type { AnalyzedMove, Color, GamePhase, MistakeTag, ReviewedGame } from '../../types/chess';
 import { computeAverageAccuracy } from '../../engine/moveClassifier';
 
@@ -157,7 +158,7 @@ export function turningMove(moves: AnalyzedMove[], userColor: Color): AnalyzedMo
 export function turningPoint(moves: AnalyzedMove[], userColor: Color): string | null {
   const worst = turningMove(moves, userColor);
   if (!worst) return null;
-  const n = Math.ceil(worst.ply / 2);
+  const n = reviewMoveNumber(worst);
   const before = Math.round(worst.winProbBefore ?? 50);
   const after = Math.round(worst.winProbAfter ?? 50);
   const verb = before >= 60 ? 'You were doing well, then' : before <= 40 ? 'You were struggling, and' : 'The game was balanced, then';
@@ -186,7 +187,7 @@ export function aggregatePatterns(games: ReviewedGame[]): Patterns {
   const opens = new Map<string, { games: number; pts: number }>();
 
   for (const g of games) {
-    record[g.result]++;
+    if (g.result !== 'unknown') record[g.result]++;
     const mine = g.moves.filter((m) => m.color === g.userColor);
     const d = mine.filter((m) => accDrop(m) !== undefined).map((m) => accDrop(m)!);
     if (d.length) accs.push(computeAverageAccuracy(d));
@@ -197,7 +198,7 @@ export function aggregatePatterns(games: ReviewedGame[]): Patterns {
       if (isSerious(m)) ph.serious++;
       for (const t of m.tags ?? []) tags[t] = (tags[t] ?? 0) + 1;
     }
-    if (g.opening) {
+    if (g.opening && g.result !== 'unknown') {
       const o = opens.get(g.opening) ?? { games: 0, pts: 0 };
       o.games++;
       o.pts += g.result === 'win' ? 1 : g.result === 'draw' ? 0.5 : 0;

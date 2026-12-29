@@ -5,7 +5,7 @@ import { parseGame } from '../src/features/review/analyzeGame';
 import { refreshAnalysis, reviewDepth, reviewNotice, saveAnalysis } from '../src/features/review/library';
 import type { ReviewedGame } from '../src/types/chess';
 
-const pgn = '1. e4 e5 *';
+const pgn = '1. e4 e5 1/2-1/2';
 const parsed = parseGame(pgn);
 if (typeof parsed === 'string') throw new Error(parsed);
 const old: ReviewedGame = {
