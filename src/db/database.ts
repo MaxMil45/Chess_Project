@@ -638,6 +638,7 @@ function isValidBackupRow(
         value.themes.every((theme) => typeof theme === 'string') &&
         typeof value.solved === 'boolean' &&
         isFiniteNumber(value.ms) &&
+        (value.freshSolved === undefined || typeof value.freshSolved === 'boolean') &&
         (value.mode === 'train' || value.mode === 'rush') &&
         isFiniteNumber(value.ratingAfter) &&
         isFiniteNumber(value.at) &&

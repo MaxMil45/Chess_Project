@@ -9,12 +9,14 @@ import { MistakeNote } from '../../components/training/MistakeNote';
 import { uciToSan } from '../../utils/chessHelpers';
 import { PuzzleBoard, type PuzzleMiss, type PuzzleResult } from './PuzzleBoard';
 import { explainPuzzleMiss, savePuzzleMiss } from './savePuzzleMiss';
+import { freshPuzzle, freshScore } from './freshPuzzle';
 import { currentRating, lastSeenAt, recordPuzzleAttempt, trainCount } from './puzzleStats';
 
 type DifficultyOffset = -250 | 0 | 200;
 
 interface Props {
   bank: PuzzleBank;
+  reviewPuzzle?: BankPuzzle;
   attempts: PuzzleAttempt[];
   onAttempt: (row: PuzzleAttempt) => void;
   /** Restrict puzzles to one theme (set from the Theme Radar). */
@@ -26,6 +28,7 @@ interface Props {
 /** Rated puzzle training: puzzles near your rating, rating moves after every puzzle. */
 export const PuzzleTrainer: React.FC<Props> = ({
   bank,
+  reviewPuzzle,
   attempts,
   onAttempt,
   focusTheme,
@@ -52,6 +55,24 @@ export const PuzzleTrainer: React.FC<Props> = ({
   const rating = currentRating(attempts);
   const games = trainCount(attempts);
 
+  const [isFollowUp, setIsFollowUp] = useState(false);
+  const fresh = useMemo(() => freshScore(bank, attempts), [bank, attempts]);
+  const followUp = useMemo(() => {
+    if (!complete || !puzzle) return undefined;
+    return freshPuzzle(bank, puzzle, new Set([...seen.current, ...attempts.map(a => a.puzzleId)]));
+  }, [bank, puzzle, complete, attempts]);
+
+  const showPuzzle = useCallback((next: BankPuzzle | null, follow = false) => {
+    setIsFollowUp(follow);
+    if (next) seen.current.add(next.id);
+    setPuzzle(next);
+    setComplete(null);
+    setDelta(null);
+    setSaved(false);
+    setNote(null);
+    noteToken.current += 1;
+  }, []);
+
   const pickNext = useCallback(() => {
     const themes = focusTheme ? [focusTheme] : undefined;
     // A little variety around your rating keeps puzzles from feeling samey.
@@ -64,25 +85,24 @@ export const PuzzleTrainer: React.FC<Props> = ({
       exclude: seen.current,
       lastSeen: lastSeenAt(attemptsRef.current),
     });
-    if (next) seen.current.add(next.id);
-    setPuzzle(next);
-    setComplete(null);
-    setDelta(null);
-    setSaved(false);
-    setNote(null);
-    noteToken.current += 1;
-  }, [bank, focusTheme, difficultyOffset]);
+    showPuzzle(next);
+  }, [bank, focusTheme, difficultyOffset, showPuzzle]);
 
   useEffect(() => {
     pickNext();
   }, [pickNext]);
+
+  useEffect(() => {
+    if (reviewPuzzle) showPuzzle(reviewPuzzle, true);
+  }, [reviewPuzzle, showPuzzle]);
 
   const handleResult = async (r: PuzzleResult) => {
     if (!puzzle) return;
     // The wrong move and its result arrive together; let the explanation start first.
     await Promise.resolve();
     const before = currentRating(attemptsRef.current);
-    const row = await recordPuzzleAttempt(puzzle, r.solved, r.ms, 'train', attemptsRef.current);
+    const row = await recordPuzzleAttempt(puzzle, r.solved, r.ms, 'train', attemptsRef.current,
+      isFollowUp ? r.solved && !r.hinted : undefined);
     setDelta(row.ratingAfter - before);
     onAttempt(row);
     setSession((s) => {
@@ -173,6 +193,21 @@ export const PuzzleTrainer: React.FC<Props> = ({
       </div>
 
       <div className="w-full lg:w-[330px] shrink-0 bg-[#1e1d1a] border-t lg:border-t-0 lg:border-l border-white/[0.07] flex flex-col p-3.5 sm:p-4 gap-3.5 lg:overflow-y-auto">
+        {fresh.total > 0 && (
+          <details className="text-xs text-zinc-300">
+            <summary className="cursor-pointer">
+              New positions solved without hints on the first try: {fresh.solved}/{fresh.total}
+            </summary>
+            <ul className="mt-2 space-y-1">
+              {Array.from(fresh.byTheme, ([theme, score]) => (
+                <li key={theme} className="flex justify-between">
+                  <span>{themeLabel(theme)}</span>
+                  <span className="tabular-nums">{score.solved}/{score.total}</span>
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
         {note && (
           <MistakeNote
             title={
@@ -211,6 +246,12 @@ export const PuzzleTrainer: React.FC<Props> = ({
             >
               Next puzzle <ArrowRight className="w-4 h-4" />
             </button>
+            {followUp && (
+              <button className="w-full py-2 rounded-xl bg-zinc-800 text-sm text-white hover:bg-zinc-700"
+                onClick={() => showPuzzle(followUp, true)}>
+                Try the same idea in a new position
+              </button>
+            )}
           </div>
         )}
         <div className="hidden lg:block rounded-xl bg-[#24231f] border border-white/[0.07] p-3.5">

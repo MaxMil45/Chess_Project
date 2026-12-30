@@ -19,6 +19,7 @@ export interface PuzzleMiss {
 
 export interface PuzzleResult {
   solved: boolean;
+  hinted?: boolean;
   ms: number;
   miss?: PuzzleMiss;
 }
@@ -54,6 +55,7 @@ export const PuzzleBoard: React.FC<Props> = ({ puzzle, strict = false, onResult,
   const stepRef = useRef(0);
   const startRef = useRef(0);
   const failedRef = useRef(false);
+  const hinted = useRef(false);
   const sentRef = useRef(false);
   const timers = useRef<number[]>([]);
   const onResultRef = useRef(onResult);
@@ -76,7 +78,7 @@ export const PuzzleBoard: React.FC<Props> = ({ puzzle, strict = false, onResult,
   const send = useCallback((ok: boolean, miss?: PuzzleMiss) => {
     if (sentRef.current) return;
     sentRef.current = true;
-    onResultRef.current({ solved: ok, ms: Date.now() - startRef.current, miss });
+    onResultRef.current({ solved: ok, hinted: hinted.current, ms: Date.now() - startRef.current, miss });
   }, []);
 
   const playUci = useCallback((uci: string): boolean => {
@@ -199,6 +201,7 @@ export const PuzzleBoard: React.FC<Props> = ({ puzzle, strict = false, onResult,
   const hint = () => {
     if (status !== 'yourMove') return;
     setWrong(false);
+    hinted.current = true;
     // The first hint only points at the piece. The second shows the move, so solving it proves nothing.
     if (hintLevel >= 1) {
       failedRef.current = true;

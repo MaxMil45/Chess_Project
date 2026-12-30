@@ -1,4 +1,5 @@
 import { reviewMoveNumber } from '../../utils/reviewMoveNumber';
+import { weeklyLeaks } from './weeklyLeaks';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Chess } from 'chess.js';
 import {
@@ -192,6 +193,8 @@ export const MiddlegameView: React.FC<MiddlegameViewProps> = ({
         : personalLeaks,
     [personalLeaks, leakTagFilter]
   );
+
+  const weeklyLeakSummary = useMemo(() => weeklyLeaks(personalLeaks), [personalLeaks]);
 
   const activeLeak = useMemo(() => {
     if (visibleLeaks.length === 0) return null;
@@ -519,6 +522,18 @@ export const MiddlegameView: React.FC<MiddlegameViewProps> = ({
           </>
         ) : (
           <>
+            {weeklyLeakSummary.count > 0 && (
+              <div className="px-3 py-1.5 text-[11px] text-zinc-400 border-b border-white/[0.05]">
+                Games played in the last 7 days: <strong className="text-zinc-200">{weeklyLeakSummary.count}</strong>{' '}
+                {weeklyLeakSummary.count === 1 ? 'leak' : 'leaks'}
+                {weeklyLeakSummary.samples > 0 && (
+                  <>
+                    {' '}· avg <strong className="text-rose-200">{weeklyLeakSummary.avgDrop.toFixed(1)}%</strong>{' '}
+                    win-prob loss ({weeklyLeakSummary.samples} scored)
+                  </>
+                )}
+              </div>
+            )}
             {leakTags.length > 0 && (
               <div className="px-3 py-2 flex flex-wrap gap-1 border-b border-white/[0.05]">
                 <button

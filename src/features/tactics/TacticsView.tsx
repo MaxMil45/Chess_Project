@@ -48,10 +48,11 @@ const MOTIFS: ('All' | TacticMotif)[] = [
 type Mode = 'trainer' | 'survival' | 'my-games';
 
 interface TacticsViewProps {
+  followUp?: (source: TacticPuzzle) => React.ReactNode;
   onNemesisUpdated: () => void;
 }
 
-export const TacticsView: React.FC<TacticsViewProps> = ({ onNemesisUpdated }) => {
+export const TacticsView: React.FC<TacticsViewProps> = ({ onNemesisUpdated, followUp }) => {
   const { boardTheme } = useAppStore();
   const [mode, setMode] = useState<Mode>('trainer');
   const [motifFilter, setMotifFilter] = useState<'All' | TacticMotif>('All');
@@ -615,6 +616,7 @@ export const TacticsView: React.FC<TacticsViewProps> = ({ onNemesisUpdated }) =>
             )}
 
             <div className="mt-auto space-y-2">
+              {solved && mode === 'my-games' && followUp?.(puzzle)}
               {solved && mode !== 'survival' && (
                 <button
                   onClick={handleNext}

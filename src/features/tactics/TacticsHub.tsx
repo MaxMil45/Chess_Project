@@ -7,7 +7,8 @@ import { stockfishEngine } from '../../engine/stockfishController';
 import { PuzzleTrainer } from './PuzzleTrainer';
 import { PuzzleRush } from './PuzzleRush';
 import { ThemeRadar } from './ThemeRadar';
-import { loadPuzzleAttempts } from './puzzleStats';
+import { afterReview } from './freshPuzzle';
+import { currentRating, loadPuzzleAttempts } from './puzzleStats';
 
 const TacticsView = lazy(() => import('./TacticsView').then((m) => ({ default: m.TacticsView })));
 const NemesisView = lazy(() => import('../nemesis/NemesisView').then((m) => ({ default: m.NemesisView })));
@@ -36,6 +37,7 @@ export const TacticsHub: React.FC<Props> = ({ onNemesisUpdated, onEngineReady, i
   const [section, setSection] = useState<Section>(initialSection);
   const [visited, setVisited] = useState<Set<Section>>(new Set([initialSection]));
   const [bank, setBank] = useState<PuzzleBank | null>(null);
+  const [reviewPuzzle, setReviewPuzzle] = useState<import('../../data/puzzleBank').BankPuzzle>();
   const [loadError, setLoadError] = useState('');
   const [attempts, setAttempts] = useState<PuzzleAttempt[]>([]);
   const [focusTheme, setFocusTheme] = useState<string | null>(() => {
@@ -151,6 +153,7 @@ export const TacticsHub: React.FC<Props> = ({ onNemesisUpdated, onEngineReady, i
           <div className={section === 'puzzles' ? 'h-full' : 'hidden'}>
             <PuzzleTrainer
               bank={bank}
+              reviewPuzzle={reviewPuzzle}
               attempts={attempts}
               onAttempt={addAttempt}
               focusTheme={focusTheme}
@@ -166,7 +169,18 @@ export const TacticsHub: React.FC<Props> = ({ onNemesisUpdated, onEngineReady, i
         {(section === 'motifs' || section === 'mistakes') && (
           <Suspense fallback={spinner}>
             {section === 'motifs' ? (
-              <TacticsView onNemesisUpdated={onNemesisUpdated} />
+              <TacticsView onNemesisUpdated={onNemesisUpdated} followUp={(source) => {
+                if (!bank) return null;
+                const next = afterReview(bank, source.motif, source.fen, currentRating(attempts),
+                  new Set(attempts.map(row => row.puzzleId)));
+                if (!next) return null;
+                return <button className="w-full py-2 text-sm text-white rounded-lg bg-zinc-700"
+                  onClick={() => {
+                    setFocusTheme(null);
+                    setReviewPuzzle({ ...next });
+                    go('puzzles');
+                  }}>Try this idea in a new rated position</button>;
+              }} />
             ) : (
               <NemesisView onNemesisUpdated={onNemesisUpdated} initialFilter={initialNemesis} onJumpToSituation={onJumpToSituation} />
             )}

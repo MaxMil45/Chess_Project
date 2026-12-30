@@ -417,6 +417,8 @@ export interface PuzzleAttempt {
   solved: boolean;
   ms: number;
   mode: 'train' | 'rush';
+  /** Unassisted result for an explicitly chosen same-theme follow-up. */
+  freshSolved?: boolean;
   /** Your puzzle rating after this attempt (rush attempts leave it unchanged). */
   ratingAfter: number;
   at: number;

@@ -44,12 +44,14 @@ export async function recordPuzzleAttempt(
   solved: boolean,
   ms: number,
   mode: 'train' | 'rush',
-  attempts: PuzzleAttempt[]
+  attempts: PuzzleAttempt[],
+  freshSolved?: boolean
 ): Promise<PuzzleAttempt> {
   const before = currentRating(attempts);
   const ratingAfter = mode === 'train' ? nextRating(before, p.rating, solved, trainCount(attempts)) : before;
   const row: PuzzleAttempt = {
     puzzleId: p.id,
+    ...(freshSolved === undefined ? {} : { freshSolved }),
     puzzleRating: p.rating,
     themes: p.themes,
     solved,

@@ -153,3 +153,5 @@ sources are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 Puzzles and opening names come from the [Lichess open database](https://database.lichess.org) (CC0).
 KnightForge is not affiliated with Chess.com or Lichess.
+
+[Project roadmap](ROADMAP.md)
