@@ -287,7 +287,7 @@ describe('why a move was wrong', () => {
 describe('the three numbers', () => {
   it('counts what happened in real games', () => {
     const n = measure([game('a', 2, 'loss', [missed, hung]), game('b', 1, 'win', [{ ...missed, uci: 'b3f7', winProbDrop: 0, sharpness: 20 }])]);
-    expect(n).toEqual({ games: 2, winning: { won: 1, of: 2 }, deeper: { found: 1, of: 2 }, given: 0.5 });
+    expect(n).toEqual({ games: 2, winning: { won: 1, of: 2 }, deeper: { found: 1, of: 2 }, given: 0.5, gifts: { taken: 0, of: 0 } });
   });
   it('compares only with enough earlier games at the same speed', () => {
     const games = Array.from({ length: 30 }, (_, i) => game(`g${i}`, i, 'win', [missed]));

@@ -184,6 +184,15 @@ export const Numbers: React.FC<{ trend: Trend }> = ({ trend: { timeClass, now, b
     before && share(before.deeper.found, before.deeper.of),
     true
   );
+  const gifts = (g: Trend['now']['gifts']) => g.of ? `${g.taken} of ${g.of}` : 'No chances';
+  add(
+    'Gifts you took',
+    gifts(now.gifts),
+    now.gifts.of && before?.gifts.of ? gifts(before.gifts) : undefined,
+    share(now.gifts.taken, now.gifts.of),
+    before && share(before.gifts.taken, before.gifts.of),
+    true
+  );
   add('Pieces or mates given away per game', now.given.toFixed(1), before?.given.toFixed(1), now.given, before?.given, false);
   return (
     <section aria-labelledby="numbers-title">

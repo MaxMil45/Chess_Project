@@ -1,6 +1,6 @@
 # Plan: training that targets what costs points
 
-Status: **Parts 1 and 2 shipped; Part 3 and "gifts taken" metric still open.** Written 2026-12-24; status updated 2026-12-30.
+Status: **Parts 1 and 2 and the gifts metric are implemented. Part 3 remains open.** Written 2026-12-24; status updated 2026-12-30.
 
 > **For whoever builds remaining parts:** do one part at a time, on its own branch, and stop at each
 > **CHECKPOINT** so the user can try it. Don't commit or push unless asked. No attribution trailers.
@@ -25,7 +25,7 @@ arrows, and don't want another redesign, menus that hide things, or more tabs.
 | 1. Quick Check | Fast "safe?" and "did they slip?" questions from your games | Medium | First | Shipped (PRs #10, #13, #17) |
 | 2. Clock notes | "4 seconds on this move, 6 minutes left" in Review | Small | With part 1 | Shipped (PR #9); summary renders in Full summary (`CoachPanel.tsx`) |
 | 3. Guess the turn | Guess where a lost game turned before the app says | Small to medium | Later | Not built |
-| Metrics: gifts taken | Opponent `slip` conversion alongside "pieces or mates given away" | Small | With part 3 | Partially built (`given` in `SessionHome.tsx`; `gifts taken` not built) |
+| Metrics: gifts taken | Opponent `slip` conversion alongside "pieces or mates given away" | Small | With part 3 | Implemented in the training summary |
 
 ### Near-term acceptance checks
 
@@ -42,9 +42,10 @@ See [`docs/FEATURES.md`](../FEATURES.md) for the user-facing summary of shipped 
    - Distractors are two low-cost player moves at least three moves away from `turningMove(moves, userColor)`; question skips cleanly when no turning move or fair distractors exist.
    - Zero spoilers before answer or Skip: verify all 8 surfaces in `GameReviewView.tsx` are hidden/deferred while guessing — `showRecap` auto-jumping `viewPly` to `turningMove`, `EvalBar`, `AdvantageGraph`, `moveBadge`, `MoveListPanel` colors/tooltips, `ReviewCoachCard`, `CoachPanel` report tab, and `GameRecap`.
    - Manual (Checkpoint 3): review two losses. If the user presses Skip both times, remove the feature instead of expanding it.
-4. **Outcome metric: "gifts taken" (not built)**
-   - Add opponent `slip` conversion (opportunities offered vs. taken) beside "Pieces or mates given away per game" in `src/features/session/plan.ts` (`measure`) and `src/features/session/SessionHome.tsx`, reusing the same `slip` definition as `quickCheck.ts`.
-   - Automated: unit tests cover games with offered wins, missed wins, and zero-opportunity games without NaN or division errors.
+4. **Outcome metric: "gifts taken" (implemented)**
+   - The training summary counts each eligible opponent slip using the same trap rules as Quick Check. Repeated opportunities count each time in games, even though the drill removes duplicates.
+   - A best reply or an alternative costing less than five percentage points of win probability counts as taken. Unanswered moves and non-best replies without a measured drop are excluded.
+   - With no opportunities the row shows ?No chances?. Comparisons appear only when both windows have scored chances.
    - Evaluation gate: once 20+ comparable rapid games are analysed before and after, compare `given` (target < 0.6/game) and `gifts taken` (target ≥ 75%). Treat 20 games as directional only; revisit the drill after ~40 games if neither moves.
 
 ---

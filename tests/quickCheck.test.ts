@@ -4,6 +4,7 @@ import { clearAllLocalData, exportAllData, importAllData } from '../src/db/datab
 import { CLEAR_DROP, isSafeDrop, SAFE_DROP, type Search } from '../src/features/arcade/engine';
 import { loadProgress, recordAttempt } from '../src/features/arcade/moments';
 import { apart, confirm, findChecks, hasSafeMove, judgeSafe, pickRun, RUN_LENGTH, type Check, type Ready } from '../src/features/arcade/quickCheck';
+import { measure } from '../src/features/session/plan';
 import { QuickCheckRun } from '../src/features/arcade/quickCheckRun';
 import type { AnalyzedMove, Color, EngineLine, ReviewedGame } from '../src/types/chess';
 import { soundFX } from '../src/utils/sound';
@@ -33,6 +34,26 @@ const game = (id: string, moves: AnalyzedMove[], userColor: Color = 'w'): Review
   const filler = Array.from({ length: 10 }, (_, i) => move(new Chess().fen(), 'e2e4', i + 1, { classification: 'book' }));
   return { id, source: 'pgn', pgn: '', userColor, white: 'A', black: 'B', result: 'loss', playedAt: 1, depth: 12, analyzedAt: 1, moves: [...filler, ...moves] };
 };
+
+describe('gifts taken in real games', () => {
+  const gift = move(QUEEN_HOME, 'd8h4', 20, { winProbDrop: 45, replyPv: ['f3h4', 'g8f6'] });
+  const take = move(gift.fenAfter, 'f3h4', 21, {});
+  const miss = move(gift.fenAfter, 'a2a3', 21, { winProbDrop: 42 });
+
+  it('counts each opportunity, including equally good alternatives', () => {
+    const games = [take, miss, { ...miss, winProbDrop: 4 }].map((reply, i) => game(String(i), [gift, reply]));
+    expect(measure(games).gifts).toEqual({ taken: 2, of: 3 });
+  });
+
+  it('excludes unanswered, unscored and ineligible moves', () => {
+    expect(measure([
+      game('last', [gift]),
+      game('unknown', [gift, { ...miss, winProbDrop: undefined }]),
+      game('book', [{ ...gift, classification: 'book' }, take]),
+      game('capture', [hung(), move(hung().fenAfter, 'c6e5', 22, {})], 'b'),
+    ]).gifts).toEqual({ taken: 0, of: 0 });
+  });
+});
 
 describe('finding questions', () => {
   it('calls a hung queen unsafe and an even swap safe', () => {

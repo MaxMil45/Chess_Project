@@ -72,6 +72,18 @@ export function givesAway(m: AnalyzedMove): boolean {
   return o.gain - taken >= WORTH;
 }
 
+/** Two loose pawns are not worth a lesson. */
+export const worthIt = (o: Outcome | null): o is Outcome => Boolean(o && (o.mate || o.won.length === 0 || o.won.some((p) => p !== 'p')));
+
+// null excludes the move entirely. A false result can still be a safe Quick Check question.
+export function checkTrap(m: AnalyzedMove, opponent: boolean): boolean | null {
+  const before = m.winProbBefore;
+  if (m.ply < 9 || m.classification === 'book' || before === undefined || before < 10 || before > 90 || !m.replyPv?.length || !m.evalAfter) return null;
+  // An obvious recapture would make "nothing there" a trick question.
+  if (/[#=]/.test(m.san) || (opponent && m.san.includes('x'))) return null;
+  return givesAway(m) && worthIt(outcomeOf(m.fenAfter, m.replyPv));
+}
+
 function pieceOn(fen: string, square: string): string | null {
   const row = fen.split(' ')[0].split('/')[8 - Number(square[1])];
   let file = 0;
@@ -330,15 +342,25 @@ export interface Numbers {
   deeper: { found: number; of: number };
   /** Moves per game that gave a piece (or checkmate) away. */
   given: number;
+  gifts: { taken: number; of: number };
 }
 
 export function measure(games: ReviewedGame[]): Numbers {
-  const n: Numbers = { games: games.length, winning: { won: 0, of: 0 }, deeper: { found: 0, of: 0 }, given: 0 };
+  const n: Numbers = { games: games.length, winning: { won: 0, of: 0 }, deeper: { found: 0, of: 0 }, given: 0, gifts: { taken: 0, of: 0 } };
   let given = 0;
   for (const g of games) {
     let winning = false;
-    for (const m of g.moves) {
-      if (m.color !== g.userColor) continue;
+    for (const [index, m] of g.moves.entries()) {
+      if (m.color !== g.userColor) {
+        const reply = g.moves[index + 1];
+        if (!reply || reply.color !== g.userColor || reply.ply !== m.ply + 1 || !checkTrap(m, true)) continue;
+        const best = reply.uci === m.replyPv?.[0] || reply.uci === reply.bestMoveUci;
+        // Without a measured drop, only an exact best reply can be scored.
+        if (!best && reply.winProbDrop === undefined) continue;
+        n.gifts.of++;
+        if (best || (reply.winProbDrop ?? Infinity) < 5) n.gifts.taken++;
+        continue;
+      }
       const drop = m.winProbDrop ?? 0;
       if ((m.winProbBefore ?? 0) >= WINNING) winning = true;
       // Where several moves win just as well there was nothing to find.

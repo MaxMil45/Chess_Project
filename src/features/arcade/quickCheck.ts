@@ -3,8 +3,8 @@ import { reviewMoveNumber } from '../../utils/reviewMoveNumber';
 import { Chess, type Square } from 'chess.js';
 import type { AnalyzedMove, Color, EngineLine, EvalScore, ReviewedGame } from '../../types/chess';
 import { tryMoveUci, uciToSan } from '../../utils/chessHelpers';
-import { outcomeOf, tellWin, type Outcome } from '../session/outcome';
-import { givesAway, rank } from '../session/plan';
+import { outcomeOf, tellWin } from '../session/outcome';
+import { checkTrap, rank, worthIt } from '../session/plan';
 import { CLEAR_DROP, describeWin, isSafeDrop, judgeMove, lineGain, lineTargets, matesFor, other, PIECE_VALUE, turnOf, winFor, type Search } from './engine';
 import { positionKey, realGames, type MomentProgress } from './moments';
 
@@ -35,8 +35,6 @@ export interface Check {
   saved: { pv: string[]; score: EvalScore };
 }
 
-const FIRST_PLY = 9;
-
 /** What the eye is drawn to after a move: pieces of that side that look as if they could be taken. */
 function lookOf(m: AnalyzedMove): { look: Look; tempting: number } {
   const chess = new Chess(m.fenAfter);
@@ -62,9 +60,6 @@ function lookOf(m: AnalyzedMove): { look: Look; tempting: number } {
   return { look, tempting };
 }
 
-/** Two loose pawns are not worth a lesson. */
-const worthIt = (o: Outcome | null): o is Outcome => Boolean(o && (o.mate || o.won.length === 0 || o.won.some((p) => p !== 'p')));
-
 /**
  * Is nothing lost in this line, not even a pawn? Taking back on the same square is an even swap. Losing a piece
  * elsewhere counts, also when the move took something first: a player who sees that piece hang is not wrong.
@@ -82,12 +77,9 @@ export function findChecks(games: ReviewedGame[]): Check[] {
   for (const g of realGames(games)) {
     for (let i = 0; i < g.moves.length; i++) {
       const m = g.moves[i];
-      const before = m.winProbBefore;
-      if (m.ply < FIRST_PLY || m.classification === 'book' || before === undefined || before < 10 || before > 90 || !m.replyPv?.length || !m.evalAfter) continue;
       const kind = m.color === g.userColor ? 'safe' : 'slip';
-      // After their capture there is nearly always something to take back, which would make "nothing there" a trick question.
-      if (/[#=]/.test(m.san) || (kind === 'slip' && m.san.includes('x'))) continue;
-      const trap = givesAway(m) && worthIt(outcomeOf(m.fenAfter, m.replyPv));
+      const trap = checkTrap(m, kind === 'slip');
+      if (trap === null || !m.replyPv || !m.evalAfter) continue;
       if (!trap && (m.winProbDrop ?? 100) >= 3) continue;
       const seem = lookOf(m);
       if (!trap && seem.tempting === 0) continue;
