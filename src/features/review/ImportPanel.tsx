@@ -1,6 +1,6 @@
 import { recordLabel, resultLabel } from './gameResult';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { CheckCircle2, Download, Loader2, Trash2, UserCheck } from 'lucide-react';
+import { Camera, CheckCircle2, Download, Loader2, Trash2, UserCheck } from 'lucide-react';
 import type { Color, ReviewedGame } from '../../types/chess';
 import { db } from '../../db/database';
 import { useAppStore } from '../../store/useAppStore';
@@ -37,6 +37,7 @@ interface Props {
   onOpenImported: (g: ImportedGame) => void;
   onOpenPgn: (pgn: string, color: Color) => string | void;
   onOpenSaved: (g: ReviewedGame) => void;
+  onScanPhoto?: () => void;
 }
 
 const when = (ms: number) =>
@@ -83,6 +84,7 @@ export const ImportPanel: React.FC<Props> = ({
   onOpenImported,
   onOpenPgn,
   onOpenSaved,
+  onScanPhoto,
 }) => {
   const { defaultAccount } = useAppStore();
   const [tab, setTab] = useState<Tab>(defaultAccount ? 'online' : 'pgn');
@@ -244,6 +246,17 @@ export const ImportPanel: React.FC<Props> = ({
         {tabBtn('pgn', 'File / PGN')}
         {tabBtn('saved', `My games${saved.length ? ` (${saved.length})` : ''}`)}
       </div>
+
+      {onScanPhoto && (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={onScanPhoto}
+          className="w-full py-2 px-3 rounded-xl bg-[#252420] hover:bg-[#2f2d28] border border-white/[0.08] disabled:opacity-50 text-zinc-100 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition"
+        >
+          <Camera className="w-3.5 h-3.5 text-[#81b64c]" /> Scan board photo / screenshot
+        </button>
+      )}
 
       {tab === 'online' && (
         <div className="space-y-2">

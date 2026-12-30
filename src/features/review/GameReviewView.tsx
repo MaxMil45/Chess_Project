@@ -15,6 +15,10 @@ import {
   RotateCcw,
   RefreshCw,
   Undo2,
+  Camera,
+  Copy,
+  Check,
+  Pencil,
 } from 'lucide-react';
 import type { AnalyzedMove, EngineLine, EvalScore, MistakeTag } from '../../types/chess';
 import { useAppStore } from '../../store/useAppStore';
@@ -43,6 +47,8 @@ import type { ImportedGame } from './chesscom';
 import type { Color, GameMeta, ReviewedGame } from '../../types/chess';
 import { isSample, SAMPLE_PGN } from './sample';
 import { ImportPanel } from './ImportPanel';
+import { PhotoScanModal } from './PhotoScanModal';
+import { detectImmediateThreats } from '../../analysis/tacticalMotifs';
 import { CoachPanel } from './CoachPanel';
 import { ProgressView } from './ProgressView';
 import { RetryMistakes } from './RetryMistakes';
@@ -152,7 +158,14 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
   const [recap, setRecap] = useState(false);
   const [savedCount, setSavedCount] = useState(0);
   const [autoPlaying, setAutoPlaying] = useState(false);
-  const inlineImport = !game && pane === 'game';
+  const [scannerMode, setScannerMode] = useState<'photo' | 'edit' | null>(null);
+  const [positionReview, setPositionReview] = useState<{
+    startFen: string;
+    moves: string[];
+    cursor: number;
+  } | null>(null);
+  const [copiedPosFen, setCopiedPosFen] = useState(false);
+  const inlineImport = !game && !positionReview && pane === 'game';
   const sample = isSample(game);
   const [drawerOpen, setDrawerOpen] = useState(false);
 
@@ -284,12 +297,44 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
     return () => window.clearTimeout(id);
   }, [autoPlaying, viewPly, moves]);
 
+  const openPosition = (fen: string) => {
+    scanTokenRef.current += 1;
+    stockfishEngine.stop();
+    setScanning(false);
+    stopPlayback();
+    setAutoPlaying(false);
+    setRecap(false);
+    setShowingBest(false);
+    setTries({});
+    setTryAt(null);
+    setGame(null);
+    setCachedReview(null);
+    setMoves([]);
+    setViewPly(0);
+    setOpening(null);
+    setErrorMsg('');
+    setNotice('');
+    setRightTab('moves');
+    setPane('game');
+    setDrawerOpen(false);
+    setScannerMode(null);
+    setPositionReview({ startFen: fen, moves: [], cursor: 0 });
+    setOrientation(fen.split(' ')[1] === 'b' ? 'black' : 'white');
+    pageRef.current?.scrollTo({ top: 0 });
+  };
+
   /** One move back: along your own line first, then into the game where it branched. */
   const goPrev = () => {
     setRecap(false);
     stopPlayback();
     setAutoPlaying(false);
     setShowingBest(false);
+    if (positionReview) {
+      setPositionReview((prev) =>
+        prev ? { ...prev, cursor: Math.max(0, prev.cursor - 1) } : null
+      );
+      return;
+    }
     if (!tryAt) {
       setViewPly((p) => Math.max(0, p - 1));
     } else if (tryAt.idx > 1) {
@@ -305,17 +350,31 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
     stopPlayback();
     setAutoPlaying(false);
     setShowingBest(false);
+    if (positionReview) {
+      setPositionReview((prev) =>
+        prev ? { ...prev, cursor: Math.min(prev.moves.length, prev.cursor + 1) } : null
+      );
+      return;
+    }
     if (!tryAt) setViewPly((p) => Math.min(moves.length, p + 1));
     else if (tryAt.idx < (tries[tryAt.ply]?.length ?? 0)) setTryAt({ ...tryAt, idx: tryAt.idx + 1 });
   };
 
-  const canPrev = tryAt ? tryAt.idx > 0 || tryAt.ply > 0 : viewPly > 0;
-  const canNext = tryAt ? tryAt.idx < (tries[tryAt.ply]?.length ?? 0) : viewPly < moves.length;
+  const canPrev = positionReview
+    ? positionReview.cursor > 0
+    : tryAt
+    ? tryAt.idx > 0 || tryAt.ply > 0
+    : viewPly > 0;
+  const canNext = positionReview
+    ? positionReview.cursor < positionReview.moves.length
+    : tryAt
+    ? tryAt.idx < (tries[tryAt.ply]?.length ?? 0)
+    : viewPly < moves.length;
 
   // Keyboard scrub & quick shortcuts (←/→/Home/End/Space/B/E/F)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (pane !== 'game' || retrying || drawerOpen) return;
+      if (pane !== 'game' || retrying || drawerOpen || scannerMode) return;
       if (shortcutBlocked(e)) return;
       if (['ArrowLeft', 'ArrowRight', 'Home', 'End', ' '].includes(e.key)) setRecap(false);
       if (e.key === 'ArrowLeft') {
@@ -329,14 +388,16 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
         setAutoPlaying(false);
         setShowingBest(false);
         setTryAt(null);
-        setViewPly(0);
+        if (positionReview) setPositionReview((prev) => (prev ? { ...prev, cursor: 0 } : null));
+        else setViewPly(0);
       }
       if (e.key === 'End') {
         stopPlayback();
         setAutoPlaying(false);
         setShowingBest(false);
         setTryAt(null);
-        setViewPly(moves.length);
+        if (positionReview) setPositionReview((prev) => (prev ? { ...prev, cursor: prev.moves.length } : null));
+        else setViewPly(moves.length);
       }
       if (e.key === ' ') {
         e.preventDefault();
@@ -358,7 +419,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [moves.length, pane, retrying, drawerOpen, tries, tryAt]);
+  }, [moves.length, pane, retrying, drawerOpen, scannerMode, positionReview, tries, tryAt]);
 
   useEffect(() => warmText(REVIEW_TEXT), []);
 
@@ -397,6 +458,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
     setScanning(false);
     setPane('game');
     setDrawerOpen(false);
+    setPositionReview(null);
     setErrorMsg('');
     setNotice('');
     const refreshing = opts.scan ? cachedReview : null;
@@ -628,15 +690,47 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
     return null;
   }, [moves, viewPly]);
 
-  const activeBestPreview = showingBest && !sandboxFen && !playback ? availableBestPreview : null;
+  const positionReplay = useMemo(() => {
+    if (!positionReview) return null;
+    const plies: { ply: number; uci: string; san: string; fenAfter: string; color: Color; moveNo: string }[] = [];
+    try {
+      const ch = new Chess(positionReview.startFen);
+      for (const uci of positionReview.moves) {
+        const moveNo = ch.fen().split(' ')[5] ?? '1';
+        const mv = tryMoveUci(ch, uci);
+        if (!mv) break;
+        plies.push({
+          ply: plies.length + 1,
+          uci,
+          san: mv.san,
+          fenAfter: ch.fen(),
+          color: mv.color as Color,
+          moveNo,
+        });
+      }
+    } catch {
+      /* invalid fen guarded upstream */
+    }
+    const cursor = Math.max(0, Math.min(plies.length, positionReview.cursor));
+    const currentFen = cursor === 0 ? positionReview.startFen : plies[cursor - 1].fenAfter;
+    const lastMove: [string, string] | null =
+      cursor > 0
+        ? [plies[cursor - 1].uci.slice(0, 2), plies[cursor - 1].uci.slice(2, 4)]
+        : null;
+    return { plies, cursor, currentFen, lastMove };
+  }, [positionReview]);
+
+  const activeBestPreview = showingBest && !sandboxFen && !playback && !positionReplay ? availableBestPreview : null;
 
   const displayedFen =
+    positionReplay?.currentFen ??
     playback?.fen ??
     sandboxFen ??
     activeBestPreview?.fenAfter ??
     gameFen(moves, viewPly);
-  const activeMove = !sandboxFen && !playback && viewPly > 0 ? moves[viewPly - 1] : null;
-  const activeEval: EvalScore | null = sandboxFen
+  const activeMove = !positionReplay && !sandboxFen && !playback && viewPly > 0 ? moves[viewPly - 1] : null;
+  const liveEngineFen = positionReplay?.currentFen ?? sandboxFen;
+  const activeEval: EvalScore | null = liveEngineFen
     ? sandboxLines[0]?.score ?? null
     : activeBestPreview && activeBestPreview.mode === 'replace' && viewPly >= 2
     ? moves[viewPly - 2]?.evalAfter ?? activeMove?.evalAfter ?? null
@@ -676,28 +770,33 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
     const turn = targetFen.split(' ')[1] === 'b' ? 'b' : 'w';
     const myTok = ++sparTokenRef.current;
     const newId = await createPlayOut('review-spar', {
-      title: `Game Review Replay (Move ${Number(targetFen.split(' ')[5]) || 1})`,
+      title: positionReplay
+        ? `Photo Position (Move ${Number(targetFen.split(' ')[5]) || 1})`
+        : `Game Review Replay (Move ${Number(targetFen.split(' ')[5]) || 1})`,
       fen: targetFen,
       playerColor: turn,
-      structureTag: 'Imported from Game Review',
-      description: 'Play out this exact critical moment from your reviewed game against Stockfish 19.',
-      planPoints: ['Find the improvement over what happened in your real game!'],
+      structureTag: positionReplay ? 'Scanned from photo' : 'Imported from Game Review',
+      description: positionReplay
+        ? 'Play out this scanned mid-game position against Stockfish 19.'
+        : 'Play out this exact critical moment from your reviewed game against Stockfish 19.',
+      planPoints: [positionReplay ? 'Test your best plan from this position!' : 'Find the improvement over what happened in your real game!'],
     }, activeEval);
     if (myTok === sparTokenRef.current) onJumpToSituation(newId);
   };
 
-  // Run live Top-3 MultiPV whenever user explores a What-If position
+  const isPositionReview = Boolean(positionReview);
+  // Run live Top-3 MultiPV whenever user explores a What-If position or reviews a photo position
   useEffect(() => {
     // Always invalidate in-flight callbacks, including when leaving the sandbox.
     sandboxTokenRef.current += 1;
     const myTok = sandboxTokenRef.current;
     setSandboxLines([]);
-    if (!sandboxFen || scanning) return;
+    if (!liveEngineFen || scanning) return;
 
     stockfishEngine
       .analyze({
-        fen: sandboxFen,
-        depth: 13,
+        fen: liveEngineFen,
+        depth: isPositionReview ? 14 : 13,
         multipv: 3,
         onUpdate: (lines) => {
           if (myTok === sandboxTokenRef.current) setSandboxLines(lines);
@@ -708,7 +807,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
     return () => {
       sandboxTokenRef.current += 1;
     };
-  }, [sandboxFen, scanning]);
+  }, [liveEngineFen, isPositionReview, scanning]);
 
   const handleSandboxMove = (from: string, to: string, promotion?: string) => {
     if (scanning) return;
@@ -720,6 +819,18 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
     setRecap(false);
     setShowingBest(false);
     const uci = `${mv.from}${mv.to}${mv.promotion ?? ''}`;
+
+    if (positionReview) {
+      setPositionReview((prev) => {
+        if (!prev) return null;
+        const c = Math.min(prev.cursor, prev.moves.length);
+        if (prev.moves[c] === uci) {
+          return { ...prev, cursor: c + 1 };
+        }
+        return { ...prev, moves: [...prev.moves.slice(0, c), uci], cursor: c + 1 };
+      });
+      return;
+    }
 
     // The game's own next move is not a new line.
     if (!tryAt && !activeBestPreview && moves[viewPly]?.uci === uci) {
@@ -759,10 +870,28 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
   };
 
   const sandboxOver = useMemo(() => {
-    if (!sandboxFen) return null;
-    const ch = new Chess(sandboxFen);
-    return ch.isCheckmate() ? 'Checkmate.' : ch.isStalemate() ? 'Stalemate.' : null;
-  }, [sandboxFen]);
+    if (!liveEngineFen) return null;
+    try {
+      const ch = new Chess(liveEngineFen);
+      if (ch.isCheckmate()) return `Checkmate. ${ch.turn() === 'w' ? 'Black' : 'White'} wins.`;
+      if (ch.isStalemate()) return 'Stalemate.';
+      if (ch.isInsufficientMaterial()) return 'Draw: insufficient material.';
+      return null;
+    } catch {
+      return null;
+    }
+  }, [liveEngineFen]);
+
+  const positionThreats = useMemo(() => {
+    if (!positionReplay) return [];
+    try {
+      const turn: Color = positionReplay.currentFen.split(' ')[1] === 'b' ? 'b' : 'w';
+      const opp: Color = turn === 'w' ? 'b' : 'w';
+      return detectImmediateThreats(positionReplay.currentFen, opp).slice(0, 3);
+    } catch {
+      return [];
+    }
+  }, [positionReplay]);
 
   const formatPvToSan = (startFen: string, pv: string[]): string => {
     // Never throw during render: a PV can be momentarily stale relative to the board.
@@ -782,7 +911,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
 
   // Side-by-side mistake comparison arrows, Best Move preview arrow, or live sandbox arrow
   const reviewArrows: BoardArrow[] = useMemo(() => {
-    if (sandboxFen) {
+    if (liveEngineFen) {
       const best = sandboxLines[0]?.uciMove;
       if (!best) return [];
       return [{ from: best.slice(0, 2), to: best.slice(2, 4), color: '#81b64c', label: '★' }];
@@ -805,7 +934,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
       { from: activeMove.bestMoveUci.slice(0, 2), to: activeMove.bestMoveUci.slice(2, 4), color: '#81b64c', label: '★' },
       ...(reply ? [{ from: reply[0], to: reply[1], color: '#f59e0b', label: '!' }] : []),
     ];
-  }, [activeMove, activeBestPreview, sandboxFen, sandboxLines]);
+  }, [activeMove, activeBestPreview, liveEngineFen, sandboxLines]);
 
   const summary = useMemo(() => summarize(moves, userColor), [moves, userColor]);
   const analysed = moves.some((m) => m.classification);
@@ -913,7 +1042,14 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
       canPrev={canPrev}
       canNext={canNext}
       autoPlaying={autoPlaying}
-      onFirst={() => jumpTo(0)}
+      onFirst={() => {
+        if (positionReview) {
+          setAutoPlaying(false);
+          setPositionReview((prev) => (prev ? { ...prev, cursor: 0 } : null));
+        } else {
+          jumpTo(0);
+        }
+      }}
       onPrev={goPrev}
       onTogglePlay={() => {
         stopPlayback();
@@ -922,12 +1058,27 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
         setAutoPlaying((a) => !a);
       }}
       onNext={goNext}
-      onLast={() => jumpTo(moves.length)}
+      onLast={() => {
+        if (positionReview) {
+          setAutoPlaying(false);
+          setPositionReview((prev) => (prev ? { ...prev, cursor: prev.moves.length } : null));
+        } else {
+          jumpTo(moves.length);
+        }
+      }}
     />
   );
 
   return (
     <div ref={pageRef} className="h-full flex flex-col lg:flex-row overflow-y-auto lg:overflow-hidden relative">
+      {scannerMode && (
+        <PhotoScanModal
+          initialFen={scannerMode === 'edit' ? displayedFen : null}
+          onClose={() => setScannerMode(null)}
+          onOpenInReview={openPosition}
+        />
+      )}
+
       {retrying && puzzleMoves.length > 0 && (
         <RetryMistakes
           mistakes={puzzleMoves}
@@ -945,9 +1096,11 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
 
       {!inlineImport && <MobileTopBar
         buttonLabel="Games"
-        title={game ? `vs ${opponentName || 'opponent'}` : 'Game Review'}
+        title={positionReplay ? 'Photo Position' : game ? `vs ${opponentName || 'opponent'}` : 'Game Review'}
         subtitle={
-          scanning
+          positionReplay
+            ? `${boardTurn === 'w' ? 'White' : 'Black'} to move · Live analysis`
+            : scanning
             ? `Scanning ${scanProgress.current}/${scanProgress.total}…`
             : analysed && myAcc !== null
             ? `Accuracy ${myAcc}%${opening?.name ? ` · ${opening.name}` : ''}`
@@ -1016,6 +1169,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
           onOpenImported={openImported}
           onOpenPgn={openPgn}
           onOpenSaved={openSaved}
+          onScanPhoto={() => setScannerMode('photo')}
         />
         {errorMsg && <p role="alert" className="text-xs text-rose-400">{errorMsg}</p>}
 
@@ -1217,7 +1371,9 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
                   allowedColor="both"
                   onMove={handleSandboxMove}
                   lastMove={
-                    playback
+                    positionReplay
+                      ? positionReplay.lastMove
+                      : playback
                       ? playback.last
                       : sandboxFen
                       ? lastTry
@@ -1251,7 +1407,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
           </div>
 
           {/* Mobile quick transport bar right under the board for one-thumb scrubbing */}
-          {moves.length > 0 && (
+          {(moves.length > 0 || (positionReplay?.plies.length ?? 0) > 0) && (
             <div className="lg:hidden pt-0.5 pl-6 sm:pl-7">{transportBar}</div>
           )}
 
@@ -1291,7 +1447,197 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
         </div>
       </div>
 
-      {/* Right: Chess.com-Style Game Review Panel */}
+      {/* Right: Chess.com-Style Game Review Panel OR Live Photo Position Review Panel */}
+      {positionReplay ? (
+        <div ref={panelRef} className="w-full lg:w-[345px] xl:w-[375px] shrink-0 bg-[#1e1d1a] border-t lg:border-t-0 lg:border-l border-white/[0.07] flex flex-col lg:min-h-0">
+          <div className="px-3 py-2.5 bg-[#1b1a17] border-b border-white/[0.07] flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-xs font-extrabold text-white">
+              <Camera className="w-4 h-4 text-[#81b64c]" />
+              Position Review
+            </div>
+            <span className="px-2 py-0.5 rounded-full bg-[#81b64c]/15 text-[#9ad163] text-[10px] font-bold">
+              From photo
+            </span>
+          </div>
+
+          <div className="flex-1 overflow-y-auto p-3 space-y-3">
+            {/* Side to move & eval headline */}
+            <div className="rounded-xl bg-[#252420] border border-white/[0.07] p-3 flex items-center justify-between gap-2">
+              <div>
+                <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                  {boardTurn === 'w' ? 'White' : 'Black'} to move
+                </div>
+                <div className="text-xs text-zinc-300 mt-0.5">
+                  {sandboxOver ?? (sandboxLines[0]?.uciMove
+                    ? `Best: ${formatPvToSan(positionReplay.currentFen, [sandboxLines[0].uciMove]) || sandboxLines[0].uciMove}`
+                    : 'Calculating best move…')}
+                </div>
+              </div>
+              <div className="text-lg font-black font-mono text-white shrink-0">
+                {activeEval ? formatEvalScore(activeEval) : '—'}
+              </div>
+            </div>
+
+            {/* Top 3 live Stockfish lines (click any line to play its first move) */}
+            <div className="space-y-1.5">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-sky-400">
+                Top Stockfish 19 lines
+              </div>
+              {sandboxOver ? (
+                <div className="rounded-lg bg-[#23221e] border border-white/[0.06] px-2.5 py-2 text-xs text-zinc-200">
+                  {sandboxOver}
+                </div>
+              ) : sandboxLines.length === 0 ? (
+                <div className="rounded-lg bg-[#23221e] border border-white/[0.06] px-2.5 py-2 text-xs text-zinc-400 animate-pulse">
+                  Calculating top 3 lines…
+                </div>
+              ) : (
+                sandboxLines.map((ln) => {
+                  const sanLine = formatPvToSan(positionReplay.currentFen, ln.pv);
+                  const first = ln.uciMove;
+                  return (
+                    <button
+                      key={ln.multipv}
+                      type="button"
+                      disabled={!first}
+                      onClick={() => {
+                        if (!first) return;
+                        handleSandboxMove(first.slice(0, 2), first.slice(2, 4), first[4]);
+                      }}
+                      title="Click to play this move"
+                      className="w-full text-left flex items-center gap-2 text-xs font-mono bg-[#23221e] hover:bg-[#2d2c27] px-2.5 py-2 rounded-lg border border-white/[0.06] cursor-pointer transition disabled:opacity-50"
+                    >
+                      <span className="font-bold text-[#9ad163] w-12 shrink-0">
+                        {formatEvalScore(ln.score)}
+                      </span>
+                      <span className="text-zinc-200 truncate">{sanLine || first}</span>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+
+            {/* Immediate threats */}
+            {positionThreats.length > 0 && !sandboxOver && (
+              <div className="rounded-xl bg-amber-500/10 border border-amber-500/25 p-2.5 space-y-1">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-amber-300">
+                  Watch out for
+                </div>
+                <ul className="space-y-1 text-xs text-amber-100 leading-snug">
+                  {positionThreats.map((t, i) => (
+                    <li key={i}>• {t.text}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {/* Explored line */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                  Continuation
+                </span>
+                {positionReplay.plies.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPositionReview((prev) =>
+                        prev ? { ...prev, moves: [], cursor: 0 } : null
+                      )
+                    }
+                    className="text-[11px] font-bold text-[#9ad163] hover:underline cursor-pointer"
+                  >
+                    Reset to photo
+                  </button>
+                )}
+              </div>
+              {positionReplay.plies.length === 0 ? (
+                <p className="text-xs text-zinc-400 leading-relaxed">
+                  Play moves on the board or click a Stockfish line above to explore ideas from this position.
+                </p>
+              ) : (
+                <div className="flex flex-wrap gap-1">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPositionReview((prev) => (prev ? { ...prev, cursor: 0 } : null))
+                    }
+                    className={`px-2 py-1 rounded text-[11px] font-bold cursor-pointer ${
+                      positionReplay.cursor === 0
+                        ? 'bg-[#81b64c]/25 text-[#9ad163] ring-1 ring-[#81b64c]/50'
+                        : 'bg-[#252420] text-zinc-300 hover:bg-[#302e2a]'
+                    }`}
+                  >
+                    Start
+                  </button>
+                  {positionReplay.plies.map((p) => (
+                    <button
+                      key={p.ply}
+                      type="button"
+                      onClick={() =>
+                        setPositionReview((prev) => (prev ? { ...prev, cursor: p.ply } : null))
+                      }
+                      className={`px-2 py-1 rounded text-[11px] font-mono font-bold cursor-pointer ${
+                        positionReplay.cursor === p.ply
+                          ? 'bg-[#81b64c]/25 text-[#9ad163] ring-1 ring-[#81b64c]/50'
+                          : 'bg-[#252420] text-zinc-200 hover:bg-[#302e2a]'
+                      }`}
+                    >
+                      {p.color === 'w' ? `${p.moveNo}. ` : p.ply === 1 ? `${p.moveNo}... ` : ''}
+                      {p.san}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="p-2.5 border-t border-white/[0.07] bg-[#22211d] space-y-2">
+            <div className="hidden lg:block">{transportBar}</div>
+
+            <div className="grid grid-cols-3 gap-1.5">
+              <button
+                type="button"
+                onClick={() => setScannerMode('edit')}
+                className="py-2 px-2 rounded-lg bg-[#2c2a26] hover:bg-[#383631] text-zinc-100 text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer"
+              >
+                <Pencil className="w-3.5 h-3.5 text-[#81b64c]" /> Edit
+              </button>
+              <button
+                type="button"
+                onClick={() => setScannerMode('photo')}
+                className="py-2 px-2 rounded-lg bg-[#2c2a26] hover:bg-[#383631] text-zinc-100 text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer"
+              >
+                <Camera className="w-3.5 h-3.5 text-[#81b64c]" /> Re-scan
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(positionReplay.currentFen);
+                    setCopiedPosFen(true);
+                    window.setTimeout(() => setCopiedPosFen(false), 1500);
+                  } catch {
+                    /* ignore */
+                  }
+                }}
+                className="py-2 px-2 rounded-lg bg-[#2c2a26] hover:bg-[#383631] text-zinc-100 text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer"
+              >
+                {copiedPosFen ? <Check className="w-3.5 h-3.5 text-[#81b64c]" /> : <Copy className="w-3.5 h-3.5" />}
+                {copiedPosFen ? 'Copied' : 'FEN'}
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleSparCurrentPosition}
+              className="w-full py-2 px-2 rounded-lg bg-[#81b64c] hover:bg-[#8fc455] text-[#161512] text-xs font-extrabold flex items-center justify-center gap-1.5 transition cursor-pointer"
+            >
+              <Swords className="w-4 h-4" /> Play from here
+            </button>
+          </div>
+        </div>
+      ) : (
       <div ref={panelRef} className="w-full lg:w-[345px] xl:w-[375px] shrink-0 bg-[#1e1d1a] border-t lg:border-t-0 lg:border-l border-white/[0.07] flex flex-col lg:min-h-0">
         {/* Panel Header: Review · Summary toggle */}
         <div className="px-3 py-2 bg-[#1b1a17] border-b border-white/[0.07] flex items-center justify-between gap-2">
@@ -1459,6 +1805,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
           </div>
         </div>
       </div>
+      )}
         </>
       )}
     </div>
