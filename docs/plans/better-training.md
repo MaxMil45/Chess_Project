@@ -1,8 +1,8 @@
 # Plan: training that targets what costs points
 
-Status: **plan only, nothing built.** Written 2026-12-24.
+Status: **Parts 1 and 2 shipped; Part 3 and "gifts taken" metric still open.** Written 2026-12-24; status updated 2026-12-30.
 
-> **For whoever builds this:** do one part at a time, on its own branch, and stop at each
+> **For whoever builds remaining parts:** do one part at a time, on its own branch, and stop at each
 > **CHECKPOINT** so the user can try it. Don't commit or push unless asked. No attribution trailers.
 
 ## Why these three
@@ -20,11 +20,32 @@ From 119 analysed rapid games (7 to 24 December 2026, Stockfish depth 12):
 The user is motivated by seeing how to win a piece, not by counts and streaks. They like pictures and
 arrows, and don't want another redesign, menus that hide things, or more tabs.
 
-| Part | What it is | Size | Order |
-|---|---|---|---|
-| 1. Quick Check | Fast "safe?" and "did they slip?" questions from your games | Medium | First |
-| 2. Clock notes | "4 seconds on this move, 6 minutes left" in Review | Small | With part 1 |
-| 3. Guess the turn | Guess where a lost game turned before the app says | Small to medium | Later |
+| Part | What it is | Size | Order | Status |
+|---|---|---|---|---|
+| 1. Quick Check | Fast "safe?" and "did they slip?" questions from your games | Medium | First | Shipped (PRs #10, #13, #17) |
+| 2. Clock notes | "4 seconds on this move, 6 minutes left" in Review | Small | With part 1 | Shipped (PR #9); summary renders in Full summary (`CoachPanel.tsx`) |
+| 3. Guess the turn | Guess where a lost game turned before the app says | Small to medium | Later | Not built |
+| Metrics: gifts taken | Opponent `slip` conversion alongside "pieces or mates given away" | Small | With part 3 | Partially built (`given` in `SessionHome.tsx`; `gifts taken` not built) |
+
+### Near-term acceptance checks
+
+See [`docs/FEATURES.md`](../FEATURES.md) for the user-facing summary of shipped features and [`vercel-deploy.md`](vercel-deploy.md) for the deployment plan.
+
+1. **Quick Check (shipped — playtest checkpoint remaining)**
+   - Automated: `npx vitest run tests/quickCheck.test.ts tests/backup.test.ts` passes (10-question runs, 4–6 traps, no consecutive same-game items, deeper re-search drops disagreements, `kf-quick-check` merged in [`localProgress.ts`](../../src/db/localProgress.ts)).
+   - Manual (Checkpoint 1): play two runs on a phone. Confirm "safe" moves still look tempting, the safe-move follow-up ("Show me") feels helpful, and difficulty is not trivial.
+2. **Clock notes (shipped — review checkpoint & minor copy decision remaining)**
+   - Automated: `npx vitest run tests/thinkTime.test.ts tests/clockPattern.test.ts` passes (increments, first move edge case, missing clocks, recaptures excluded, shared `timeControlOf`).
+   - Manual (Checkpoint 2): open five recent losses. Confirm move-level notes match the actual clock spent/left, feel factual (not nagging), and decide whether the summary line stays in **Full summary** (`CoachPanel.tsx`) or also appears in **Game recap** (`GameRecap.tsx`).
+3. **Guess the turn (not built — next implementation slice)**
+   - Build `src/features/review/GuessTurn.tsx` shown before `GameRecap` on losses/draws the first time a game is opened (remembered per game).
+   - Distractors are two low-cost player moves at least three moves away from `turningMove(moves, userColor)`; question skips cleanly when no turning move or fair distractors exist.
+   - Zero spoilers before answer or Skip: verify all 8 surfaces in `GameReviewView.tsx` are hidden/deferred while guessing — `showRecap` auto-jumping `viewPly` to `turningMove`, `EvalBar`, `AdvantageGraph`, `moveBadge`, `MoveListPanel` colors/tooltips, `ReviewCoachCard`, `CoachPanel` report tab, and `GameRecap`.
+   - Manual (Checkpoint 3): review two losses. If the user presses Skip both times, remove the feature instead of expanding it.
+4. **Outcome metric: "gifts taken" (not built)**
+   - Add opponent `slip` conversion (opportunities offered vs. taken) beside "Pieces or mates given away per game" in `src/features/session/plan.ts` (`measure`) and `src/features/session/SessionHome.tsx`, reusing the same `slip` definition as `quickCheck.ts`.
+   - Automated: unit tests cover games with offered wins, missed wins, and zero-opportunity games without NaN or division errors.
+   - Evaluation gate: once 20+ comparable rapid games are analysed before and after, compare `given` (target < 0.6/game) and `gifts taken` (target ≥ 75%). Treat 20 games as directional only; revisit the drill after ~40 games if neither moves.
 
 ---
 

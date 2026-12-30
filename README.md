@@ -49,7 +49,7 @@ puzzles, My Mistakes, Situations, the middlegame lessons and opening practice.
 | **Vision Gym** | Fast pattern drills: pawn races, hanging-piece spotting and coordinate blitz. |
 | **My Mistakes** | Serious mistakes from the games you review and puzzles you miss, saved automatically and brought back with spaced repetition. |
 
-See the full **[feature guide](docs/FEATURES.md)** for details.
+See the full **[feature guide](docs/FEATURES.md)** for details. Current training priorities and near-term acceptance checks live in [`docs/plans/better-training.md`](docs/plans/better-training.md).
 
 ## How it works
 
