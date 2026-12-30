@@ -73,12 +73,15 @@ const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
 interface PhotoScanModalProps {
   /** If provided, opens straight into the board editor with this position. */
   initialFen?: string | null;
+  /** If provided (from drop or global Ctrl+V), immediately scans this image. */
+  initialFile?: Blob | null;
   onClose: () => void;
   onOpenInReview: (fen: string) => void;
 }
 
 export const PhotoScanModal: React.FC<PhotoScanModalProps> = ({
   initialFen = null,
+  initialFile = null,
   onClose,
   onOpenInReview,
 }) => {
@@ -271,12 +274,20 @@ export const PhotoScanModal: React.FC<PhotoScanModalProps> = ({
     void acceptImage(frame.url, frame.buffer);
   };
 
-  // Global clipboard paste while modal is open
+  // Auto-scan when opened directly with a pasted or dropped screenshot
+  const handledInitialFile = useRef<Blob | null>(null);
+  useEffect(() => {
+    if (!initialFile || handledInitialFile.current === initialFile) return;
+    handledInitialFile.current = initialFile;
+    void handleFile(initialFile);
+  }, [initialFile, handleFile]);
+
+  // Global clipboard paste while modal is open (checks both items and files for Windows Snipping Tool)
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
-      const items = e.clipboardData?.items;
-      if (!items) return;
-      for (const item of items) {
+      const data = e.clipboardData;
+      if (!data) return;
+      for (const item of data.items ?? []) {
         if (item.type.startsWith('image/')) {
           const blob = item.getAsFile();
           if (blob) {
@@ -284,6 +295,13 @@ export const PhotoScanModal: React.FC<PhotoScanModalProps> = ({
             void handleFile(blob);
             return;
           }
+        }
+      }
+      for (const file of data.files ?? []) {
+        if (file.type.startsWith('image/')) {
+          e.preventDefault();
+          void handleFile(file);
+          return;
         }
       }
     };

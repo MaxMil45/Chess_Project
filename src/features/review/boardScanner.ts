@@ -539,38 +539,39 @@ export function detectBoardQuad(src: ImageBuffer): DetectedBoard {
 
   // Local coordinate refinement on downsampled buffer (snaps to exact grid lines)
   let { x0, y0, w, h, score } = best;
-  const refineStep = 2;
-  for (let pass = 0; pass < 3; pass++) {
-    let improved = false;
-    for (const dx of [-refineStep, 0, refineStep]) {
-      for (const dw of [-refineStep * 2, 0, refineStep * 2]) {
-        const nx = x0 + dx;
-        const nw = w + dw;
-        if (nx < 0 || nx + nw > buf.width || nw < 48) continue;
-        const s = scoreCheckerboard(buf, nx, y0, nw, h);
-        if (s > score + 0.005) {
-          x0 = nx;
-          w = nw;
-          score = s;
-          improved = true;
+  for (const refineStep of [2, 1]) {
+    for (let pass = 0; pass < 3; pass++) {
+      let improved = false;
+      for (const dx of [-refineStep, 0, refineStep]) {
+        for (const dw of [-refineStep * 2, 0, refineStep * 2]) {
+          const nx = x0 + dx;
+          const nw = w + dw;
+          if (nx < 0 || nx + nw > buf.width || nw < 48) continue;
+          const s = scoreCheckerboard(buf, nx, y0, nw, h);
+          if (s > score + 0.004) {
+            x0 = nx;
+            w = nw;
+            score = s;
+            improved = true;
+          }
         }
       }
-    }
-    for (const dy of [-refineStep, 0, refineStep]) {
-      for (const dh of [-refineStep * 2, 0, refineStep * 2]) {
-        const ny = y0 + dy;
-        const nh = h + dh;
-        if (ny < 0 || ny + nh > buf.height || nh < 48) continue;
-        const s = scoreCheckerboard(buf, x0, ny, w, nh);
-        if (s > score + 0.005) {
-          y0 = ny;
-          h = nh;
-          score = s;
-          improved = true;
+      for (const dy of [-refineStep, 0, refineStep]) {
+        for (const dh of [-refineStep * 2, 0, refineStep * 2]) {
+          const ny = y0 + dy;
+          const nh = h + dh;
+          if (ny < 0 || ny + nh > buf.height || nh < 48) continue;
+          const s = scoreCheckerboard(buf, x0, ny, w, nh);
+          if (s > score + 0.004) {
+            y0 = ny;
+            h = nh;
+            score = s;
+            improved = true;
+          }
         }
       }
+      if (!improved) break;
     }
-    if (!improved) break;
   }
 
   const inv = 1 / scale;
@@ -593,33 +594,45 @@ export function detectBoardQuad(src: ImageBuffer): DetectedBoard {
 
 // ── Square Background Estimation & Piece Segmentation ────────────────────────
 
-function sampleSquareBorderColor(buf: ImageBuffer, r: number, c: number): [number, number, number] {
+function sampleSquareBorderColor(buf: ImageBuffer, r: number, c: number): {
+  color: [number, number, number];
+  edgesAgree: number;
+} {
   const sq = buf.width / 8;
   const x0 = Math.floor(c * sq);
   const y0 = Math.floor(r * sq);
   const size = Math.floor(sq);
-  const margin = Math.max(2, Math.floor(size * 0.05));
-  const samples: [number, number, number][] = [];
+  // Step slightly inward (8%) so minor grid-line bleed from neighboring squares never pollutes the edge.
+  const margin = Math.max(2, Math.floor(size * 0.08));
   const { data, width } = buf;
 
-  // Sample along middle 50% of all 4 edges (avoids corners where rank/file labels live)
   const start = Math.floor(size * 0.28);
   const end = Math.ceil(size * 0.72);
   const step = Math.max(1, Math.floor((end - start) / 10));
 
+  const top: [number, number, number][] = [];
+  const bottom: [number, number, number][] = [];
+  const left: [number, number, number][] = [];
+  const right: [number, number, number][] = [];
+
   for (let i = start; i <= end; i += step) {
-    const pts: [number, number][] = [
-      [x0 + i, y0 + margin],
-      [x0 + i, y0 + size - 1 - margin],
-      [x0 + margin, y0 + i],
-      [x0 + size - 1 - margin, y0 + i],
-    ];
-    for (const [px, py] of pts) {
+    const push = (arr: [number, number, number][], px: number, py: number) => {
       const idx = (py * width + px) * 4;
-      samples.push([data[idx], data[idx + 1], data[idx + 2]]);
-    }
+      arr.push([data[idx], data[idx + 1], data[idx + 2]]);
+    };
+    push(top, x0 + i, y0 + margin);
+    push(bottom, x0 + i, y0 + size - 1 - margin);
+    push(left, x0 + margin, y0 + i);
+    push(right, x0 + size - 1 - margin, y0 + i);
   }
-  return medianRgb(samples);
+
+  const edgeMeds = [medianRgb(top), medianRgb(bottom), medianRgb(left), medianRgb(right)];
+  const color = medianRgb(edgeMeds);
+  const edgesAgree = edgeMeds.filter(
+    (e) => rgbDist(e[0], e[1], e[2], color[0], color[1], color[2]) <= 28
+  ).length;
+
+  return { color, edgesAgree };
 }
 
 export function estimateBoardColors(buf: ImageBuffer): {
@@ -627,17 +640,17 @@ export function estimateBoardColors(buf: ImageBuffer): {
   darkColor: [number, number, number];
   squareBgs: [number, number, number][][];
 } {
-  const perSquare: [number, number, number][][] = [];
+  const perSquare: { color: [number, number, number]; edgesAgree: number }[][] = [];
   const even: [number, number, number][] = [];
   const odd: [number, number, number][] = [];
 
   for (let r = 0; r < 8; r++) {
-    const row: [number, number, number][] = [];
+    const row: { color: [number, number, number]; edgesAgree: number }[] = [];
     for (let c = 0; c < 8; c++) {
-      const col = sampleSquareBorderColor(buf, r, c);
-      row.push(col);
-      if ((r + c) % 2 === 0) even.push(col);
-      else odd.push(col);
+      const sample = sampleSquareBorderColor(buf, r, c);
+      row.push(sample);
+      if ((r + c) % 2 === 0) even.push(sample.color);
+      else odd.push(sample.color);
     }
     perSquare.push(row);
   }
@@ -650,13 +663,13 @@ export function estimateBoardColors(buf: ImageBuffer): {
   const lightColor = evenLuma >= oddLuma ? medEven : medOdd;
   const darkColor = evenLuma >= oddLuma ? medOdd : medEven;
 
-  // Use each square's own border color when it looks highlighted (last-move / check),
-  // otherwise snap cleanly to the robust parity baseline to reject noise.
+  // Use a square's own border color only when it truly looks highlighted
+  // (at least 3 of its 4 edges agree AND differ clearly from its parity baseline).
   const squareBgs: [number, number, number][][] = perSquare.map((row, r) =>
-    row.map((bg, c) => {
+    row.map(({ color: bg, edgesAgree }, c) => {
       const baseline = (r + c) % 2 === 0 ? medEven : medOdd;
       const dist = rgbDist(bg[0], bg[1], bg[2], baseline[0], baseline[1], baseline[2]);
-      return dist > 26 ? bg : baseline;
+      return dist > 26 && edgesAgree >= 3 ? bg : baseline;
     })
   );
 
@@ -885,11 +898,14 @@ function segmentSquare(
     };
   }
 
-  // Fill enclosed holes so white pieces sitting on light squares become solid silhouettes!
+  // Fill enclosed holes so white pieces sitting on light squares become solid silhouettes.
+  // Guard against degenerate flood-fills that accidentally swallow the whole square.
   const solid = fillEnclosedRegions(cleaned, sqSize);
   const solidFiltered = filterMainComponents(solid, sqSize);
-  const finalMask = solidFiltered.area >= area ? solidFiltered.cleaned : cleaned;
-  const finalBbox = solidFiltered.area >= area ? solidFiltered.bbox : bbox;
+  const saneSolid =
+    solidFiltered.area >= area && solidFiltered.area <= sqSize * sqSize * 0.78;
+  const finalMask = saneSolid ? solidFiltered.cleaned : cleaned;
+  const finalBbox = saneSolid ? solidFiltered.bbox : bbox;
 
   // Classify White vs Black piece using **interior** pixels (away from the dark outer stroke outline!)
   const interiorLumas: number[] = [];

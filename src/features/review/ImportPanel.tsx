@@ -37,8 +37,11 @@ interface Props {
   onOpenImported: (g: ImportedGame) => void;
   onOpenPgn: (pgn: string, color: Color) => string | void;
   onOpenSaved: (g: ReviewedGame) => void;
-  onScanPhoto?: () => void;
+  onScanPhoto?: (initialFile?: Blob) => void;
 }
+
+const IMAGE_EXT = /\.(png|jpe?g|webp|gif|bmp)$/i;
+const isImageFile = (file: File) => file.type.startsWith('image/') || IMAGE_EXT.test(file.name);
 
 const when = (ms: number) =>
   new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
@@ -251,7 +254,7 @@ export const ImportPanel: React.FC<Props> = ({
         <button
           type="button"
           disabled={busy}
-          onClick={onScanPhoto}
+          onClick={() => onScanPhoto()}
           className="w-full py-2 px-3 rounded-xl bg-[#252420] hover:bg-[#2f2d28] border border-white/[0.08] disabled:opacity-50 text-zinc-100 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition"
         >
           <Camera className="w-3.5 h-3.5 text-[#81b64c]" /> Scan board photo / screenshot
@@ -379,7 +382,13 @@ export const ImportPanel: React.FC<Props> = ({
               </button>
             ))}
           </div>
-          <PgnEntry pgn={pgn} setPgn={setPgn} busy={busy} onAnalyse={text => onOpenPgn(text, color)} />
+          <PgnEntry
+            pgn={pgn}
+            setPgn={setPgn}
+            busy={busy}
+            onAnalyse={text => onOpenPgn(text, color)}
+            onImageFile={onScanPhoto}
+          />
         </div>
       )}
 
@@ -473,11 +482,12 @@ export const ImportPanel: React.FC<Props> = ({
   );
 };
 
-export function PgnEntry({ pgn, setPgn, busy, onAnalyse }: {
+export function PgnEntry({ pgn, setPgn, busy, onAnalyse, onImageFile }: {
   pgn: string;
   setPgn: (value: string) => void;
   busy: boolean;
   onAnalyse: (text: string) => string | void;
+  onImageFile?: (file: Blob) => void;
 }) {
   const fileRef = useRef<HTMLInputElement>(null);
   const pending = useRef<AbortController | null>(null);
@@ -497,6 +507,15 @@ export function PgnEntry({ pgn, setPgn, busy, onAnalyse }: {
   }
 
   async function open(source: File | string) {
+    if (typeof source !== 'string' && isImageFile(source)) {
+      if (onImageFile) {
+        setError('');
+        onImageFile(source);
+      } else {
+        setError('That is an image file. Use "Scan board photo / screenshot" to load it.');
+      }
+      return;
+    }
     pending.current?.abort();
     const controller = new AbortController();
     pending.current = controller;
@@ -569,6 +588,29 @@ export function PgnEntry({ pgn, setPgn, busy, onAnalyse }: {
         value={pgn}
         readOnly={reading}
         onChange={(e) => { setError(''); setPgn(e.target.value); }}
+        onPaste={event => {
+          if (!onImageFile) return;
+          const data = event.clipboardData;
+          for (const item of data?.items ?? []) {
+            if (item.type.startsWith('image/')) {
+              const blob = item.getAsFile();
+              if (blob) {
+                event.preventDefault();
+                setError('');
+                onImageFile(blob);
+                return;
+              }
+            }
+          }
+          for (const file of data?.files ?? []) {
+            if (isImageFile(file)) {
+              event.preventDefault();
+              setError('');
+              onImageFile(file);
+              return;
+            }
+          }
+        }}
         onDragOver={event => {
           if (event.dataTransfer.types.includes('Files')) event.preventDefault();
         }}
@@ -580,7 +622,7 @@ export function PgnEntry({ pgn, setPgn, busy, onAnalyse }: {
           else void open(event.dataTransfer.files[0]);
         }}
         rows={4}
-        placeholder="Paste PGN or drop a .pgn file here…"
+        placeholder="Paste PGN, drop a .pgn file, or paste/drop a board screenshot…"
         className="w-full scroll-mb-16 rounded-xl bg-[#161512] border border-white/10 p-2.5 text-base lg:text-xs font-mono text-zinc-200 focus:outline-none focus:border-[#81b64c] resize-none"
       />
       {error && <p role="alert" className="text-xs text-rose-400">{error}</p>}

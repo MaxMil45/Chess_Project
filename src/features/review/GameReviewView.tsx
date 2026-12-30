@@ -159,6 +159,15 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
   const [savedCount, setSavedCount] = useState(0);
   const [autoPlaying, setAutoPlaying] = useState(false);
   const [scannerMode, setScannerMode] = useState<'photo' | 'edit' | null>(null);
+  const [pendingScanFile, setPendingScanFile] = useState<Blob | null>(null);
+  const openScanner = (mode: 'photo' | 'edit', file?: Blob) => {
+    setPendingScanFile(file ?? null);
+    setScannerMode(mode);
+  };
+  const closeScanner = () => {
+    setPendingScanFile(null);
+    setScannerMode(null);
+  };
   const [positionReview, setPositionReview] = useState<{
     startFen: string;
     moves: string[];
@@ -317,6 +326,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
     setRightTab('moves');
     setPane('game');
     setDrawerOpen(false);
+    setPendingScanFile(null);
     setScannerMode(null);
     setPositionReview({ startFen: fen, moves: [], cursor: 0 });
     setOrientation(fen.split(' ')[1] === 'b' ? 'black' : 'white');
@@ -420,6 +430,34 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [moves.length, pane, retrying, drawerOpen, scannerMode, positionReview, tries, tryAt]);
+
+  // Allow pasting a Snipping Tool screenshot (Ctrl+V) anywhere on Game Review
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      if (pane !== 'game' || scannerMode || retrying) return;
+      const data = e.clipboardData;
+      if (!data) return;
+      for (const item of data.items ?? []) {
+        if (item.type.startsWith('image/')) {
+          const blob = item.getAsFile();
+          if (blob) {
+            e.preventDefault();
+            openScanner('photo', blob);
+            return;
+          }
+        }
+      }
+      for (const file of data.files ?? []) {
+        if (file.type.startsWith('image/')) {
+          e.preventDefault();
+          openScanner('photo', file);
+          return;
+        }
+      }
+    };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  }, [pane, scannerMode, retrying]);
 
   useEffect(() => warmText(REVIEW_TEXT), []);
 
@@ -1074,7 +1112,8 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
       {scannerMode && (
         <PhotoScanModal
           initialFen={scannerMode === 'edit' ? displayedFen : null}
-          onClose={() => setScannerMode(null)}
+          initialFile={scannerMode === 'photo' ? pendingScanFile : null}
+          onClose={closeScanner}
           onOpenInReview={openPosition}
         />
       )}
@@ -1169,7 +1208,7 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
           onOpenImported={openImported}
           onOpenPgn={openPgn}
           onOpenSaved={openSaved}
-          onScanPhoto={() => setScannerMode('photo')}
+          onScanPhoto={(file) => openScanner('photo', file)}
         />
         {errorMsg && <p role="alert" className="text-xs text-rose-400">{errorMsg}</p>}
 
@@ -1598,14 +1637,14 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
             <div className="grid grid-cols-3 gap-1.5">
               <button
                 type="button"
-                onClick={() => setScannerMode('edit')}
+                onClick={() => openScanner('edit')}
                 className="py-2 px-2 rounded-lg bg-[#2c2a26] hover:bg-[#383631] text-zinc-100 text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer"
               >
                 <Pencil className="w-3.5 h-3.5 text-[#81b64c]" /> Edit
               </button>
               <button
                 type="button"
-                onClick={() => setScannerMode('photo')}
+                onClick={() => openScanner('photo')}
                 className="py-2 px-2 rounded-lg bg-[#2c2a26] hover:bg-[#383631] text-zinc-100 text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer"
               >
                 <Camera className="w-3.5 h-3.5 text-[#81b64c]" /> Re-scan
