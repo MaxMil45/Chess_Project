@@ -34,7 +34,7 @@ export const battles = {
       'b1',
       'Develop the queen’s knight',
       'Route the f3 knight to g5',
-      'The knight on b1 can join the centre via d2. Moving the pawns around your king would leave holes.',
+      'The knight on b1 can reach d2, where it protects the e4 pawn and the other knight on f3.',
     ),
     start(
       'queens',
@@ -42,7 +42,7 @@ export const battles = {
       'c8',
       'Make room for the c8 bishop',
       'Bring the queen to a5 first',
-      'Your own pawns block the bishop. Try preparing a diagonal with …b6, then bring the bishop out.',
+      'Your pawn on b7 and knight on d7 block the bishop. Moving the pawn to b6 makes room on b7.',
     ),
     start(
       'spanish',
@@ -50,7 +50,7 @@ export const battles = {
       'b1',
       'Bring the b1 knight into play',
       'Double rooks on the e-file first',
-      'Your knight can head through d2 towards f1 and g3. Watch the centre before each step.',
+      'Move the pawn from d2 to d4 to challenge the centre and make room for the b1 knight. Check their reply first.',
     ),
     start(
       'london',
@@ -130,7 +130,7 @@ export const battles = {
     ),
   ],
 };
-export type Battle = (typeof battles.plan)[number];
+export type Battle = (typeof battles.plan)[number] & { example?: string[] };
 
 const values = { q: 9, r: 5, b: 3, n: 3, p: 1, k: 10 };
 

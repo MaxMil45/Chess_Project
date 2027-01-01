@@ -8,9 +8,11 @@ import { evalToPlayerWinPercent } from '../../engine/moveClassifier';
 import { computeMaterialDiff, playMoveSound, tryMove, tryMoveUci } from '../../utils/chessHelpers';
 import { createPlayOut } from '../situations/playOut';
 import { useReviewedGames } from '../review/useReviewedGames';
+import { newInfluence, planFrames } from './planDemo';
 import {
   activePiece,
   battles,
+  danger,
   explain,
   missions,
   nextBattle,
@@ -275,7 +277,32 @@ function Round({
 }) {
   const { boardTheme } = useAppStore();
   const fresh = battle.id.startsWith('fresh-');
-  const [started, setStarted] = useState(fresh || level >= 2);
+  const [started, setStarted] = useState(mission === 'plan' || fresh || level >= 2);
+  const frames = useMemo(() => (mission === 'plan' ? planFrames(battle) : []), [battle, mission]);
+  const [page, setPage] = useState(mission === 'plan' && level === 0 ? 0 : -1);
+  const demo = frames[page];
+  const [reading, setReading] = useState(false);
+  const [voiceError, setVoiceError] = useState(false);
+  useEffect(() => {
+    if (!reading || !demo || !window.speechSynthesis) return;
+    const speech = new SpeechSynthesisUtterance(demo.text.replace(/\b([a-h])([1-8])\b/g, '$1 $2'));
+    speech.lang = 'en-GB';
+    speech.rate = 0.8;
+    speech.onend = () => setReading(false);
+    speech.onerror = () => {
+      setReading(false);
+      setVoiceError(true);
+    };
+    window.speechSynthesis.speak(speech);
+    return () => {
+      speech.onend = speech.onerror = null;
+      window.speechSynthesis.cancel();
+    };
+  }, [demo, reading]);
+  function showPage(i: number) {
+    setReading(false);
+    setPage(i);
+  }
   const [help, setHelp] = useState(false);
   const [vision, setVision] = useState(false);
   const [notes, setNotes] = useState<Lesson[]>([]);
@@ -303,9 +330,36 @@ function Round({
   const fen = moves.at(-1)?.after ?? battle.fen;
   const frame = preview && (step === 0 ? preview.move : preview.line[step - 1]);
   const shown =
+    demo?.fen ??
     (preview && step === -1 ? preview.move.before : frame?.after) ??
     (review === 0 ? battle.fen : review ? moves[review - 1].after : (pending?.after ?? fen));
-  const last = preview ? frame : review !== undefined ? moves[review - 1] : (pending ?? moves.at(-1));
+  const last = demo
+    ? demo.move
+    : preview
+      ? frame
+      : review !== undefined
+        ? moves[review - 1]
+        : (pending ?? moves.at(-1));
+  const live = useMemo(() => {
+    if (mission !== 'plan' || level !== 0 || moves.length < 2 || pending || outcome || demo || hint || vision)
+      return;
+    const board = new Chess(fen);
+    const reply = moves.at(-1)!;
+    if (board.inCheck()) return;
+    const risk = danger(board, new Chess(reply.before));
+    if (risk) return { arrows: [{ from: risk.from, to: risk.piece.square, color: '#ef4444' }] };
+    const own = moves[moves.length - 2];
+    const gain = newInfluence(own);
+    if (
+      !gain ||
+      board.get(own.to)?.color !== battle.color ||
+      !board.attackers(gain.target, battle.color).includes(own.to) ||
+      new Chess(own.after).get(gain.target)?.type !== board.get(gain.target)?.type ||
+      reply.to === gain.target
+    )
+      return;
+    return { text: gain.text, arrows: [{ from: own.to, to: gain.target, color: '#38bdf8' }] };
+  }, [mission, level, moves, pending, outcome, demo, hint, vision, fen, battle.color]);
   const count = Math.ceil(moves.length / 2);
   const material = computeMaterialDiff(shown).diff * (battle.color === 'w' ? 1 : -1);
   const developed = activePiece(battle, moves);
@@ -410,37 +464,51 @@ function Round({
         <div className="mb-2 flex items-center justify-between text-xs text-zinc-300">
           <b>You play {battle.color === 'w' ? 'White' : 'Black'}</b>
           <span>
-            Material {material > 0 ? '+' : ''}
-            {material} · {count}/{turns} moves
+            {demo ? (
+              'Example · Step ' + (page + 1) + ' of ' + frames.length
+            ) : (
+              <>
+                Material {material > 0 ? '+' : ''}
+                {material} · {count}/{turns} moves
+              </>
+            )}
           </span>
         </div>
         <ChessBoardStage
           fen={shown}
           orientation={battle.color === 'w' ? 'white' : 'black'}
           theme={boardTheme}
-          interactive={started && !busy && !pending && !outcome}
+          interactive={!demo && started && !busy && !pending && !outcome}
           allowedColor={battle.color}
           lastMove={last ? [last.from, last.to] : null}
-          showBoardVision={vision && (level < 2 || !!outcome)}
+          showBoardVision={!demo && vision && (level < 2 || !!outcome)}
           highlightedSquares={
-            level === 0 && started && !pending && !outcome && (marked || (mission === 'safe' && started && !count))
-              ? [{ square: battle.focus, color: '#eab308' }]
-              : []
+            demo
+              ? (demo.marks?.map((square) => ({ square, color: '#eab308' })) ?? [])
+              : level === 0 &&
+                  started &&
+                  !pending &&
+                  !outcome &&
+                  (marked || (mission === 'safe' && started && !count))
+                ? [{ square: battle.focus, color: '#eab308' }]
+                : []
           }
           customArrows={
-            arrow
-              ? [
-                  {
-                    from: arrow.slice(0, 2),
-                    to: arrow.slice(2, 4),
-                    color: alert || (preview && step !== -1) ? '#f97316' : '#81b64c',
-                  },
-                ]
-              : []
+            demo
+              ? demo.arrows
+              : arrow
+                ? [
+                    {
+                      from: arrow.slice(0, 2),
+                      to: arrow.slice(2, 4),
+                      color: alert || (preview && step !== -1) ? '#f97316' : '#81b64c',
+                    },
+                  ]
+                : (live?.arrows ?? [])
           }
           onMove={(from, to, promotion) => {
             const move = tryMove(new Chess(fen), from, to, promotion);
-            if (move && !pending && !outcome) play(move);
+            if (move && !demo && !pending && !outcome) play(move);
           }}
         />
       </div>
@@ -455,10 +523,50 @@ function Round({
           {fresh ? 'Fresh' : 'Battle ' + (battles[mission].indexOf(battle) + 1) + '/4'}
         </div>
         <h2 className="my-2 text-xl font-bold">
-          {outcome || (alert ? 'Spot their reply' : started ? missions[mission] : 'What’s your plan?')}
+          {demo?.title ??
+            (outcome || (alert ? 'Spot their reply' : started ? missions[mission] : 'What’s your plan?'))}
         </h2>
         <div aria-live="polite" className="space-y-3 text-sm leading-relaxed text-zinc-300">
-          {outcome ? (
+          {demo ? (
+            <>
+              {demo.move && (
+                <p className="font-semibold text-white">
+                  {demo.move.color === battle.color ? 'You' : 'Opponent'} · {demo.move.from} → {demo.move.to}
+                </p>
+              )}
+              <p className="text-base leading-relaxed">{demo.text}</p>
+              {demo.move && (
+                <p className="text-xs">
+                  <span className={demo.move.color === battle.color ? 'text-lime-300' : 'text-amber-300'}>
+                    {demo.move.color === battle.color ? 'Green · your move' : 'Orange · their move'}
+                  </span>
+                  {demo.arrows.length > 1 && <span className="text-sky-300">　Blue · squares to watch</span>}
+                </p>
+              )}
+              <div className="flex flex-wrap gap-2">
+                <button className={button} disabled={!page} onClick={() => showPage(page - 1)}>
+                  Back
+                </button>
+                {frames[page + 1] && (
+                  <button className={primary} onClick={() => showPage(page + 1)}>
+                    {frames[page + 1].move?.color === battle.color ? 'Show my move' : 'Show their reply'}
+                  </button>
+                )}
+                <button className={frames[page + 1] ? button : primary} onClick={() => showPage(-1)}>
+                  {count ? 'Back to my game' : 'Try from the start'}
+                </button>
+              </div>
+              {typeof window !== 'undefined' && window.speechSynthesis && !voiceError && (
+                <button className={button} onClick={() => setReading(!reading)}>
+                  {reading ? 'Stop reading' : 'Read slowly'}
+                </button>
+              )}
+              {voiceError && <p>Voice playback is unavailable on this device.</p>}
+              <p className="text-xs text-zinc-400">
+                One possible line. The opponent can play differently. These moves do not count towards your battle.
+              </p>
+            </>
+          ) : outcome ? (
             <>
               <p>
                 {outcome === 'Piece still inactive'
@@ -607,6 +715,18 @@ function Round({
                     : 'Improve the piece on ' + battle.focus + ' or build a clear advantage.'
                   : goals[mission]}
               </p>
+              {mission === 'plan' && level < 3 && (
+                <button
+                  className={primary}
+                  onClick={() => {
+                    if (level > 0) setHelp(true);
+                    showPage(0);
+                  }}
+                >
+                  {count ? 'Replay the opening idea' : 'Show me why'}
+                </button>
+              )}
+              {live?.text && <p className="text-sky-200">{live.text}</p>}
               {level === 3 ? (
                 <p>Match · Feedback comes after the round.</p>
               ) : level === 2 ? (
@@ -647,7 +767,7 @@ function Round({
                 ))}
             </>
           )}
-          {(outcome || (started && level < 2)) && (
+          {!demo && (outcome || (started && level < 2)) && (
             <button
               className={button}
               aria-pressed={vision}

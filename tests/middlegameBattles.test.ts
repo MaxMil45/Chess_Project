@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { Chess } from 'chess.js';
+import { planFrames } from '../src/features/middlegame/planDemo';
 import { importLocalProgress } from '../src/db/localProgress';
 import { freshBattle, training, lesson, type Run } from '../src/features/middlegame/battleTraining';
 import {
@@ -24,6 +25,30 @@ const line = (value: number): EngineLine => ({
 });
 
 describe('middlegame battles', () => {
+  it('shows legal plan examples and real control lines without changing the starting board', () => {
+    for (const battle of battles.plan) {
+      const frames = planFrames(battle);
+      expect(frames[0].fen).toBe(battle.fen);
+      expect(frames.length).toBeGreaterThanOrEqual(4);
+      for (const frame of frames) {
+        const board = new Chess(frame.fen);
+        for (const arrow of frame.arrows.filter((a) => a.color === '#38bdf8')) {
+          expect(board.attackers(arrow.to, board.get(arrow.from)!.color), battle.id + ' ' + frame.title).toContain(
+            arrow.from,
+          );
+        }
+      }
+    }
+  });
+
+  it('frees d2 before moving the Spanish knight and shows the Italian recapture', () => {
+    expect(
+      planFrames(battles.plan[2])
+        .slice(1)
+        .map((f) => f.move?.lan),
+    ).toEqual(['d2d4', 'd8c7', 'b1d2']);
+    expect(planFrames(battles.plan[0]).at(-1)?.move?.lan).toBe('d2f3');
+  });
   it('starts from playable positions with the intended material and threats', () => {
     for (const [mission, list] of Object.entries(battles)) {
       for (const b of list) {
@@ -155,6 +180,7 @@ describe('middlegame battles', () => {
     try {
       const position = await freshBattle('plan', new Set(), search);
       expect(position?.id.startsWith('fresh-')).toBe(true);
+      expect(planFrames(position!)[1].move?.from).toBe(position!.focus);
       expect(new Chess(position!.fen).get(position!.focus)?.color).toBe(position!.color);
       expect(await freshBattle('lead', new Set(), search)).toBeNull();
     } finally {

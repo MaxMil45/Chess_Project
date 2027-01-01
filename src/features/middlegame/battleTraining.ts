@@ -174,7 +174,17 @@ export async function freshBattle(mission: Mission, seen: Set<string>, search: S
         : mission === 'safe'
           ? threat(last)
           : threat(last) || 'You have the advantage. Compare threats before offering a trade.';
-    const candidate = { idea: '', trap: '', id: 'fresh-' + fen, fen, focus, color: g.turn(), last: last.san, why };
+    const candidate = {
+      idea: '',
+      trap: '',
+      id: 'fresh-' + fen,
+      fen,
+      focus,
+      color: g.turn(),
+      last: last.san,
+      why,
+      example: mission === 'plan' && plan ? [plan.lan, ...lines[plans.indexOf(plan)].pv.slice(1, 3)] : undefined,
+    };
     if (mission !== 'safe' || !target || !recentTargets.has(target.attacker.type + target.piece.square))
       return candidate;
     fallback = candidate;
