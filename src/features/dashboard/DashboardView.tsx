@@ -96,6 +96,7 @@ export interface DashboardViewProps {
   onReviewGame: (game: ImportedGame | 'sample') => void;
   /** Today's session. When there is one it leads, and the usual next steps follow as a list. */
   session?: React.ReactNode;
+  practice?: React.ReactNode;
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
@@ -106,6 +107,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onJumpToCourse,
   onReviewGame,
   session,
+  practice,
 }) => {
   const { setActiveTab, defaultAccount, setDefaultAccount } = useAppStore();
   const [editingAccount, setEditingAccount] = useState(false);
@@ -383,6 +385,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     <div className="h-full overflow-y-auto bg-[#161512] p-3.5 sm:p-6 lg:p-10">
       <div className="max-w-4xl mx-auto space-y-6 sm:space-y-8">
         <BackupReminder hasData={stats.reviewedCount > 0 || stats.nemesisTotal > 0} />
+        {practice}
         {firstVisit ? (
           <section aria-labelledby="start-title" className="space-y-3">
             <div className="rounded-2xl p-4 sm:p-6 bg-[#81b64c]/[0.12] border border-[#81b64c]/50 space-y-3">

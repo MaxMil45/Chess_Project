@@ -54,6 +54,13 @@ const JSON_KEYS: Record<string, Merge> = {
   'kf-opening-visits': mergeCounts,
   'kf-second-chance': mergeMastery,
   'kf-quick-check': mergeMastery,
+  'kf-reactions': (a,b) => {
+    const runs = [...(Array.isArray(a) ? a : []), ...(Array.isArray(b) ? b : [])]
+      .filter(r => isObject(r) && Array.isArray(r.ids) && Array.isArray(r.missed) && typeof r.at === 'number');
+    const sorted = [...new Map(runs.map(r => [r.at, r])).values()].sort((x,y) => x.at - y.at);
+    return sorted.length>100?[sorted[0],...sorted.slice(-99)]:sorted;
+  },
+  'kf-game-confidence': mergeMastery,
   'kf-middlegame-battles': (a,b) => {
     const merged = mergeMastery(a,b) as Record<string, unknown>;
     for (const [id,row] of Object.entries(merged)) {

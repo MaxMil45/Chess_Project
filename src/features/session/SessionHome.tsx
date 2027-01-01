@@ -13,6 +13,7 @@ import { PATTERNS } from './outcome';
 import { findOwn, loadSessions, pickReturns, planSession, stepFen, trend, type SessionPlan, type Trend } from './plan';
 
 import { ENOUGH_GAMES } from '../dashboard/firstGames';
+import { DailyPractice } from './DailyPractice';
 
 const sameDay = (a: number, b: number) => new Date(a).toDateString() === new Date(b).toDateString();
 
@@ -83,7 +84,8 @@ export const SessionHome: React.FC<Omit<DashboardViewProps, 'session'> & { onNem
   const pattern = PATTERNS[plan.pattern];
 
   // Without games there is nothing to build a session from: the first screen asks for the account.
-  if (!defaultAccount && saved.length === 0) return <DashboardView {...props} />;
+  const practice = <DailyPractice games={saved} />;
+  if (!defaultAccount && saved.length === 0) return <DashboardView {...props} practice={practice} />;
 
   const session = (
     <section aria-labelledby="session-title" className="rounded-2xl p-4 sm:p-6 bg-[#81b64c]/[0.1] border border-[#81b64c]/50 grid md:grid-cols-2 gap-5 md:gap-8">
@@ -159,7 +161,7 @@ export const SessionHome: React.FC<Omit<DashboardViewProps, 'session'> & { onNem
       </div>
     </section>
   );
-  return <DashboardView {...props} session={session} />;
+  return <DashboardView {...props} practice={practice} session={session} />;
 };
 
 /** The only score that matters: what happens in real games. */

@@ -1,6 +1,7 @@
 import { reviewMoveNumber } from '../../utils/reviewMoveNumber';
 import { weeklyLeaks } from './weeklyLeaks';
 import { BattleCoach } from './BattleCoach';
+import { WhatChanged } from './WhatChanged';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Chess } from 'chess.js';
 import {
@@ -71,23 +72,20 @@ interface PersonalLeak {
 }
 
 export const MiddlegameView: React.FC<MiddlegameViewProps> = (props) => {
-  const [battle, setBattle] = useState(() => {
-    try { return localStorage.getItem('kf-middle-view') !== 'lessons'; } catch { return true; }
-  });
+  const {activeSection,setActiveSection} = useAppStore();
+  const mode = activeSection?.split(':')[1] ?? 'battle';
+  const tabs = [['react','What changed?'],['battle','Coached battles'],['lessons','Lessons & games']];
   return (
     <div className="flex h-full flex-col">
       <div className="flex shrink-0 justify-center gap-2 border-b border-white/10 bg-[#1b1a17] p-1.5">
-        {[true, false].map(active => (
-          <button key={String(active)} aria-pressed={battle === active} onClick={() => {
-              setBattle(active);
-              try { localStorage.setItem('kf-middle-view',active ? 'battle':'lessons'); } catch { /* session only */ }
-            }}
-            className="cursor-pointer rounded-lg px-3 py-1.5 text-xs font-bold text-zinc-400 aria-pressed:bg-[#81b64c]/15 aria-pressed:text-[#a5d473]">
-            {active ? 'Coached battles' : 'Lessons & my games'}
+        {tabs.map(([id,label]) => (
+          <button key={id} aria-pressed={mode === id || (mode==='fresh' && id==='battle')} onClick={() => setActiveSection('middlegame:'+id)}
+            className="cursor-pointer rounded-lg px-2 py-1.5 text-xs font-bold text-zinc-400 aria-pressed:bg-[#81b64c]/15 aria-pressed:text-[#a5d473]">
+            {label}
           </button>
         ))}
       </div>
-      <div className="min-h-0 flex-1">{battle ? <BattleCoach onJump={props.onJumpToSituation} /> : <Lessons {...props} />}</div>
+      <div className="min-h-0 flex-1">{mode==='react' ? <WhatChanged /> : mode==='lessons' ? <Lessons {...props} /> : <BattleCoach key={mode} freshStart={mode==='fresh'} onJump={props.onJumpToSituation} />}</div>
     </div>
   );
 };

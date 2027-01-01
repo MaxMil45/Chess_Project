@@ -4,6 +4,9 @@ A detailed tour of every training module. For setup and development, see the [RE
 
 ## Training modules
 
+- **What changed?** on Today or Train → Middlegame gives you five surprise replies. Decide whether to carry on, fix a threat or hit back, then play a move. Stockfish checks your move separately from the coach’s choice. Explore another reply from the same board without changing your first score. Two quiet replies appear each round. Recent misses influence the mix of threats and counterattacks.
+- **Is practice helping?** on Today compares up to 40 reviewed rapid games before and after the first completed round. If no rapid games are available it uses the most common available speed. The comparison uses game dates and excludes recognisable Stockfish games. Rate your confidence in your latest game from 1 to 5. Your routine is five replies, one fresh battle and one real game.
+
 - **Coached battles (Train → Middlegame)** give you six moves to improve a piece, protect material or hold a lead. Pick one of 12 set battles or choose **Fresh position** for a Stockfish-checked variation. Changing the level or position starts a new round.
   - Auto adapts separately for each mission. Guided offers explanations, warnings and hints. Assisted waits for a hint request and still warns before a mistake. Independent gives feedback after a costly move. Match saves feedback for the end. Bot settings range from 750 to 1200 and are approximate.
   - **Take back move** rewinds your move and the bot reply. Try another move, compare Stockfish’s replies and choose which move to play. Using a takeback counts as help, including in Match mode.

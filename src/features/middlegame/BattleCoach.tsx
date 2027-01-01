@@ -60,7 +60,7 @@ function readProgress(): Progress {
   }
 }
 
-export function BattleCoach({ onJump }: { onJump: (id: string) => void }) {
+export function BattleCoach({ onJump, freshStart }: { onJump: (id: string) => void; freshStart?: boolean }) {
   const games = useReviewedGames();
   const fallback = useMemo(
     () =>
@@ -92,7 +92,12 @@ export function BattleCoach({ onJump }: { onJump: (id: string) => void }) {
   const { mission, battle, level } = selection;
   const { suggested, skills, level: auto } = training(history, mission, fallback);
   const [mode, setMode] = useState(-1);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(!!freshStart);
+  useEffect(() => {
+    if (!freshStart) return;
+    const timer = setTimeout(() => void generate(), 0);
+    return () => clearTimeout(timer);
+  }, [freshStart]);
   const [message, setMessage] = useState('');
   const generation = useRef(0);
   const seen = useRef(new Set(history.map((h) => h.fen)));
@@ -279,6 +284,7 @@ function Round({
   finish: (run: Run) => void;
 }) {
   const { boardTheme } = useAppStore();
+  const goHome = useAppStore((s) => s.setActiveTab);
   const fresh = battle.id.startsWith('fresh-');
   const [started, setStarted] = useState(mission === 'plan' || fresh || level >= 2);
   const frames = useMemo(() => (mission === 'plan' ? planFrames(battle) : []), [battle, mission]);
@@ -741,6 +747,9 @@ function Round({
               </div>
               <button className={primary} onClick={next}>
                 Next battle
+              </button>
+              <button className={button} onClick={() => goHome('dashboard')}>
+                Today · Play a real game
               </button>
               {outcome !== 'Draw' && !new Chess(fen).isGameOver() && (
                 <button
