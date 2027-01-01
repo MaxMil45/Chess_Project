@@ -29,11 +29,14 @@ import {
 
 import {
   alternative,
+  assessChoice,
+  rewindTurn,
   freshBattle,
   historyKey,
   lesson,
   levels,
   training,
+  warningFrame,
   type Run,
   type Lesson,
 } from './battleTraining';
@@ -309,7 +312,10 @@ function Round({
   const [review, setReview] = useState<number>();
   const [preview, setPreview] = useState<Lesson>();
   const [step, setStep] = useState(0);
-  const [ignored, setIgnored] = useState(false);
+  const [original, setOriginal] = useState<Move>();
+  const [previousVerdict, setPreviousVerdict] = useState('');
+  const [choices, setChoices] = useState<ReturnType<typeof assessChoice>[]>([]);
+  const [practice, setPractice] = useState(false);
   const [wrong, setWrong] = useState(false);
   const [first] = useState(() => Math.random() < 0.5);
   const [moves, setMoves] = useState<Move[]>([]);
@@ -328,18 +334,17 @@ function Round({
     };
   }, []);
   const fen = moves.at(-1)?.after ?? battle.fen;
+  const choice = choices.find((c) => c.move === pending);
+  const warningView = choice ? warningFrame(choice.line, step) : alert && warningFrame(alert, step);
   const frame = preview && (step === 0 ? preview.move : preview.line[step - 1]);
   const shown =
     demo?.fen ??
+    warningView?.shown.after ??
     (preview && step === -1 ? preview.move.before : frame?.after) ??
     (review === 0 ? battle.fen : review ? moves[review - 1].after : (pending?.after ?? fen));
-  const last = demo
-    ? demo.move
-    : preview
-      ? frame
-      : review !== undefined
-        ? moves[review - 1]
-        : (pending ?? moves.at(-1));
+  const last =
+    warningView?.shown ??
+    (demo ? demo.move : preview ? frame : review !== undefined ? moves[review - 1] : (pending ?? moves.at(-1)));
   const live = useMemo(() => {
     if (mission !== 'plan' || level !== 0 || moves.length < 2 || pending || outcome || demo || hint || vision)
       return;
@@ -364,7 +369,15 @@ function Round({
   const material = computeMaterialDiff(shown).diff * (battle.color === 'w' ? 1 : -1);
   const developed = activePiece(battle, moves);
   const marked = mission === 'plan' && !developed && new Chess(fen).get(battle.focus)?.color === battle.color;
-  const arrow = preview ? (step === -1 ? preview.better : preview.line[step]?.lan) : alert?.reply || hint;
+  const arrow = preview
+    ? step === -1
+      ? preview.better
+      : preview.line[step]?.lan
+    : warningView
+      ? warningView.arrow
+      : original && !pending
+        ? original.lan
+        : hint;
   const answer = first ? [true, false] : [false, true];
 
   async function analyse(position: string) {
@@ -391,11 +404,42 @@ function Round({
     }
   }
 
-  function play(move: Move, accepted = false) {
+  function undo(through = moves.length) {
+    const rewind = rewindTurn(moves, battle.color, through);
+    if (!rewind || busy) return;
+    setOriginal(rewind.original);
+    setPreviousVerdict('');
+    void run(async () => {
+      const move = rewind.original;
+      const old = assessChoice(move, await analyse(move.before), await analyse(move.after));
+      setPreviousVerdict(old.label + ' · ' + old.why);
+    });
+    setMoves(rewind.kept);
+    setHelp(true);
+    setVision(false);
+    setHint('');
+    setError(false);
+    setPreview(undefined);
+    setReview(undefined);
+    setStep(0);
+    if (outcome) setPractice(true);
+    setOutcome('');
+  }
+
+  function play(move: Move, accepted = false, commit = false) {
     void run(async () => {
       const game = new Chess(battle.fen);
       for (const m of [...moves, move]) game.move(m);
       setPending(move);
+      if (original && !commit && !accepted && original.before === move.before && original.lan !== move.lan) {
+        const before = await analyse(fen);
+        const old = assessChoice(original, before, await analyse(original.after));
+        const replacement = assessChoice(move, before, await analyse(move.after));
+        setChoices([old, replacement]);
+        setStep(0);
+        return;
+      }
+      setChoices([]);
       let mistakes = notes;
       let risky = accepted;
       if (!accepted && !game.isGameOver()) {
@@ -407,6 +451,7 @@ function Round({
             mistakes = [...notes, feedback];
             if (level < 2) {
               setNotes(mistakes);
+              setStep(0);
               setAlert(feedback);
               return;
             }
@@ -431,26 +476,28 @@ function Round({
           ? 0
           : evalToPlayerWinPercent((await analyse(game.fen())).score, battle.color);
         const end = result(game, battle, mission, score, activePiece(battle, played));
-        const recovered = (ignored || risky) && end === 'Mission complete';
+        const recovered =
+          (moves.some((m) => notes.some((n) => n.move === m)) || risky) && end === 'Mission complete';
         const won = (!recovered && end === 'Mission complete') || end === 'Mate delivered';
         setOutcome(recovered ? 'Recovered after a mistake' : end);
-        finish({
-          mission,
-          at: Date.now(),
-          level,
-          fen: battle.fen,
-          won,
-          clean: won && !help && !wrong && !mistakes.length,
-          skills: [
-            mission === 'plan' ? won && !wrong : null,
-            mission === 'safe' ? !wrong && !mistakes.length : null,
-            !mistakes.some((m) => m.dropped) && end !== 'Checkmated',
-            !mistakes.length,
-            mission === 'lead' ? won : null,
-          ],
-        });
+        if (!practice)
+          finish({
+            mission,
+            at: Date.now(),
+            level,
+            fen: battle.fen,
+            won,
+            clean: won && !help && !wrong && !mistakes.length,
+            skills: [
+              mission === 'plan' ? won && !wrong : null,
+              mission === 'safe' ? !wrong && !mistakes.length : null,
+              !mistakes.some((m) => m.dropped) && end !== 'Checkmated',
+              !mistakes.length,
+              mission === 'lead' ? won : null,
+            ],
+          });
       }
-      if (risky) setIgnored(true);
+      setOriginal(undefined);
       setNotes(mistakes);
       setMoves(played);
       setPending(undefined);
@@ -501,7 +548,16 @@ function Round({
                     {
                       from: arrow.slice(0, 2),
                       to: arrow.slice(2, 4),
-                      color: alert || (preview && step !== -1) ? '#f97316' : '#81b64c',
+                      color:
+                        alert || choice
+                          ? (choice?.line ?? alert!).line[step]?.color === battle.color
+                            ? '#81b64c'
+                            : '#f59e0b'
+                          : original && !pending
+                            ? '#38bdf8'
+                            : preview && step !== -1
+                              ? '#f59e0b'
+                              : '#81b64c',
                     },
                   ]
                 : (live?.arrows ?? [])
@@ -524,7 +580,14 @@ function Round({
         </div>
         <h2 className="my-2 text-xl font-bold">
           {demo?.title ??
-            (outcome || (alert ? 'Spot their reply' : started ? missions[mission] : 'What’s your plan?'))}
+            (outcome ||
+              (choice
+                ? 'Compare moves'
+                : alert
+                  ? alert.headline
+                  : started
+                    ? missions[mission]
+                    : 'What’s your plan?'))}
         </h2>
         <div aria-live="polite" className="space-y-3 text-sm leading-relaxed text-zinc-300">
           {demo ? (
@@ -566,6 +629,54 @@ function Round({
                 One possible line. The opponent can play differently. These moves do not count towards your battle.
               </p>
             </>
+          ) : choice ? (
+            <>
+              <div className="flex flex-wrap gap-2">
+                {choices.map((c) => (
+                  <button
+                    key={c.move.lan}
+                    className={button + ' aria-pressed:border-lime-400 aria-pressed:text-lime-300'}
+                    aria-pressed={choice === c}
+                    onClick={() => {
+                      setPending(c.move);
+                      setStep(0);
+                    }}
+                  >
+                    {c.move.san} · {c.label}
+                  </button>
+                ))}
+              </div>
+              <p>{step ? warningView?.caption : choice.why}</p>
+              {choice.line.line.length > 0 && (
+                <div className="flex gap-2">
+                  {step > 0 && (
+                    <button className={button} onClick={() => setStep(step - 1)}>
+                      Back
+                    </button>
+                  )}
+                  {step < choice.line.line.length && (
+                    <button className={button} onClick={() => setStep(step + 1)}>
+                      {step ? 'Next move' : 'Show their reply'}
+                    </button>
+                  )}
+                </div>
+              )}
+              <div className="flex flex-wrap gap-2">
+                <button className={primary} onClick={() => play(choice.move, false, true)}>
+                  Play {choice.move.san}
+                </button>
+                <button
+                  className={button}
+                  onClick={() => {
+                    setPending(undefined);
+                    setChoices([]);
+                    setStep(0);
+                  }}
+                >
+                  Try another
+                </button>
+              </div>
+            </>
           ) : outcome ? (
             <>
               <p>
@@ -597,7 +708,7 @@ function Round({
               ))}
               {preview && (
                 <p>
-                  {preview.note} {alternative(preview)}{' '}
+                  {step >= 0 ? warningFrame(preview, step).caption : alternative(preview)}{' '}
                   <button className={button} onClick={() => setStep(-1)}>
                     Show alternative
                   </button>
@@ -689,13 +800,33 @@ function Round({
             <p>Checking the position…</p>
           ) : alert ? (
             <>
-              <p>
-                After {alert.move.san} · {alert.note}
-              </p>
-              <p className="font-mono text-amber-300">{alert.line.map((m) => m.san).join(' ')}</p>
+              <p className="text-base text-white">{warningView?.caption}</p>
+              {alert.line.length > 0 && (
+                <div className="flex items-center gap-2">
+                  {step > 0 && (
+                    <button className={button} onClick={() => setStep(step - 1)}>
+                      Back
+                    </button>
+                  )}
+                  {step < alert.line.length ? (
+                    <button className={button} onClick={() => setStep(step + 1)}>
+                      {step === 0 ? 'Show me why' : 'Next move'}
+                    </button>
+                  ) : (
+                    <button className={button} onClick={() => setStep(0)}>
+                      Replay
+                    </button>
+                  )}
+                  <span className="text-xs text-zinc-400">
+                    {step}/{alert.line.length}
+                  </span>
+                </div>
+              )}
               <button
                 className={primary}
                 onClick={() => {
+                  setOriginal(alert.move);
+                  setPreviousVerdict(alert.headline);
                   setAlert(undefined);
                   setPending(undefined);
                 }}
@@ -705,6 +836,13 @@ function Round({
               <button className={button + ' ml-2'} onClick={() => play(alert.move, true)}>
                 Play anyway
               </button>
+            </>
+          ) : original ? (
+            <>
+              <p>
+                <b>{original.san}</b> · {previousVerdict}
+              </p>
+              <p>Play another move to compare.</p>
             </>
           ) : (
             <>
@@ -767,7 +905,13 @@ function Round({
                 ))}
             </>
           )}
-          {!demo && (outcome || (started && level < 2)) && (
+          {practice && <p className="text-xs text-zinc-400">Practice · Your first result is saved.</p>}
+          {!demo && !pending && !busy && moves.length > 0 && (
+            <button className={button} onClick={() => undo(review === 0 ? 1 : review)}>
+              {review !== undefined ? 'Retry this turn' : 'Take back move'}
+            </button>
+          )}
+          {!demo && !choice && (outcome || (started && level < 2)) && (
             <button
               className={button}
               aria-pressed={vision}

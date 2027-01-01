@@ -6,7 +6,8 @@ A detailed tour of every training module. For setup and development, see the [RE
 
 - **Coached battles (Train → Middlegame)** give you six moves to improve a piece, protect material or hold a lead. Pick one of 12 set battles or choose **Fresh position** for a Stockfish-checked variation. Changing the level or position starts a new round.
   - Auto adapts separately for each mission. Guided offers explanations, warnings and hints. Assisted waits for a hint request and still warns before a mistake. Independent gives feedback after a costly move. Match saves feedback for the end. Bot settings range from 750 to 1200 and are approximate.
-  - Review the moves or select a costly attempt to step through the engine reply and compare an alternative. **Play on from finish** opens the final position in Situations. Recovering after playing through a warning is tracked separately from clearing the mission.
+  - **Take back move** rewinds your move and the bot reply. Try another move, compare Stockfish’s replies and choose which move to play. Using a takeback counts as help, including in Match mode.
+  - After finishing, select a move and choose **Retry this turn** to practise without scoring the round again. **Play on from finish** opens the final position in Situations.
   - **My skills** shows results from the last 30 rounds. Suggestions use weak skills, falling back to the last 12 reviewed games. Battle clears and up to 100 recent results are saved locally and included in backups.
 
 - **Tactics & Checkmates (`Tactics`)**: 32 Stockfish-verified puzzles across 8 core motifs (**Fork, Pin, Skewer, Discovered Attack, Back-Rank Mate, Removing the Defender, Mate in 1, Mate in 2+**) with multi-move Stockfish-verified solving (accepts any equally winning move or mate), **3-Strike Survival Mode**, and **From My Games** pulling your own missed tactics straight from reviewed games.

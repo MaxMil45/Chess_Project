@@ -2,7 +2,34 @@ import { Chess, type Move } from 'chess.js';
 import type { EngineLine } from '../../types/chess';
 import { evalToPlayerWinPercent } from '../../engine/moveClassifier';
 import { computeMaterialDiff, PIECE_NAME, tryMoveUci, uciToSan } from '../../utils/chessHelpers';
-import { battles, danger, explain, threat, type Battle, type Mission } from './battles';
+import { battles, danger, threat, warning, type Battle, type Mission } from './battles';
+import { newInfluence } from './planDemo';
+
+// A turn includes the bot's reply, except when the player's move ended the game.
+export function rewindTurn(moves: Move[], color: Battle['color'], through = moves.length) {
+  let i = Math.min(through, moves.length) - 1;
+  while (i >= 0 && moves[i].color !== color) i--;
+  if (i < 0) return null;
+  return { kept: moves.slice(0, i), original: moves[i] };
+}
+
+export function assessChoice(move: Move, before: EngineLine, after: EngineLine) {
+  const line = lesson(move, before, after);
+  const best = move.lan === before.uciMove;
+  const risky = !best && warning(before, after, move.color);
+  const loss = evalToPlayerWinPercent(before.score, move.color) - evalToPlayerWinPercent(after.score, move.color);
+  const label = best ? 'Best' : risky ? 'Risky' : loss <= 4 ? 'Sound' : 'Less accurate';
+  const board = new Chess(move.after);
+  const gain = newInfluence(move);
+  const why = board.isCheckmate()
+    ? 'Checkmate.'
+    : board.isDraw()
+      ? 'This ends in a draw.'
+      : risky
+        ? line.headline + '. ' + line.note
+        : (gain?.text ?? (move.captured ? 'You take their ' + PIECE_NAME[move.captured] + '.' : line.note));
+  return { move, label, why, line, risky };
+}
 
 export const levels = ['Guided', 'Assisted', 'Independent', 'Match'] as const;
 export const skillNames = [
@@ -43,7 +70,7 @@ export function training(history: Run[], mission: Mission, fallback: Mission) {
 
 export type Lesson = {
   move: Move;
-  reply: string;
+  headline: string;
   line: Move[];
   note: string;
   better: string;
@@ -66,29 +93,56 @@ export function lesson(move: Move, before: EngineLine, after: EngineLine): Lesso
   const swing =
     (computeMaterialDiff(game.fen()).diff - computeMaterialDiff(move.before).diff) * (move.color === 'w' ? 1 : -1);
   const reply = line[0];
-  const loss = Math.round(
-    evalToPlayerWinPercent(before.score, move.color) - evalToPlayerWinPercent(after.score, move.color),
-  );
-  const undefended = reply?.captured && !new Chess(move.after).isAttacked(reply.to, move.color);
-  const reason = lostMate
-    ? 'You had a forced mate. Look for checks before taking material.'
-    : after.score.type === 'mate'
-      ? 'They can force mate. Look for the first check.'
-      : undefended
-        ? 'Your ' + PIECE_NAME[reply.captured!] + ' on ' + reply.to + ' has no defender.'
-        : reply
-          ? threat(reply)
-          : '';
-  const note = [
-    reason,
-    explain(move.after, after.uciMove),
-    swing < 0
-      ? 'In this line you finish ' + -swing + ' material points worse off than before your move.'
-      : loss > 0
-        ? 'Estimated winning chances fall by ' + loss + ' percentage points.'
-        : 'Compare the two continuations.',
-  ].join(' ');
-  return { move, reply: after.uciMove, line, note, better: before.uciMove, lostMate, dropped: swing <= -2 };
+  const headline = lostMate
+    ? 'You missed a mate'
+    : after.score.type === 'mate' && evalToPlayerWinPercent(after.score, move.color) === 0
+      ? 'They can force mate'
+      : swing < 0
+        ? 'This line costs ' + -swing + (swing === -1 ? ' point' : ' points')
+        : 'Watch their reply';
+  const note = reply ? describeNext(reply, false) : 'Try another move.';
+  return { move, headline, line, note, better: before.uciMove, lostMate, dropped: swing <= -2 };
+}
+
+function describeNext(move: Move, own: boolean) {
+  const piece = (own ? 'Your ' : 'Their ') + PIECE_NAME[move.piece];
+  if (move.san.endsWith('#')) return piece + ' can deliver mate on ' + move.to + '.';
+  if (move.captured)
+    return piece + ' can take ' + (own ? 'their ' : 'your ') + PIECE_NAME[move.captured] + ' on ' + move.to + '.';
+  return piece + ' can move to ' + move.to + (move.san.endsWith('+') ? ' with check.' : '.');
+}
+
+// The board shows the position before the arrow is played.
+export function warningFrame(lesson: Lesson, step: number) {
+  const shown = step === 0 ? lesson.move : lesson.line[step - 1];
+  const next = lesson.line[step];
+  if (!next) {
+    const caption = shown.captured
+      ? (shown.color === lesson.move.color ? 'You took their ' : 'They took your ') +
+        PIECE_NAME[shown.captured] +
+        ' on ' +
+        shown.to +
+        '.'
+      : 'End of this line.';
+    return { shown, caption, arrow: undefined };
+  }
+  const own = next.color === lesson.move.color;
+  const uncovered =
+    next.captured &&
+    !own &&
+    !new Chess(shown.before).attackers(next.to, next.color).includes(next.from) &&
+    new Chess(shown.before).get(next.from)?.type === next.piece &&
+    shown.to !== next.to;
+  const caption = uncovered
+    ? 'Moving the ' +
+      PIECE_NAME[shown.piece] +
+      ' exposes your ' +
+      PIECE_NAME[next.captured!] +
+      ' on ' +
+      next.to +
+      '.'
+    : describeNext(next, own);
+  return { shown, caption, arrow: next.lan };
 }
 
 type Search = (fen: string, depth: number, multipv: number) => Promise<EngineLine[]>;

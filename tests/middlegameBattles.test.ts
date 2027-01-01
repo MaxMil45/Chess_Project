@@ -2,7 +2,15 @@ import { describe, expect, it, vi } from 'vitest';
 import { Chess } from 'chess.js';
 import { planFrames } from '../src/features/middlegame/planDemo';
 import { importLocalProgress } from '../src/db/localProgress';
-import { freshBattle, training, lesson, type Run } from '../src/features/middlegame/battleTraining';
+import {
+  assessChoice,
+  rewindTurn,
+  freshBattle,
+  training,
+  lesson,
+  warningFrame,
+  type Run,
+} from '../src/features/middlegame/battleTraining';
 import {
   activePiece,
   battles,
@@ -25,6 +33,43 @@ const line = (value: number): EngineLine => ({
 });
 
 describe('middlegame battles', () => {
+  it('rewinds whole turns repeatedly and can branch from a reviewed move', () => {
+    const game = new Chess();
+    const moves = ['e4', 'e5', 'Nf3', 'Nc6', 'Bc4', 'Nf6'].map((s) => game.move(s));
+    const back = rewindTurn(moves, 'w')!;
+    expect(back.kept).toEqual(moves.slice(0, 4));
+    expect(back.original.before).toBe(back.kept.at(-1)?.after);
+    expect(rewindTurn(back.kept, 'w')?.original.san).toBe('Nf3');
+    expect(rewindTurn(moves, 'w', 3)?.original.san).toBe('Nf3');
+    expect(rewindTurn(moves, 'w', 1)?.kept).toEqual([]);
+    expect(rewindTurn([], 'w')).toBeNull();
+    expect(moves).toHaveLength(6);
+  });
+
+  it('handles Black finishing without a bot reply and evaluates from Black’s perspective', () => {
+    const game = new Chess();
+    game.move('f3');
+    const moves = ['e5', 'g4', 'Qh4#'].map((s) => game.move(s));
+    const back = rewindTurn(moves, 'b')!;
+    expect(back.kept).toHaveLength(2);
+    const before = { ...line(-500), uciMove: 'd8h4' };
+    expect(assessChoice(back.original, before, line(-500)).why).toBe('Checkmate.');
+    const other = new Chess(back.original.before).move('Nc6');
+    expect(assessChoice(other, before, line(0)).label).toBe('Risky');
+    expect(assessChoice(other, line(-15), line(0)).label).toBe('Sound');
+  });
+  it('shows the bishop capture before explaining why the rook is exposed', () => {
+    const board = new Chess('r2qr1k1/pbpn1ppp/5n2/1B4B1/1b1pP3/2N2N1P/PPP2PP1/2RQK2R b K - 0 1');
+    const move = board.move('a6');
+    const note = lesson(move, line(0), { ...line(250), uciMove: 'g5f6', pv: ['g5f6', 'd7f6', 'b5e8', 'd8e8'] });
+    expect(note.headline).toBe('This line costs 2 points');
+    expect(warningFrame(note, 0).caption).toBe('Their bishop can take your knight on f6.');
+    expect(warningFrame(note, 1).arrow).toBe('d7f6');
+    expect(warningFrame(note, 2).caption).toBe('Moving the knight exposes your rook on e8.');
+    expect(warningFrame(note, 2).arrow).toBe('b5e8');
+    expect(warningFrame(note, 4).arrow).toBeUndefined();
+    expect(warningFrame(note, 0).shown.after).toBe(board.fen());
+  });
   it('shows legal plan examples and real control lines without changing the starting board', () => {
     for (const battle of battles.plan) {
       const frames = planFrames(battle);
