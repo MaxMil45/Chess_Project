@@ -85,7 +85,7 @@ export function buildTodaySteps(i: TodayInput): TodayStep[] {
   const general: TodayStep[] = [
     { key: 'race', title: `Count a pawn race: ${i.nextRace}`, why: 'Predict the result first, then prove it.', minutes: 3 },
     { key: 'situation', title: `Play it out: ${i.nextSituation}`, why: 'A typical position against Stockfish at your level.', minutes: 8 },
-    { key: 'middlegame', title: 'Learn a middlegame plan', why: 'Short lessons on what to do when there is no tactic.', minutes: 6 },
+    { key: 'middlegame', title: 'Play a middlegame battle', why: 'Choose a plan and play six moves with a coach.', minutes: 6 },
     { key: 'learn', title: 'Learn an opening', why: 'See the main replies and the idea behind each one.', minutes: 10 },
     { key: 'vision', title: 'Warm up your board vision', why: 'Quick games for spotting squares and loose pieces.', minutes: 2 },
   ];

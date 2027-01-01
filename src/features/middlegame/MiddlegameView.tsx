@@ -1,5 +1,6 @@
 import { reviewMoveNumber } from '../../utils/reviewMoveNumber';
 import { weeklyLeaks } from './weeklyLeaks';
+import { BattleCoach } from './BattleCoach';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Chess } from 'chess.js';
 import {
@@ -69,7 +70,29 @@ interface PersonalLeak {
   opponent: string;
 }
 
-export const MiddlegameView: React.FC<MiddlegameViewProps> = ({
+export const MiddlegameView: React.FC<MiddlegameViewProps> = (props) => {
+  const [battle, setBattle] = useState(() => {
+    try { return localStorage.getItem('kf-middle-view') !== 'lessons'; } catch { return true; }
+  });
+  return (
+    <div className="flex h-full flex-col">
+      <div className="flex shrink-0 justify-center gap-2 border-b border-white/10 bg-[#1b1a17] p-1.5">
+        {[true, false].map(active => (
+          <button key={String(active)} aria-pressed={battle === active} onClick={() => {
+              setBattle(active);
+              try { localStorage.setItem('kf-middle-view',active ? 'battle':'lessons'); } catch { /* session only */ }
+            }}
+            className="cursor-pointer rounded-lg px-3 py-1.5 text-xs font-bold text-zinc-400 aria-pressed:bg-[#81b64c]/15 aria-pressed:text-[#a5d473]">
+            {active ? 'Coached battles' : 'Lessons & my games'}
+          </button>
+        ))}
+      </div>
+      <div className="min-h-0 flex-1">{battle ? <BattleCoach onJump={props.onJumpToSituation} /> : <Lessons {...props} />}</div>
+    </div>
+  );
+};
+
+const Lessons: React.FC<MiddlegameViewProps> = ({
   onNemesisUpdated,
   onJumpToSituation,
 }) => {

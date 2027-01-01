@@ -4,6 +4,11 @@ A detailed tour of every training module. For setup and development, see the [RE
 
 ## Training modules
 
+- **Coached battles (Train → Middlegame)** give you six moves to improve a piece, protect material or hold a lead. Pick one of 12 set battles or choose **Fresh position** for a Stockfish-checked variation. Changing the level or position starts a new round.
+  - Auto adapts separately for each mission. Guided offers explanations, warnings and hints. Assisted waits for a hint request and still warns before a mistake. Independent gives feedback after a costly move. Match saves feedback for the end. Bot settings range from 750 to 1200 and are approximate.
+  - Review the moves or select a costly attempt to step through the engine reply and compare an alternative. **Play on from finish** opens the final position in Situations. Recovering after playing through a warning is tracked separately from clearing the mission.
+  - **My skills** shows results from the last 30 rounds. Suggestions use weak skills, falling back to the last 12 reviewed games. Battle clears and up to 100 recent results are saved locally and included in backups.
+
 - **Tactics & Checkmates (`Tactics`)**: 32 Stockfish-verified puzzles across 8 core motifs (**Fork, Pin, Skewer, Discovered Attack, Back-Rank Mate, Removing the Defender, Mate in 1, Mate in 2+**) with multi-move Stockfish-verified solving (accepts any equally winning move or mate), **3-Strike Survival Mode**, and **From My Games** pulling your own missed tactics straight from reviewed games.
 - **Situational Sparring (`Situations`)**: 25 Stockfish-verified endgame, defensive, pawn-structure, checkmate ladder, and attacking drills (Lucena, Philidor, K+Q mate, 2-Rook Ladder, 2-Bishop mate, Wrong-Color Bishop fortress, Queen vs 7th-rank rook pawn stalemate draw, IQP, Carlsbad, Greek Gift, etc.) + **Custom FEN Creator** + optional **Anti-Blunder Coach Shield** (live threat arrows + second-chance warning before dropping a piece).
   - **Escalating Pressure Ladder**: 4 Mastery Tiers (Learn 1350 → Solidify 1650 → Practical Swindler 1950 → Clutch 30s+2s clock).

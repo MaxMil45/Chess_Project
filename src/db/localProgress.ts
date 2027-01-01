@@ -54,6 +54,21 @@ const JSON_KEYS: Record<string, Merge> = {
   'kf-opening-visits': mergeCounts,
   'kf-second-chance': mergeMastery,
   'kf-quick-check': mergeMastery,
+  'kf-middlegame-battles': (a,b) => {
+    const merged = mergeMastery(a,b) as Record<string, unknown>;
+    for (const [id,row] of Object.entries(merged)) {
+      if (!isObject(row)) continue;
+      const left = isObject(a) && a[id];
+      const right = isObject(b) && b[id];
+      merged[id] = { ...row, cleared: !!((isObject(left) && left.cleared) || (isObject(right) && right.cleared)) };
+    }
+    return merged;
+  },
+  'kf-battle-history': (a,b) => {
+    const runs = [...(Array.isArray(a) ? a : []), ...(Array.isArray(b) ? b : [])]
+      .filter(r => isObject(r) && Array.isArray(r.skills) && typeof r.at === 'number');
+    return [...new Map(runs.map(r => [r.at, r])).values()].sort((x,y) => x.at - y.at).slice(-100);
+  },
   'kf-endgames': mergeMastery,
   'kf-flip-quick': mergeRushRuns,
   'kf-sessions': mergeRushRuns,
@@ -62,6 +77,7 @@ const JSON_KEYS: Record<string, Merge> = {
 /** Plain settings: restored only when this device has no value of its own. */
 const PREFERENCE_KEYS = [
   'kf-default-account',
+  'kf-middle-view',
   'kf-chesscom-user',
   'kf-lichess-user',
   'kf-board-theme',
