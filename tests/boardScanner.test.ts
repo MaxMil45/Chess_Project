@@ -100,6 +100,18 @@ describe('boardScanner homography & warp', () => {
     expect(projectPoint(h!, 0, 1).x).toBeCloseTo(10, 3);
   });
 
+  it('maps pixel centers accurately without half-pixel shift on an identity warp', () => {
+    const src = makeSolid(16, 16, [10, 20, 30]);
+    fillRect(src, 4, 4, 1, 1, [250, 240, 230]);
+    const warped = warpImageBuffer(src, [{ x: 0, y: 0 }, { x: 16, y: 0 }, { x: 16, y: 16 }, { x: 0, y: 16 }], 16);
+    const i = (4 * 16 + 4) * 4;
+    expect(warped.data[i]).toBe(250);
+    expect(warped.data[i + 1]).toBe(240);
+    expect(warped.data[i + 2]).toBe(230);
+    const j = (4 * 16 + 3) * 4;
+    expect(warped.data[j]).toBe(10);
+  });
+
   it('warps an inset board region back into a square 8x8 checkerboard', () => {
     const src = makeSolid(400, 300, [25, 25, 25]);
     drawCheckerboard(src, 80, 30, 240);
@@ -127,6 +139,22 @@ describe('detectBoardQuad', () => {
     expect(det.quad[0].y).toBeLessThan(10);
     expect(det.quad[2].x).toBeGreaterThan(310);
     expect(det.quad[2].y).toBeGreaterThan(310);
+  });
+
+  it('strips an asymmetric thin outer border frame instead of letting it bleed into edge squares', () => {
+    const img = makeSolid(793, 781, [48, 46, 43]);
+    drawCheckerboard(img, 7, 3, 776, [182, 175, 179], [102, 106, 114]);
+    const det = detectBoardQuad(img);
+    expect(det.autoDetected).toBe(true);
+    expect(Math.abs(det.quad[0].x - 7)).toBeLessThanOrEqual(2);
+    expect(Math.abs(det.quad[0].y - 3)).toBeLessThanOrEqual(2);
+    expect(Math.abs(det.quad[2].x - 783)).toBeLessThanOrEqual(2);
+    expect(Math.abs(det.quad[2].y - 779)).toBeLessThanOrEqual(2);
+
+    const warped = warpImageBuffer(img, det.quad, 512);
+    const res = scanWarpedBoard(warped);
+    expect(res.pieceCount).toBe(0);
+    expect(res.grid[7][7]).toBeNull();
   });
 
   it('auto-detects a checkerboard embedded inside UI chrome', () => {
@@ -176,6 +204,56 @@ describe('segmentSquare, occupancy & piece color', () => {
     expect(res.grid[6][4]).toBeNull();
     expect(res.grid[4][4]).toBeNull();
     expect(res.orientation).toBe('white');
+  });
+
+  it('keeps white and black piece colors accurate on dimmed screenshots', () => {
+    const board = makeSolid(512, 512, [0, 0, 0]);
+    drawCheckerboard(board, 0, 0, 512, [155, 155, 138], [76, 98, 56]);
+    // 65% brightness: white fill ~165 (below fixed 175 cutoff), black fill ~15
+    drawPieceBlob(board, 7, 4, [165, 165, 165], [10, 10, 10]);
+    drawPieceBlob(board, 6, 3, [165, 165, 165], [10, 10, 10]);
+    drawPieceBlob(board, 0, 4, [15, 15, 15], [0, 0, 0]);
+    drawPieceBlob(board, 1, 3, [15, 15, 15], [0, 0, 0]);
+
+    const res = scanWarpedBoard(board);
+    expect(res.pieceCount).toBe(4);
+    expect(res.grid[7][4]?.[0]).toBe('w');
+    expect(res.grid[6][3]?.[0]).toBe('w');
+    expect(res.grid[0][4]?.[0]).toBe('b');
+    expect(res.grid[1][3]?.[0]).toBe('b');
+  });
+
+  it('ignores background grain and handles planar lighting gradients across squares', () => {
+    const board = makeSolid(512, 512, [0, 0, 0]);
+    drawCheckerboard(board, 0, 0, 512, [238, 238, 210], [118, 150, 86]);
+    drawPieceBlob(board, 7, 4, [250, 250, 250], [12, 12, 12]);
+    drawPieceBlob(board, 0, 0, [20, 20, 20], [0, 0, 0]);
+
+    // Apply a smooth vignette + deterministic grain across the entire board.
+    let seed = 7;
+    const rand = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return (seed / 0xffffffff) * 2 - 1;
+    };
+    const cx = 256;
+    const cy = 256;
+    const maxD = Math.hypot(cx, cy);
+    for (let y = 0; y < 512; y++) {
+      for (let x = 0; x < 512; x++) {
+        const i = (y * 512 + x) * 4;
+        const f = 1 - 0.3 * Math.pow(Math.hypot(x - cx, y - cy) / maxD, 2);
+        const n = rand() * 14;
+        board.data[i] = Math.max(0, Math.min(255, Math.round(board.data[i] * f + n)));
+        board.data[i + 1] = Math.max(0, Math.min(255, Math.round(board.data[i + 1] * f + n)));
+        board.data[i + 2] = Math.max(0, Math.min(255, Math.round(board.data[i + 2] * f + n)));
+      }
+    }
+
+    const res = scanWarpedBoard(board);
+    expect(res.pieceCount).toBe(2);
+    expect(res.grid[7][4]?.[0]).toBe('w');
+    expect(res.grid[0][0]?.[0]).toBe('b');
+    expect(res.grid[7][7]).toBeNull();
   });
 });
 

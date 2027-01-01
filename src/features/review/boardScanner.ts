@@ -236,21 +236,25 @@ export function warpImageBuffer(
     for (let dx = 0; dx < dstSize; dx++) {
       const u = (dx + 0.5) / dstSize;
       const denom = h[6] * u + h[7] * v + h[8];
-      const sx = (h[0] * u + h[1] * v + h[2]) / denom;
-      const sy = (h[3] * u + h[4] * v + h[5]) / denom;
+      // Shift by -0.5 to map continuous corner coordinates [0..W] to pixel centers [0..W-1],
+      // preventing a constant half-pixel blur/shift even on identity warps.
+      const sx = (h[0] * u + h[1] * v + h[2]) / denom - 0.5;
+      const sy = (h[3] * u + h[4] * v + h[5]) / denom - 0.5;
 
       const di = (dy * dstSize + dx) * 4;
-      if (sx < 0 || sy < 0 || sx > maxX || sy > maxY) {
+      if (sx < -0.5 || sy < -0.5 || sx > maxX + 0.5 || sy > maxY + 0.5) {
         out[di + 3] = 255;
         continue;
       }
       // Bilinear interpolation
-      const x0 = Math.floor(sx);
-      const y0 = Math.floor(sy);
+      const csx = Math.max(0, Math.min(maxX, sx));
+      const csy = Math.max(0, Math.min(maxY, sy));
+      const x0 = Math.floor(csx);
+      const y0 = Math.floor(csy);
       const x1 = Math.min(maxX, x0 + 1);
       const y1 = Math.min(maxY, y0 + 1);
-      const fx = sx - x0;
-      const fy = sy - y0;
+      const fx = csx - x0;
+      const fy = csy - y0;
       const w00 = (1 - fx) * (1 - fy);
       const w10 = fx * (1 - fy);
       const w01 = (1 - fx) * fy;
@@ -356,16 +360,20 @@ function scoreCheckerboard(
   const consistency = matches / 64;
   if (consistency < 0.72) return 0;
 
-  // Verify the 7 internal vertical & horizontal grid lines show real color jumps
+  // Verify the 7 internal vertical & horizontal grid lines show real color jumps.
+  // Use a small scale-aware offset so 1-2px bevels are straddled cleanly without
+  // letting a coarse downsampled buffer accept borders shifted by several pixels.
   let lineHits = 0;
   const lineChecks = 14 * 8;
   const minJump = Math.max(18, sep * 0.35);
+  const offX = Math.max(1.5, Math.min(3.5, cellW * 0.035));
+  const offY = Math.max(1.5, Math.min(3.5, cellH * 0.035));
   for (let k = 1; k < 8; k++) {
     const lx = x0 + k * cellW;
+    const ax = Math.max(0, Math.min(buf.width - 1, Math.round(lx - offX)));
+    const bx = Math.max(0, Math.min(buf.width - 1, Math.round(lx + offX)));
     for (let r = 0; r < 8; r++) {
       const py = Math.round(y0 + (r + 0.12) * cellH);
-      const ax = Math.max(0, Math.min(buf.width - 1, Math.round(lx - 1.5)));
-      const bx = Math.max(0, Math.min(buf.width - 1, Math.round(lx + 1.5)));
       const ai = (py * width + ax) * 4;
       const bi = (py * width + bx) * 4;
       if (rgbDist(data[ai], data[ai + 1], data[ai + 2], data[bi], data[bi + 1], data[bi + 2]) >= minJump) {
@@ -373,10 +381,10 @@ function scoreCheckerboard(
       }
     }
     const ly = y0 + k * cellH;
+    const ay = Math.max(0, Math.min(buf.height - 1, Math.round(ly - offY)));
+    const by = Math.max(0, Math.min(buf.height - 1, Math.round(ly + offY)));
     for (let c = 0; c < 8; c++) {
       const px = Math.round(x0 + (c + 0.12) * cellW);
-      const ay = Math.max(0, Math.min(buf.height - 1, Math.round(ly - 1.5)));
-      const by = Math.max(0, Math.min(buf.height - 1, Math.round(ly + 1.5)));
       const ai = (ay * width + px) * 4;
       const bi = (by * width + px) * 4;
       if (rgbDist(data[ai], data[ai + 1], data[ai + 2], data[bi], data[bi + 1], data[bi + 2]) >= minJump) {
@@ -387,7 +395,7 @@ function scoreCheckerboard(
   const edgeRatio = lineHits / lineChecks;
   if (edgeRatio < 0.38) return 0;
 
-  return Math.min(1, consistency * 0.5 + edgeRatio * 0.4 + Math.min(0.1, sep / 1200));
+  return consistency * 0.5 + edgeRatio * 0.4 + Math.min(0.1, sep / 1200);
 }
 
 /** Finds strong 1D alternating-boundary intervals along a projection signal. */
@@ -468,30 +476,189 @@ function computeEdgeProjections(buf: ImageBuffer): { col: Float32Array; row: Flo
 }
 
 /**
+ * Trims solid/uniform outer frame rows and columns from a candidate board rectangle
+ * (e.g. dark app borders or 1-2px outer frames around screenshots) without eating into
+ * alternating checkerboard squares.
+ */
+function stripUniformBorderInRect(
+  buf: ImageBuffer,
+  rx0: number,
+  ry0: number,
+  rx1: number,
+  ry1: number,
+  maxTrimX: number,
+  maxTrimY: number
+): { x0: number; y0: number; x1: number; y1: number } {
+  const { data, width, height } = buf;
+  let x0 = Math.max(0, Math.round(rx0));
+  let y0 = Math.max(0, Math.round(ry0));
+  let x1 = Math.min(width, Math.round(rx1));
+  let y1 = Math.min(height, Math.round(ry1));
+
+  const isUniformCol = (x: number): boolean => {
+    const pad = Math.floor((y1 - y0) * 0.05);
+    const start = y0 + pad;
+    const end = y1 - pad;
+    const span = end - start;
+    if (span < 16) return false;
+    const step = Math.max(1, Math.floor(span / 32));
+    const samples: [number, number, number][] = [];
+    for (let y = start; y < end; y += step) {
+      const i = (y * width + x) * 4;
+      samples.push([data[i], data[i + 1], data[i + 2]]);
+    }
+    const med = medianRgb(samples);
+    let same = 0;
+    for (const s of samples) {
+      if (rgbDist(s[0], s[1], s[2], med[0], med[1], med[2]) <= 32) same++;
+    }
+    return same / samples.length >= 0.86;
+  };
+
+  const isUniformRow = (y: number): boolean => {
+    const pad = Math.floor((x1 - x0) * 0.05);
+    const start = x0 + pad;
+    const end = x1 - pad;
+    const span = end - start;
+    if (span < 16) return false;
+    const step = Math.max(1, Math.floor(span / 32));
+    const samples: [number, number, number][] = [];
+    for (let x = start; x < end; x += step) {
+      const i = (y * width + x) * 4;
+      samples.push([data[i], data[i + 1], data[i + 2]]);
+    }
+    const med = medianRgb(samples);
+    let same = 0;
+    for (const s of samples) {
+      if (rgbDist(s[0], s[1], s[2], med[0], med[1], med[2]) <= 32) same++;
+    }
+    return same / samples.length >= 0.86;
+  };
+
+  const leftLim = Math.min(x1 - 48, x0 + maxTrimX);
+  const rightLim = Math.max(x0 + 48, x1 - maxTrimX);
+  const topLim = Math.min(y1 - 48, y0 + maxTrimY);
+  const bottomLim = Math.max(y0 + 48, y1 - maxTrimY);
+
+  while (x0 < leftLim && isUniformCol(x0)) x0++;
+  while (x1 > rightLim && isUniformCol(x1 - 1)) x1--;
+  while (y0 < topLim && isUniformRow(y0)) y0++;
+  while (y1 > bottomLim && isUniformRow(y1 - 1)) y1--;
+
+  return { x0, y0, x1, y1 };
+}
+
+/**
+ * Refines each of the 4 board edges independently against `buf` using checkerboard
+ * alignment. Optionally clamps edges inside `bounds` so refinement never drifts back
+ * into a known stripped frame.
+ */
+function refineBoardEdges(
+  buf: ImageBuffer,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  bounds: { x0: number; y0: number; x1: number; y1: number } = { x0: 0, y0: 0, x1: buf.width, y1: buf.height }
+): { x0: number; y0: number; x1: number; y1: number; score: number } {
+  let left = Math.max(bounds.x0, Math.round(x0));
+  let top = Math.max(bounds.y0, Math.round(y0));
+  let right = Math.min(bounds.x1, Math.round(x1));
+  let bottom = Math.min(bounds.y1, Math.round(y1));
+  let score = scoreCheckerboard(buf, left, top, right - left, bottom - top);
+
+  const initStep = Math.max(4, Math.round(Math.min(right - left, bottom - top) * 0.02));
+  const steps = initStep > 6 ? [initStep, 6, 3, 2, 1] : [6, 3, 2, 1];
+  for (const step of steps) {
+    for (let pass = 0; pass < 3; pass++) {
+      let improved = false;
+      for (const dl of [-step, 0, step]) {
+        const nl = left + dl;
+        if (nl < bounds.x0 || right - nl < 48) continue;
+        const s = scoreCheckerboard(buf, nl, top, right - nl, bottom - top);
+        if (s > score + 0.002) {
+          left = nl;
+          score = s;
+          improved = true;
+        }
+      }
+      for (const dr of [-step, 0, step]) {
+        const nr = right + dr;
+        if (nr > bounds.x1 || nr - left < 48) continue;
+        const s = scoreCheckerboard(buf, left, top, nr - left, bottom - top);
+        if (s > score + 0.002) {
+          right = nr;
+          score = s;
+          improved = true;
+        }
+      }
+      for (const dt of [-step, 0, step]) {
+        const nt = top + dt;
+        if (nt < bounds.y0 || bottom - nt < 48) continue;
+        const s = scoreCheckerboard(buf, left, nt, right - left, bottom - nt);
+        if (s > score + 0.002) {
+          top = nt;
+          score = s;
+          improved = true;
+        }
+      }
+      for (const db of [-step, 0, step]) {
+        const nb = bottom + db;
+        if (nb > bounds.y1 || nb - top < 48) continue;
+        const s = scoreCheckerboard(buf, left, top, right - left, nb - top);
+        if (s > score + 0.002) {
+          bottom = nb;
+          score = s;
+          improved = true;
+        }
+      }
+      if (!improved) break;
+    }
+  }
+  return { x0: left, y0: top, x1: right, y1: bottom, score };
+}
+
+/**
  * Automatically locates a digital 8×8 chess board in an image (best for screenshots
  * and nearly straight photos of screens). Falls back to a centered square if uncertain.
  */
 export function detectBoardQuad(src: ImageBuffer): DetectedBoard {
   const { width, height } = src;
-  const { buf, scale } = downsample(src, 320);
 
-  // Fast path: check if the entire image is already a cropped square board
-  const aspect = width / height;
-  if (aspect >= 0.96 && aspect <= 1.04) {
-    const fullScore = scoreCheckerboard(buf, 0, 0, buf.width, buf.height);
-    if (fullScore >= 0.78) {
-      return {
-        quad: [
-          { x: 0, y: 0 },
-          { x: width, y: 0 },
-          { x: width, y: height },
-          { x: 0, y: height },
-        ],
-        confidence: fullScore,
-        autoDetected: true,
-      };
+  // Fast path: check if the entire image (minus any thin uniform outer border frame)
+  // is already a cropped square board. Always verify at full resolution so a thin
+  // frame (3-15px) cannot slip past a downsampled check and bleed into border squares.
+  const stripped = stripUniformBorderInRect(
+    src,
+    0,
+    0,
+    width,
+    height,
+    Math.floor(width * 0.08),
+    Math.floor(height * 0.08)
+  );
+  const sw = stripped.x1 - stripped.x0;
+  const sh = stripped.y1 - stripped.y0;
+  if (sw >= 48 && sh >= 48) {
+    const aspect = sw / sh;
+    if (aspect >= 0.94 && aspect <= 1.06) {
+      const fullScore = scoreCheckerboard(src, stripped.x0, stripped.y0, sw, sh);
+      if (fullScore >= 0.78) {
+        return {
+          quad: [
+            { x: stripped.x0, y: stripped.y0 },
+            { x: stripped.x1, y: stripped.y0 },
+            { x: stripped.x1, y: stripped.y1 },
+            { x: stripped.x0, y: stripped.y1 },
+          ],
+          confidence: fullScore,
+          autoDetected: true,
+        };
+      }
     }
   }
+
+  const { buf, scale } = downsample(src, 320);
 
   const { col, row } = computeEdgeProjections(buf);
   const shortSide = Math.min(buf.width, buf.height);
@@ -537,67 +704,60 @@ export function detectBoardQuad(src: ImageBuffer): DetectedBoard {
     return { quad: defaultQuad(width, height), confidence: best?.score ?? 0, autoDetected: false };
   }
 
-  // Local coordinate refinement on downsampled buffer (snaps to exact grid lines)
-  let { x0, y0, w, h, score } = best;
-  for (const refineStep of [2, 1]) {
-    for (let pass = 0; pass < 3; pass++) {
-      let improved = false;
-      for (const dx of [-refineStep, 0, refineStep]) {
-        for (const dw of [-refineStep * 2, 0, refineStep * 2]) {
-          const nx = x0 + dx;
-          const nw = w + dw;
-          if (nx < 0 || nx + nw > buf.width || nw < 48) continue;
-          const s = scoreCheckerboard(buf, nx, y0, nw, h);
-          if (s > score + 0.004) {
-            x0 = nx;
-            w = nw;
-            score = s;
-            improved = true;
-          }
-        }
-      }
-      for (const dy of [-refineStep, 0, refineStep]) {
-        for (const dh of [-refineStep * 2, 0, refineStep * 2]) {
-          const ny = y0 + dy;
-          const nh = h + dh;
-          if (ny < 0 || ny + nh > buf.height || nh < 48) continue;
-          const s = scoreCheckerboard(buf, x0, ny, w, nh);
-          if (s > score + 0.004) {
-            y0 = ny;
-            h = nh;
-            score = s;
-            improved = true;
-          }
-        }
-      }
-      if (!improved) break;
-    }
-  }
-
+  // Scale the coarse box back to full resolution, then snap each edge and strip any
+  // remaining uniform outer frame so border pixels never bleed into edge squares.
   const inv = 1 / scale;
-  const rx0 = Math.max(0, x0 * inv);
-  const ry0 = Math.max(0, y0 * inv);
-  const rx1 = Math.min(width, (x0 + w) * inv);
-  const ry1 = Math.min(height, (y0 + h) * inv);
+  const approxX0 = Math.max(0, best.x0 * inv);
+  const approxY0 = Math.max(0, best.y0 * inv);
+  const approxX1 = Math.min(width, (best.x0 + best.w) * inv);
+  const approxY1 = Math.min(height, (best.y0 + best.h) * inv);
+
+  const refined = refineBoardEdges(src, approxX0, approxY0, approxX1, approxY1);
+  const maxTrimX = Math.floor((refined.x1 - refined.x0) * 0.05);
+  const maxTrimY = Math.floor((refined.y1 - refined.y0) * 0.05);
+  const tight = stripUniformBorderInRect(
+    src,
+    refined.x0,
+    refined.y0,
+    refined.x1,
+    refined.y1,
+    maxTrimX,
+    maxTrimY
+  );
+  const finalScore = Math.max(
+    refined.score,
+    scoreCheckerboard(src, tight.x0, tight.y0, tight.x1 - tight.x0, tight.y1 - tight.y0)
+  );
 
   return {
     quad: [
-      { x: rx0, y: ry0 },
-      { x: rx1, y: ry0 },
-      { x: rx1, y: ry1 },
-      { x: rx0, y: ry1 },
+      { x: tight.x0, y: tight.y0 },
+      { x: tight.x1, y: tight.y0 },
+      { x: tight.x1, y: tight.y1 },
+      { x: tight.x0, y: tight.y1 },
     ],
-    confidence: score,
+    confidence: Math.min(1, finalScore),
     autoDetected: true,
   };
 }
 
 // ── Square Background Estimation & Piece Segmentation ────────────────────────
 
-function sampleSquareBorderColor(buf: ImageBuffer, r: number, c: number): {
+interface SquareBgInfo {
   color: [number, number, number];
   edgesAgree: number;
-} {
+  /** Per-edge median colors [top, bottom, left, right] for gradient-aware subtraction. */
+  edgeMeds: [
+    [number, number, number],
+    [number, number, number],
+    [number, number, number],
+    [number, number, number],
+  ];
+  /** Robust border noise estimate (85th-percentile RGB dist from each edge's median). */
+  noise: number;
+}
+
+function sampleSquareBorderColor(buf: ImageBuffer, r: number, c: number): SquareBgInfo {
   const sq = buf.width / 8;
   const x0 = Math.floor(c * sq);
   const y0 = Math.floor(r * sq);
@@ -626,26 +786,44 @@ function sampleSquareBorderColor(buf: ImageBuffer, r: number, c: number): {
     push(right, x0 + size - 1 - margin, y0 + i);
   }
 
-  const edgeMeds = [medianRgb(top), medianRgb(bottom), medianRgb(left), medianRgb(right)];
+  const edgeMeds: SquareBgInfo['edgeMeds'] = [
+    medianRgb(top),
+    medianRgb(bottom),
+    medianRgb(left),
+    medianRgb(right),
+  ];
   const color = medianRgb(edgeMeds);
   const edgesAgree = edgeMeds.filter(
     (e) => rgbDist(e[0], e[1], e[2], color[0], color[1], color[2]) <= 28
   ).length;
 
-  return { color, edgesAgree };
+  // Estimate per-square background noise (grain, JPEG ringing, wood texture) from edge residuals.
+  const devs: number[] = [];
+  const edgeLists = [top, bottom, left, right];
+  for (let e = 0; e < 4; e++) {
+    const em = edgeMeds[e];
+    for (const px of edgeLists[e]) {
+      devs.push(rgbDist(px[0], px[1], px[2], em[0], em[1], em[2]));
+    }
+  }
+  devs.sort((a, b) => a - b);
+  const noise = devs.length > 0 ? devs[Math.min(devs.length - 1, Math.floor(devs.length * 0.85))] : 0;
+
+  return { color, edgesAgree, edgeMeds, noise };
 }
 
 export function estimateBoardColors(buf: ImageBuffer): {
   lightColor: [number, number, number];
   darkColor: [number, number, number];
   squareBgs: [number, number, number][][];
+  squareInfo: SquareBgInfo[][];
 } {
-  const perSquare: { color: [number, number, number]; edgesAgree: number }[][] = [];
+  const perSquare: SquareBgInfo[][] = [];
   const even: [number, number, number][] = [];
   const odd: [number, number, number][] = [];
 
   for (let r = 0; r < 8; r++) {
-    const row: { color: [number, number, number]; edgesAgree: number }[] = [];
+    const row: SquareBgInfo[] = [];
     for (let c = 0; c < 8; c++) {
       const sample = sampleSquareBorderColor(buf, r, c);
       row.push(sample);
@@ -663,17 +841,18 @@ export function estimateBoardColors(buf: ImageBuffer): {
   const lightColor = evenLuma >= oddLuma ? medEven : medOdd;
   const darkColor = evenLuma >= oddLuma ? medOdd : medEven;
 
-  // Use a square's own border color only when it truly looks highlighted
-  // (at least 3 of its 4 edges agree AND differ clearly from its parity baseline).
+  // Use a square's own border color whenever at least 3 of its 4 edges agree and it
+  // differs meaningfully from the parity baseline (handles highlights, vignetting,
+  // and uneven screen brightness across photos).
   const squareBgs: [number, number, number][][] = perSquare.map((row, r) =>
     row.map(({ color: bg, edgesAgree }, c) => {
       const baseline = (r + c) % 2 === 0 ? medEven : medOdd;
       const dist = rgbDist(bg[0], bg[1], bg[2], baseline[0], baseline[1], baseline[2]);
-      return dist > 26 && edgesAgree >= 3 ? bg : baseline;
+      return dist > 14 && edgesAgree >= 3 ? bg : baseline;
     })
   );
 
-  return { lightColor, darkColor, squareBgs };
+  return { lightColor, darkColor, squareBgs, squareInfo: perSquare };
 }
 
 interface SquareSegmentation {
@@ -682,6 +861,8 @@ interface SquareSegmentation {
   mask: Uint8Array;
   /** Grayscale luminance (0..255) at `sqSize × sqSize`. */
   gray: Uint8Array;
+  /** Eroded interior pixel luminances for adaptive White/Black calibration. */
+  interiorLumas: number[];
   sqSize: number;
   bbox: { x0: number; y0: number; x1: number; y1: number };
   fillRatio: number;
@@ -836,7 +1017,8 @@ function segmentSquare(
   buf: ImageBuffer,
   r: number,
   c: number,
-  bg: [number, number, number]
+  bg: [number, number, number],
+  info?: SquareBgInfo
 ): SquareSegmentation {
   const sqSize = Math.floor(buf.width / 8);
   const x0 = c * sqSize;
@@ -847,12 +1029,46 @@ function segmentSquare(
   const gray = new Uint8Array(sqSize * sqSize);
   const margin = Math.max(2, Math.floor(sqSize * 0.04));
 
-  // Threshold adaptive to JPEG/photo noise
-  const diffThresh = 32;
+  // Adapt foreground threshold to measured border noise so clean screenshots stay sharp
+  // while noisy/JPEG/wood-grain photos suppress background speckles without dropping dark pieces.
+  const edgeNoise = info?.noise ?? 0;
+  const diffThresh = Math.max(30, Math.min(48, edgeNoise * 2.2 + 24));
+  const minPeakDist = Math.max(52, diffThresh * 1.15);
+
+  // Detect gentle planar lighting gradients across a square (e.g. vignette / screen glare).
+  // Require the midpoints of opposite edge pairs to agree so a single edge polluted by a
+  // piece base or drop-shadow never fakes a gradient and eats the bottom of the piece.
+  const edgeMeds = info?.edgeMeds;
+  let isPlanarGrad = false;
+  if (edgeMeds != null && info!.edgesAgree >= 3) {
+    const [t, bo, le, ri] = edgeMeds;
+    const planarErr = rgbDist(
+      (t[0] + bo[0]) * 0.5,
+      (t[1] + bo[1]) * 0.5,
+      (t[2] + bo[2]) * 0.5,
+      (le[0] + ri[0]) * 0.5,
+      (le[1] + ri[1]) * 0.5,
+      (le[2] + ri[2]) * 0.5
+    );
+    isPlanarGrad = planarErr <= 10;
+  }
+  const useGradY =
+    isPlanarGrad &&
+    edgeMeds != null &&
+    rgbDist(edgeMeds[0][0], edgeMeds[0][1], edgeMeds[0][2], edgeMeds[1][0], edgeMeds[1][1], edgeMeds[1][2]) >= 8 &&
+    rgbDist(edgeMeds[0][0], edgeMeds[0][1], edgeMeds[0][2], edgeMeds[1][0], edgeMeds[1][1], edgeMeds[1][2]) <= 60;
+  const useGradX =
+    isPlanarGrad &&
+    edgeMeds != null &&
+    rgbDist(edgeMeds[2][0], edgeMeds[2][1], edgeMeds[2][2], edgeMeds[3][0], edgeMeds[3][1], edgeMeds[3][2]) >= 8 &&
+    rgbDist(edgeMeds[2][0], edgeMeds[2][1], edgeMeds[2][2], edgeMeds[3][0], edgeMeds[3][1], edgeMeds[3][2]) <= 60;
+  const useGrad = useGradX || useGradY;
+
   let maxDist = 0;
   let fgCount = 0;
 
   for (let y = 0; y < sqSize; y++) {
+    const ty = y / Math.max(1, sqSize - 1);
     for (let x = 0; x < sqSize; x++) {
       const idx = ((y0 + y) * width + (x0 + x)) * 4;
       const rr = data[idx];
@@ -861,7 +1077,29 @@ function segmentSquare(
       const li = y * sqSize + x;
       gray[li] = Math.round(luma(rr, gg, bb));
       if (x < margin || y < margin || x >= sqSize - margin || y >= sqSize - margin) continue;
-      const d = rgbDist(rr, gg, bb, bg[0], bg[1], bg[2]);
+
+      let br = bg[0];
+      let bg_ = bg[1];
+      let bb_ = bg[2];
+      if (useGrad && edgeMeds) {
+        const tx = x / Math.max(1, sqSize - 1);
+        const [t, bo, le, ri] = edgeMeds;
+        if (useGradX && useGradY) {
+          br = ((1 - ty) * t[0] + ty * bo[0] + (1 - tx) * le[0] + tx * ri[0]) * 0.5;
+          bg_ = ((1 - ty) * t[1] + ty * bo[1] + (1 - tx) * le[1] + tx * ri[1]) * 0.5;
+          bb_ = ((1 - ty) * t[2] + ty * bo[2] + (1 - tx) * le[2] + tx * ri[2]) * 0.5;
+        } else if (useGradY) {
+          br = (1 - ty) * t[0] + ty * bo[0];
+          bg_ = (1 - ty) * t[1] + ty * bo[1];
+          bb_ = (1 - ty) * t[2] + ty * bo[2];
+        } else {
+          br = (1 - tx) * le[0] + tx * ri[0];
+          bg_ = (1 - tx) * le[1] + tx * ri[1];
+          bb_ = (1 - tx) * le[2] + tx * ri[2];
+        }
+      }
+
+      const d = rgbDist(rr, gg, bb, br, bg_, bb_);
       if (d > maxDist) maxDist = d;
       if (d > diffThresh) {
         rawMask[li] = 1;
@@ -882,7 +1120,7 @@ function segmentSquare(
     area >= sqSize * sqSize * 0.055 &&
     relH >= 0.42 &&
     relW >= 0.24 &&
-    maxDist >= 55 &&
+    maxDist >= minPeakDist &&
     fgCount >= 18;
 
   if (!isPiece) {
@@ -890,6 +1128,7 @@ function segmentSquare(
       occupied: false,
       mask: cleaned,
       gray,
+      interiorLumas: [],
       sqSize,
       bbox,
       fillRatio,
@@ -907,7 +1146,7 @@ function segmentSquare(
   const finalMask = saneSolid ? solidFiltered.cleaned : cleaned;
   const finalBbox = saneSolid ? solidFiltered.bbox : bbox;
 
-  // Classify White vs Black piece using **interior** pixels (away from the dark outer stroke outline!)
+  // Collect **interior** pixels (away from the dark outer stroke outline) for color classification.
   const interiorLumas: number[] = [];
   for (let y = Math.max(1, finalBbox.y0); y <= Math.min(sqSize - 2, finalBbox.y1); y++) {
     for (let x = Math.max(1, finalBbox.x0); x <= Math.min(sqSize - 2, finalBbox.x1); x++) {
@@ -933,7 +1172,7 @@ function segmentSquare(
     }
   }
 
-  // Fallback to 1px erosion or full mask if piece is very thin
+  // Fallback to 1px erosion if piece is very thin
   if (interiorLumas.length < 20) {
     for (let y = Math.max(1, finalBbox.y0); y <= Math.min(sqSize - 2, finalBbox.y1); y++) {
       for (let x = Math.max(1, finalBbox.x0); x <= Math.min(sqSize - 2, finalBbox.x1); x++) {
@@ -945,40 +1184,88 @@ function segmentSquare(
     }
   }
 
-  let brightCount = 0;
-  let darkCount = 0;
-  for (const v of interiorLumas) {
-    if (v >= 175) brightCount++;
-    else if (v <= 95) darkCount++;
-  }
-  const medLuma = medianOf(interiorLumas);
-  const brightFrac = interiorLumas.length > 0 ? brightCount / interiorLumas.length : 0;
-  const darkFrac = interiorLumas.length > 0 ? darkCount / interiorLumas.length : 0;
-
-  // White pieces have bright filled interiors (>= 165 median or mostly bright pixels);
-  // black pieces have dark filled interiors (<= 115 median or mostly dark pixels).
-  let pieceColor: PieceColor;
-  let colorConfidence: number;
-  if (brightFrac > darkFrac + 0.1) {
-    pieceColor = 'w';
-    colorConfidence = Math.min(1, 0.65 + (brightFrac - darkFrac) * 0.5);
-  } else if (darkFrac > brightFrac + 0.1) {
-    pieceColor = 'b';
-    colorConfidence = Math.min(1, 0.65 + (darkFrac - brightFrac) * 0.5);
-  } else {
-    pieceColor = medLuma >= 132 ? 'w' : 'b';
-    colorConfidence = Math.min(1, 0.5 + Math.abs(medLuma - 132) / 140);
-  }
+  const { color: pieceColor, confidence: colorConfidence } = classifyPieceColor(
+    interiorLumas,
+    175,
+    95,
+    132
+  );
 
   return {
     occupied: true,
     mask: finalMask,
     gray,
+    interiorLumas,
     sqSize,
     bbox: finalBbox,
     fillRatio: solidFiltered.area / (sqSize * sqSize),
     pieceColor,
     colorConfidence,
+  };
+}
+
+function classifyPieceColor(
+  interiorLumas: number[],
+  brightCut: number,
+  darkCut: number,
+  midCut: number
+): { color: PieceColor; confidence: number } {
+  let brightCount = 0;
+  let darkCount = 0;
+  for (const v of interiorLumas) {
+    if (v >= brightCut) brightCount++;
+    else if (v <= darkCut) darkCount++;
+  }
+  const medLuma = medianOf(interiorLumas);
+  const brightFrac = interiorLumas.length > 0 ? brightCount / interiorLumas.length : 0;
+  const darkFrac = interiorLumas.length > 0 ? darkCount / interiorLumas.length : 0;
+
+  // White pieces have bright filled interiors; black pieces have dark filled interiors.
+  // Intricate white pieces (e.g. cburnett Queen) contain dense dark crown strokes, so
+  // keep a small brightFrac margin so anti-aliased outlines never flip them to black.
+  if (brightFrac >= 0.36 && brightFrac >= darkFrac) {
+    return { color: 'w', confidence: Math.min(1, 0.65 + (brightFrac - darkFrac) * 0.5) };
+  }
+  if (darkFrac > brightFrac + 0.1) {
+    return { color: 'b', confidence: Math.min(1, 0.65 + (darkFrac - brightFrac) * 0.5) };
+  }
+  return {
+    color: medLuma >= midCut ? 'w' : 'b',
+    confidence: Math.min(1, 0.5 + Math.abs(medLuma - midCut) / 140),
+  };
+}
+
+/**
+ * Calibrates White/Black luminance cutoffs from all occupied pieces on the board so
+ * dimmed/dark-mode photos (white at ~150) and overexposed photos (black at ~95)
+ * still separate cleanly. Falls back to standard absolute thresholds on monochrome boards.
+ */
+function calibrateColorThresholds(segs: SquareSegmentation[]): {
+  brightCut: number;
+  darkCut: number;
+  midCut: number;
+} {
+  const p75s: number[] = [];
+  const p25s: number[] = [];
+  for (const seg of segs) {
+    if (!seg.occupied || seg.interiorLumas.length < 10) continue;
+    const sorted = seg.interiorLumas.slice().sort((a, b) => a - b);
+    p75s.push(sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.75))]);
+    p25s.push(sorted[Math.floor(sorted.length * 0.25)]);
+  }
+  if (p75s.length < 2) return { brightCut: 175, darkCut: 95, midCut: 132 };
+
+  p75s.sort((a, b) => a - b);
+  p25s.sort((a, b) => a - b);
+  const whiteRef = p75s[Math.min(p75s.length - 1, Math.floor(p75s.length * 0.9))];
+  const blackRef = p25s[Math.floor(p25s.length * 0.1)];
+  const span = whiteRef - blackRef;
+  if (span < 70) return { brightCut: 175, darkCut: 95, midCut: 132 };
+
+  return {
+    brightCut: blackRef + span * 0.65,
+    darkCut: blackRef + span * 0.35,
+    midCut: (whiteRef + blackRef) * 0.5,
   };
 }
 
@@ -1155,24 +1442,48 @@ function l1ProfileSim(a: Float32Array, b: Float32Array): number {
   return Math.max(0, 1 - sum / a.length);
 }
 
+function mirrorTemplateX(tpl: PieceTemplate): PieceTemplate {
+  const N = TEMPLATE_SIZE;
+  const mask = new Float32Array(N * N);
+  const blur = new Float32Array(N * N);
+  const gray = new Float32Array(N * N);
+  for (let y = 0; y < N; y++) {
+    for (let x = 0; x < N; x++) {
+      const si = y * N + (N - 1 - x);
+      const di = y * N + x;
+      mask[di] = tpl.mask[si];
+      blur[di] = tpl.blur[si];
+      gray[di] = tpl.gray[si];
+    }
+  }
+  return { ...tpl, mask, blur, gray };
+}
+
 /** Scores a segmented piece against one template (higher = better match). */
 function matchScore(piece: PieceTemplate, tpl: PieceTemplate): number {
   const iou = maskIoU(piece.mask, tpl.mask);
   const blurSim = cosineSim(piece.blur, tpl.blur);
-  const graySim = cosineSim(piece.gray, tpl.gray);
   const profSim = l1ProfileSim(piece.widthProfile, tpl.widthProfile);
   const symSim = 1 - Math.abs(piece.symmetry - tpl.symmetry);
-  const hSim = Math.max(0, 1 - Math.abs(piece.relHeight - tpl.relHeight) * 2.2);
-  const aspectSim = Math.max(0, 1 - Math.abs(piece.aspect - tpl.aspect) * 1.4);
+  const hSim = Math.max(0, 1 - Math.abs(piece.relHeight - tpl.relHeight) * 3.0);
+  const topSim = Math.max(0, 1 - Math.abs(piece.topWidth - tpl.topWidth) * 1.5);
+  const aspectSim = Math.max(0, 1 - Math.abs(piece.aspect - tpl.aspect) * 1.2);
+  // Subtle crown-peak agreement separates crowned queens (>= 3 peaks) from single-peak pieces.
+  const pieceMulti = piece.crownPeaks >= 3 && piece.relHeight >= 0.72;
+  const tplMulti = tpl.crownPeaks >= 3;
+  const crownSim = pieceMulti === tplMulti ? 1 : 0;
 
+  // Rely on style-invariant silhouette and proportions rather than interior gray fill,
+  // which strongly biases non-cburnett black pieces away from pure-black pawn templates.
   return (
-    iou * 0.30 +
-    blurSim * 0.25 +
-    graySim * 0.14 +
-    profSim * 0.13 +
-    symSim * 0.08 +
-    hSim * 0.06 +
-    aspectSim * 0.04
+    iou * 0.29 +
+    blurSim * 0.24 +
+    profSim * 0.06 +
+    symSim * 0.09 +
+    hSim * 0.18 +
+    topSim * 0.07 +
+    aspectSim * 0.03 +
+    crownSim * 0.04
   );
 }
 
@@ -1204,10 +1515,17 @@ function classifySegmentedPiece(
 ): { type: PieceType; confidence: number } {
   const feat = extractTemplateFeatures(seg.mask, seg.gray, seg.sqSize, seg.bbox, seg.pieceColor);
   const candidates = templates.filter((t) => t.color === seg.pieceColor);
+  const mirrored = candidates.some((t) => t.type === 'n') ? mirrorTemplateX(feat) : null;
 
   const scored: { type: PieceType; score: number }[] =
     candidates.length > 0
-      ? candidates.map((tpl) => ({ type: tpl.type, score: matchScore(feat, tpl) }))
+      ? candidates.map((tpl) => {
+          const direct = matchScore(feat, tpl);
+          // Match knights regardless of left- vs right-facing artwork.
+          const score =
+            tpl.type === 'n' && mirrored ? Math.max(direct, matchScore(mirrored, tpl)) : direct;
+          return { type: tpl.type, score };
+        })
       : PIECE_TYPES.map((type) => ({ type, score: heuristicScore(feat, type) }));
 
   scored.sort((a, b) => b.score - a.score);
@@ -1394,21 +1712,41 @@ export function scanWarpedBoard(
   warped: ImageBuffer,
   templates: PieceTemplate[] = []
 ): BoardScanResult {
-  const { lightColor, darkColor, squareBgs } = estimateBoardColors(warped);
+  const { lightColor, darkColor, squareBgs, squareInfo } = estimateBoardColors(warped);
   const grid: (PieceCode | null)[][] = Array.from({ length: 8 }, () => Array(8).fill(null));
   const confidence: number[][] = Array.from({ length: 8 }, () => Array(8).fill(1));
   const uncertain: boolean[][] = Array.from({ length: 8 }, () => Array(8).fill(false));
+  const segs: SquareSegmentation[] = [];
   let pieceCount = 0;
 
   for (let r = 0; r < 8; r++) {
     for (let c = 0; c < 8; c++) {
-      const seg = segmentSquare(warped, r, c, squareBgs[r][c]);
+      segs.push(segmentSquare(warped, r, c, squareBgs[r][c], squareInfo[r][c]));
+    }
+  }
+
+  // Calibrate White/Black luminance cutoffs across the whole board so dimmed or
+  // overexposed screenshots keep both sides separated cleanly.
+  const thresholds = calibrateColorThresholds(segs);
+
+  for (let r = 0; r < 8; r++) {
+    for (let c = 0; c < 8; c++) {
+      const seg = segs[r * 8 + c];
       if (!seg.occupied) {
         grid[r][c] = null;
         confidence[r][c] = 1;
         uncertain[r][c] = false;
         continue;
       }
+      const colorRes = classifyPieceColor(
+        seg.interiorLumas,
+        thresholds.brightCut,
+        thresholds.darkCut,
+        thresholds.midCut
+      );
+      seg.pieceColor = colorRes.color;
+      seg.colorConfidence = colorRes.confidence;
+
       const { type, confidence: conf } = classifySegmentedPiece(seg, templates);
       grid[r][c] = makePieceCode(seg.pieceColor, type);
       confidence[r][c] = conf;
