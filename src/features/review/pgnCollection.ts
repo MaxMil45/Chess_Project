@@ -87,10 +87,11 @@ export async function indexPgn(text: string, signal?: AbortSignal): Promise<PgnG
   return games;
 }
 
-/** chess.js accepts only one comment per move. Keep main-line notes separately,
- * including the starting position (ply zero), and leave SAN validation to it. */
+/** chess.js accepts only one comment per move. Keep main-line notes and clock times separately,
+ * including the starting position (ply zero) for notes, and leave SAN validation to it. */
 export function readMainline(text: string) {
   const comments = new Map<number, string[]>();
+  const clocks = new Map<number, number>();
   const parts: string[] = [];
   let start = 0;
   let ply = 0;
@@ -103,7 +104,14 @@ export function readMainline(text: string) {
       if (word.startsWith('{') && !word.endsWith('}')) continue;
       parts.push(text.slice(start, match.index), ' ');
       start = match.index + word.length;
-      const note = word.slice(1, word.startsWith('{') ? -1 : undefined)
+      const body = word.slice(1, word.startsWith('{') ? -1 : undefined);
+      if (ply > 0) {
+        for (const clk of body.matchAll(/\[%clk (\d+):(\d+):(\d+(?:\.\d+)?)\]/g)) {
+          const sec = Number(clk[1]) * 3600 + Number(clk[2]) * 60 + Number(clk[3]);
+          if (Number.isFinite(sec)) clocks.set(ply, sec);
+        }
+      }
+      const note = body
         .replace(/\[%[^\]]*\]/g, ' ').replace(/\s+/g, ' ').trim();
       if (note) {
         const notes = comments.get(ply) ?? [];
@@ -117,5 +125,5 @@ export function readMainline(text: string) {
     }
   }
   parts.push(text.slice(start));
-  return { movesText: parts.join(''), comments, result, ply };
+  return { movesText: parts.join(''), comments, clocks, result, ply };
 }

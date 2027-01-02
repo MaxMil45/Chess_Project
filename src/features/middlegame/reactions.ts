@@ -70,8 +70,16 @@ export function keepHistory(runs: RoundLog[]) {
 }
 export function logs(): RoundLog[] {
   try {
-    return JSON.parse(localStorage.getItem(reactionKey) ?? '[]').filter(
-      (r: RoundLog) => r && Array.isArray(r.ids) && Array.isArray(r.missed),
+    const parsed: unknown = JSON.parse(localStorage.getItem(reactionKey) ?? '[]');
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (r): r is RoundLog =>
+        Boolean(r) &&
+        typeof r === 'object' &&
+        typeof (r as RoundLog).at === 'number' &&
+        Number.isFinite((r as RoundLog).at) &&
+        Array.isArray((r as RoundLog).ids) &&
+        Array.isArray((r as RoundLog).missed),
     );
   } catch {
     return [];
