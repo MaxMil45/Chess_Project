@@ -51,6 +51,15 @@ describe('What changed?', () => {
     expect(logs().at(-1)?.at).toBe(120);
     localStorage.removeItem(reactionKey);
   });
+  it('ignores malformed saved round logs without breaking history reads', () => {
+    localStorage.setItem(reactionKey, JSON.stringify([{ at: 'bad', ids: [], missed: [] }, { at: NaN, ids: [], missed: [] }, null, { at: 42, ids: ['0-0'], missed: [] }]));
+    expect(logs()).toEqual([{ at: 42, ids: ['0-0'], missed: [] }]);
+    localStorage.setItem(reactionKey, '{"not":"an array"}');
+    expect(logs()).toEqual([]);
+    localStorage.setItem(reactionKey, '{broken');
+    expect(logs()).toEqual([]);
+    localStorage.removeItem(reactionKey);
+  });
 });
 
 const makeGame = (time: number): ReviewedGame => {

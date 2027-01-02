@@ -47,7 +47,79 @@ import type { ImportedGame } from './chesscom';
 import type { Color, GameMeta, ReviewedGame } from '../../types/chess';
 import { isSample, SAMPLE_PGN } from './sample';
 import { ImportPanel } from './ImportPanel';
-import { PhotoScanModal } from './PhotoScanModal';
+
+const PhotoScanModal = React.lazy(() =>
+  import('./PhotoScanModal').then((m) => ({ default: m.PhotoScanModal }))
+);
+
+const ScannerLoading: React.FC<{ onClose: () => void }> = ({ onClose }) => {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Loading board scanner"
+      className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
+    >
+      <div className="rounded-2xl bg-[#1f1e1a] border border-white/10 px-6 py-5 text-center space-y-3">
+        <p className="text-sm font-semibold text-zinc-100">Loading board scanner…</p>
+        <button
+          type="button"
+          onClick={onClose}
+          className="px-4 py-1.5 rounded-lg bg-[#2c2a26] hover:bg-[#383631] text-zinc-200 text-xs font-bold cursor-pointer"
+        >
+          Cancel
+        </button>
+      </div>
+    </div>
+  );
+};
+
+class ScannerBoundary extends React.Component<
+  { onClose: () => void; children: React.ReactNode },
+  { error: Error | null }
+> {
+  state: { error: Error | null } = { error: null };
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+  render() {
+    if (!this.state.error) return this.props.children;
+    const offline = !navigator.onLine;
+    return (
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Board scanner unavailable"
+        className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
+      >
+        <div className="max-w-sm rounded-2xl bg-[#1f1e1a] border border-rose-500/30 p-6 text-center space-y-3">
+          <h2 className="text-base font-extrabold text-white">
+            {offline ? 'Board scanner unavailable offline' : 'Could not open board scanner'}
+          </h2>
+          <p className="text-xs text-zinc-300">
+            {offline
+              ? 'Connect once to load the scanner. Your open game review is unaffected.'
+              : 'Reload the app or try again later. Your open game review is unaffected.'}
+          </p>
+          <button
+            type="button"
+            onClick={this.props.onClose}
+            className="px-4 py-2 rounded-xl bg-[#81b64c] hover:bg-[#8fc455] text-zinc-950 text-xs font-bold cursor-pointer"
+          >
+            Back to review
+          </button>
+        </div>
+      </div>
+    );
+  }
+}
 import { detectImmediateThreats } from '../../analysis/tacticalMotifs';
 import { CoachPanel } from './CoachPanel';
 import { ProgressView } from './ProgressView';
@@ -1110,12 +1182,16 @@ export const GameReviewView: React.FC<GameReviewViewProps> = ({
   return (
     <div ref={pageRef} className="h-full flex flex-col lg:flex-row overflow-y-auto lg:overflow-hidden relative">
       {scannerMode && (
-        <PhotoScanModal
-          initialFen={scannerMode === 'edit' ? displayedFen : null}
-          initialFile={scannerMode === 'photo' ? pendingScanFile : null}
-          onClose={closeScanner}
-          onOpenInReview={openPosition}
-        />
+        <ScannerBoundary onClose={closeScanner}>
+          <React.Suspense fallback={<ScannerLoading onClose={closeScanner} />}>
+            <PhotoScanModal
+              initialFen={scannerMode === 'edit' ? displayedFen : null}
+              initialFile={scannerMode === 'photo' ? pendingScanFile : null}
+              onClose={closeScanner}
+              onOpenInReview={openPosition}
+            />
+          </React.Suspense>
+        </ScannerBoundary>
       )}
 
       {retrying && puzzleMoves.length > 0 && (

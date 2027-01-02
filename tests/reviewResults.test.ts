@@ -43,6 +43,31 @@ it('keeps main-line notes with their ply, including after reopening the PGN', as
   expect([...comments]).toEqual([[0, ['Intro']], [1, ['A', '<b>B</b>']], [2, ['C']], [3, [long]]]);
 });
 
+it('reads clock times only from the main line, ignoring variations, headers and ply 0', () => {
+  // Variation has a clock and main line has a gap: must not shift variation clock onto ply 2.
+  const shifted = '[Event "Test [%clk 9:99:99]"]\n\n{[%clk 0:10:00]} 1. e4 {[%clk 0:09:58]} (1. d4 {[%clk 0:05:00]}) e5 2. Nf3 {[%clk 0:09:50.5]} *';
+  const parsed = parseGame(shifted);
+  if (typeof parsed === 'string') throw new Error(parsed);
+  expect(parsed.moves.map((m) => m.clockSec)).toEqual([598, undefined, 590.5]);
+
+  // Nested variations, semicolon comments, and NAGs keep main-line clocks lined up.
+  const nested = '1. e4 $1 {[%clk 0:05:00]} (1. c4 {[%clk 0:04:00]} (1. b3 {[%clk 0:03:00]})) e5 ;[%clk 0:04:55]\n2. Nf3 {[%clk 0:04:52]} *';
+  const parsedNested = parseGame(nested);
+  if (typeof parsedNested === 'string') throw new Error(parsedNested);
+  expect(parsedNested.moves.map((m) => m.clockSec)).toEqual([300, 295, 292]);
+
+  // Variation-only clocks leave main-line clocks unset.
+  const varOnly = '1. e4 (1. d4 {[%clk 0:05:00]}) e5 *';
+  const parsedVarOnly = parseGame(varOnly);
+  if (typeof parsedVarOnly === 'string') throw new Error(parsedVarOnly);
+  expect(parsedVarOnly.moves.map((m) => m.clockSec)).toEqual([undefined, undefined]);
+
+  // An unclosed brace is ignored for clocks and rejected cleanly by the PGN parser.
+  const unclosed = '1. e4 {[%clk 0:05:00]} e5 {[%clk 0:04:50';
+  expect([...readMainline(unclosed).clocks]).toEqual([[1, 300]]);
+  expect(typeof parseGame(unclosed)).toBe('string');
+});
+
 it('uses fullmove numbers even when Black starts', () => {
   const { moves } = review('[FEN "rnbqkbnr/pppppppp/8/8/8/5P2/PPPPP1PP/RNBQKBNR b KQkq - 0 37"]\n\n37... e5 38. g4 *');
   expect(moves.map(reviewMoveNumber)).toEqual([37, 38]);

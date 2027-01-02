@@ -49,9 +49,10 @@ export function parseGame(pgn: string): ParsedGame | string {
   if (setup === '0' && replay.fen() !== DEFAULT_POSITION) {
     return 'SetUp says to use the normal start, but the FEN gives a different position.';
   }
+  const mainline = readMainline(text);
   const loader = new Chess();
   try {
-    loader.loadPgn(readMainline(text).movesText);
+    loader.loadPgn(mainline.movesText);
   } catch {
     return fen ? 'Cannot review this game. Check the moves and starting position (FEN).'
       : 'Cannot read this PGN. Check the game moves.';
@@ -60,11 +61,8 @@ export function parseGame(pgn: string): ParsedGame | string {
   if (history.length === 0) return 'No moves found in PGN.';
   if (history.length > MAX_GAME_PLIES) return `Game exceeds maximum supported length (${MAX_GAME_PLIES} plies).`;
 
-  // Chess.com PGNs carry [%clk h:mm:ss] after every move; use them when they line up.
-  const clocks = [...text.matchAll(/\[%clk (\d+):(\d+):(\d+(?:\.\d+)?)\]/g)].map(
-    (m) => Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3])
-  );
-  const hasClocks = clocks.length === history.length;
+  // Use only main-line [%clk h:mm:ss] readings, ignoring variations and headers.
+  const clocks = mainline.clocks;
 
   const headers = loader.header() as Record<string, string>;
   if (history[0].before !== replay.fen()) {
@@ -88,7 +86,7 @@ export function parseGame(pgn: string): ParsedGame | string {
       fenAfter: replay.fen(),
       color: m.color,
       phase: gamePhase(fenBefore, idx + 1),
-      clockSec: hasClocks ? clocks[idx] : undefined,
+      clockSec: clocks.get(idx + 1),
     });
   }
 
