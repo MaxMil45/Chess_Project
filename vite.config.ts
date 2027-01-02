@@ -32,8 +32,8 @@ export default defineConfig(({ mode }) => {
             const item = bundle?.[file];
             if (item?.type === 'chunk') item.imports.forEach(include);
           }
-          // Same screens as TAB_VIEWS. Leave the engine and other lazy tools on demand.
-          const tabs = /^(SessionPlay|TrainingHub|TacticsHub|OpeningsHub|GameReviewView|StatsView|PlaygroundView|ArcadeView|SettingsView)$/;
+          // Same screens as TAB_VIEWS, plus the photo scanner, which works offline. Leave the engine and other lazy tools on demand.
+          const tabs = /^(SessionPlay|TrainingHub|TacticsHub|OpeningsHub|GameReviewView|StatsView|PlaygroundView|ArcadeView|SettingsView|PhotoScanModal)$/;
           for (const [file, item] of Object.entries(bundle)) {
             if (/^assets\/(openingTree|puzzleBank)-.*\.json$/.test(file) ||
                 (item.type === 'chunk' && tabs.test(item.name))) include(file);
